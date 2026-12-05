@@ -64,3 +64,10 @@ func (DryRun) PHP(domain string, op PHPOp) (PHPResult, error) {
 }
 
 func (DryRun) Usage() ([]SiteUsage, error) { return []SiteUsage{}, nil }
+
+func (DryRun) Firewall(op FirewallOp) (FirewallResult, error) {
+	if op.Op == "status" {
+		return FirewallResult{Config: FirewallConfig{Ports: []int{}, Blocked: []string{}}, AlwaysOpen: []int{}, Jails: []F2BJail{}}, nil
+	}
+	return FirewallResult{}, fmt.Errorf("dry-run modunda güvenlik duvarı kullanılamaz (-agent-socket verin)")
+}

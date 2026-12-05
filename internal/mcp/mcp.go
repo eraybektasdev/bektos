@@ -226,6 +226,9 @@ var tools = []tool{
 	{"get_remote_backup_status", "Uzak (sunucu dışı, S3 uyumlu) yedek ayarının durumunu verir: açık mı, hangi kova, şifreli mi. Gizli anahtarlar asla döndürülmez. Ayarı yalnızca panel yöneticisi arayüzden değiştirebilir; list_backups uzaktaki kopyaları da (remote:true) gösterir ve restore_backup yalnızca uzakta kalan bir yedeği de geri yükleyebilir.",
 		obj(map[string]any{}),
 		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/remote", nil) }},
+	{"get_firewall_status", "Güvenlik duvarının durumunu verir: katı mod, açık portlar, engelli IP'ler, fail2ban'ın engellediği adresler ve WordPress giriş koruması. Değiştirmek kilitlenme riski taşıdığı için yalnızca panel yöneticisi arayüzden yapabilir.",
+		obj(map[string]any{}),
+		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/firewall", nil) }},
 	{"get_resource_usage", "Sunucunun son CPU/bellek/disk durumunu ve uyarıları (disk dolu vb.) verir; kind=sites ile her sitenin disk, yedek, bellek kullanımını listeler.",
 		obj(map[string]any{"kind": str}),
 		func(s *Server, a map[string]any) (string, error) {

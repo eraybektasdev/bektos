@@ -41,6 +41,7 @@ func main() {
 	srv := api.New(st, prov)
 	srv.SecureCookies = *secure
 	srv.TrustProxy = *trustProxy
+	srv.PanelPort = api.PanelPort(*addr)
 	srv.FeedPath = filepath.Join(filepath.Dir(*db), "vuln-feed.json")
 	if u := os.Getenv("BEKTOS_VULN_FEED_URL"); u != "" {
 		srv.FeedURL = u

@@ -1,0 +1,348 @@
+package agent
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bektos/bektos/internal/sites"
+)
+
+type fwHost struct {
+	*fakeHost
+	f2b     string            // `fail2ban-client status` output
+	jailSt  map[string]string // per-jail status
+	vhosts  map[string]string // caddyDir listing
+	noNft   bool
+	nftFail string // substring of an nft call that fails
+	ssh     string
+	loaded  bool // nft table exists
+}
+
+func (f *fwHost) Remove(p string) error {
+	delete(f.fakeHost.files, p)
+	return f.fakeHost.Remove(p)
+}
+
+func (f *fwHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
+	c := name + " " + strings.Join(args, " ")
+	f.fakeHost.cmds = append(f.fakeHost.cmds, c)
+	f.fakeHost.stdins = append(f.fakeHost.stdins, stdin)
+	if f.fakeHost.failOn != "" && strings.Contains(c, f.fakeHost.failOn) {
+		return "", errString("boom")
+	}
+	switch {
+	case name == "sh" && args[0] == fwRevert: // what the revert script really does
+		delete(f.fakeHost.files, fwPendRules)
+		delete(f.fakeHost.files, fwPendState)
+		return "", nil
+	case name == "cat":
+		p := args[len(args)-1]
+		if v, ok := f.fakeHost.files[p]; ok {
+			return v, nil
+		}
+		return "", errNo
+	case name == "test" && args[0] == "-x":
+		if (args[1] == "/usr/sbin/nft" && f.noNft) || args[1] == "/usr/sbin/nft" && false {
+			return "", errNo
+		}
+		return "", nil
+	case name == "test" && args[0] == "-f":
+		if _, ok := f.fakeHost.files[args[1]]; ok {
+			return "", nil
+		}
+		return "", errNo
+	case name == "sshd":
+		return f.ssh, nil
+	case name == "nft":
+		if f.nftFail != "" && strings.Contains(c, f.nftFail) {
+			return "", errString("nft: hata")
+		}
+		if args[0] == "list" {
+			if f.loaded {
+				return "table inet bektos", nil
+			}
+			return "", errNo
+		}
+		if args[0] == "-f" {
+			f.loaded = true
+		}
+		if args[0] == "delete" {
+			f.loaded = false
+		}
+		return "", nil
+	case name == "fail2ban-client" && len(args) == 1 && args[0] == "status":
+		return f.f2b, nil
+	case name == "fail2ban-client" && len(args) == 2 && args[0] == "status":
+		return f.jailSt[args[1]], nil
+	case name == "ls" && strings.Contains(c, caddyDir):
+		var n []string
+		for k := range f.vhosts {
+			n = append(n, k)
+		}
+		return strings.Join(n, "\n"), nil
+	case name == "mv": // confirm: pending rules become the live rules
+		if v, ok := f.fakeHost.files[args[1]]; ok {
+			f.fakeHost.files[args[2]] = v
+			delete(f.fakeHost.files, args[1])
+		}
+		return "", nil
+	}
+	return "", nil
+}
+
+func newFW() (*Linux, *fwHost) {
+	h := &fwHost{fakeHost: newFake(), vhosts: map[string]string{}, jailSt: map[string]string{}, ssh: "port 2222\nport 22\nlistenaddress 0.0.0.0\n"}
+	return &Linux{H: h}, h
+}
+
+func strict(ports ...int) *sites.FirewallConfig {
+	return &sites.FirewallConfig{DefaultDeny: true, Ports: ports}
+}
+
+func TestRenderRuleset(t *testing.T) {
+	r := renderRuleset(sites.FirewallConfig{DefaultDeny: true, Blocked: []string{"203.0.113.7", "198.51.100.0/24", "2001:db8::/32"}}, []int{22, 80, 443, 8443})
+	for _, want := range []string{"add table inet bektos\ndelete table inet bektos", "elements = { 203.0.113.7, 198.51.100.0/24 }", "elements = { 2001:db8::/32 }",
+		"ip saddr @blocked4 drop", "ct state established,related accept", "iif lo accept", "tcp dport { 22, 80, 443, 8443 } accept", "udp dport 443 accept", "\t\tdrop\n"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("eksik %q:\n%s", want, r)
+		}
+	}
+	if strings.Index(r, "established,related") > strings.Index(r, "dport {") {
+		t.Fatal("kurulu bağlantılar port kurallarından önce kabul edilmeli")
+	}
+	// blocklist only: policy stays accept, no port rules, no final drop
+	r = renderRuleset(sites.FirewallConfig{Blocked: []string{"203.0.113.7"}}, []int{22})
+	if strings.Contains(r, "dport") || strings.Contains(r, "\t\tdrop\n") || !strings.Contains(r, "policy accept") {
+		t.Fatalf("yalnızca engelleme listesi modu:\n%s", r)
+	}
+}
+
+func TestNormalizeBlock(t *testing.T) {
+	for _, bad := range []string{"", "abc", "127.0.0.1", "0.0.0.0", "::1", "10.0.0.0/4", "2001:db8::/8", "1.2.3.4/33", "1.2.3.4; drop", "1.2.3.4\n5.6.7.8"} {
+		if _, err := sites.NormalizeBlock(bad); err == nil {
+			t.Errorf("kabul edildi: %q", bad)
+		}
+	}
+	if n, err := sites.NormalizeBlock("203.0.113.9/24"); err != nil || n != "203.0.113.0/24" {
+		t.Fatalf("%q %v", n, err)
+	}
+	if !sites.BlockCovers("203.0.113.0/24", "203.0.113.200") || sites.BlockCovers("203.0.113.0/24", "203.0.114.1") || !sites.BlockCovers("2001:db8::1", "2001:db8::1") {
+		t.Fatal("BlockCovers")
+	}
+	c, err := sites.NormalizeFirewall(sites.FirewallConfig{Ports: []int{8080, 25, 8080}, Blocked: []string{"203.0.113.7", "203.0.113.7"}})
+	if err != nil || len(c.Ports) != 2 || c.Ports[0] != 25 || len(c.Blocked) != 1 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if _, err := sites.NormalizeFirewall(sites.FirewallConfig{Ports: []int{0}}); err == nil {
+		t.Fatal("port 0")
+	}
+	if _, err := sites.NormalizeFirewall(sites.FirewallConfig{Ports: []int{70000}}); err == nil {
+		t.Fatal("port 70000")
+	}
+}
+
+func TestStrictModeNeedsConfirmAndKeepsAdminReachable(t *testing.T) {
+	l, h := newFW()
+	res, err := l.Firewall(sites.FirewallOp{Op: "apply", Config: strict(3306), PanelPort: 8443, ClientIP: "198.51.100.5"})
+	if err != nil || !res.Pending || res.PendingSecs < 80 {
+		t.Fatalf("%v %+v", err, res)
+	}
+	pend := h.files[fwPendRules]
+	if !strings.Contains(pend, "tcp dport { 22, 80, 443, 2222, 3306, 8443 } accept") {
+		t.Fatalf("ssh (2222 dahil), web, panel ve ek port açık olmalı:\n%s", pend)
+	}
+	if _, ok := h.files[fwRules]; ok {
+		t.Fatal("onaydan önce kalıcı kural dosyası yazılmamalı (yeniden başlatmada kilitlenme riski)")
+	}
+	if idx(h.fakeHost, "nft -c -f "+fwPendRules) < 0 || idx(h.fakeHost, "systemd-run --unit="+fwRevertUnit+" --on-active=90s") < 0 {
+		t.Fatalf("önce sözdizimi denemesi, sonra geri alma zamanlayıcısı: %v", h.cmds)
+	}
+	if idx(h.fakeHost, "systemd-run") < idx(h.fakeHost, "nft -f "+fwPendRules) {
+		t.Fatal("zamanlayıcı yükleme sonrası kurulmuş olmalı ama aynı çağrıda")
+	}
+	if !strings.Contains(h.files[fwRevert], "nft delete table inet bektos") || h.modes[fwRevert] != 0o700 {
+		t.Fatalf("geri alma betiği: %q", h.files[fwRevert])
+	}
+	// a second apply is refused while one waits
+	if _, err := l.Firewall(sites.FirewallOp{Op: "apply", Config: strict()}); err == nil {
+		t.Fatal("bekleyen değişiklik varken yeni uygulama reddedilmeli")
+	}
+	// confirm
+	res, err = l.Firewall(sites.FirewallOp{Op: "confirm"})
+	if err != nil || res.Pending || !res.Config.DefaultDeny {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if h.files[fwRules] != pend || h.files[fwPendRules] != "" {
+		t.Fatal("onaylanınca kurallar kalıcı dosyaya taşınmalı")
+	}
+	if !strings.Contains(h.files[fwUnitPath], "ExecStart=/usr/sbin/nft -f "+fwRules) || idx(h.fakeHost, "systemctl enable bektos-firewall.service") < 0 {
+		t.Fatal("yeniden başlatmada kalıcılık")
+	}
+	if idx(h.fakeHost, "systemctl stop "+fwRevertUnit+".timer") < 0 {
+		t.Fatal("onayda zamanlayıcı durdurulmalı")
+	}
+	if _, err := l.Firewall(sites.FirewallOp{Op: "confirm"}); err == nil {
+		t.Fatal("ikinci onay")
+	}
+}
+
+func TestCancelRunsRevert(t *testing.T) {
+	l, h := newFW()
+	l.Firewall(sites.FirewallOp{Op: "apply", Config: strict()})
+	res, err := l.Firewall(sites.FirewallOp{Op: "cancel"})
+	if err != nil || res.Pending {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if idx(h.fakeHost, "sh "+fwRevert) < 0 || idx(h.fakeHost, "systemctl stop "+fwRevertUnit+".timer") < 0 {
+		t.Fatalf("iptal geri alma betiğini çalıştırmalı: %v", h.cmds)
+	}
+}
+
+func TestExpiredPendingIsRevertedOnNextCall(t *testing.T) {
+	l, h := newFW()
+	l.Firewall(sites.FirewallOp{Op: "apply", Config: strict()})
+	h.files[fwPendState] = `{"config":{"default_deny":true,"ports":[],"blocked":[]},"deadline":` + "1" + `}` // long expired (e.g. reboot lost the timer)
+	res, _ := l.Firewall(sites.FirewallOp{Op: "status"})
+	if idx(h.fakeHost, "sh "+fwRevert) < 0 {
+		t.Fatal("süresi dolmuş bekleyen değişiklik geri alınmalı")
+	}
+	_ = res
+	_ = time.Now
+}
+
+func TestBlocklistAppliesImmediatelyAndRefusesSelfLock(t *testing.T) {
+	l, h := newFW()
+	res, err := l.Firewall(sites.FirewallOp{Op: "apply", Config: &sites.FirewallConfig{Blocked: []string{"203.0.113.0/24"}}, ClientIP: "198.51.100.5"})
+	if err != nil || res.Pending || !res.Active {
+		t.Fatalf("yalnızca engelleme onay istememeli: %v %+v", err, res)
+	}
+	if !strings.Contains(h.files[fwRules], "203.0.113.0/24") || h.files[fwPendRules] != "" {
+		t.Fatal("kurallar doğrudan kalıcı dosyaya yazılmalı")
+	}
+	if _, err := l.Firewall(sites.FirewallOp{Op: "apply", Config: &sites.FirewallConfig{Blocked: []string{"203.0.113.0/24"}}, ClientIP: "203.0.113.50"}); err == nil || !strings.Contains(err.Error(), "kilitlerdiniz") {
+		t.Fatalf("kendi adresini engelleme reddedilmeli: %v", err)
+	}
+	// emptying everything removes the table
+	res, err = l.Firewall(sites.FirewallOp{Op: "apply", Config: &sites.FirewallConfig{}})
+	if err != nil || res.Active || idx(h.fakeHost, "nft delete table inet bektos") < 0 || idx(h.fakeHost, "systemctl disable --now bektos-firewall.service") < 0 {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestInvalidRulesLeaveNothingBehind(t *testing.T) {
+	l, h := newFW()
+	h.nftFail = "-c -f"
+	if _, err := l.Firewall(sites.FirewallOp{Op: "apply", Config: strict()}); err == nil {
+		t.Fatal("hata beklenirdi")
+	}
+	if h.loaded || h.files[fwPendRules] != "" || h.files[fwPendState] != "" || idx(h.fakeHost, "systemd-run") >= 0 {
+		t.Fatal("geçersiz kurallar yüklenmemeli, zamanlayıcı kurulmamalı")
+	}
+	h.nftFail = ""
+	h.noNft = true
+	if _, err := l.Firewall(sites.FirewallOp{Op: "apply", Config: strict()}); err == nil || !strings.Contains(err.Error(), "nftables kurulu değil") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := l.Firewall(sites.FirewallOp{Op: "apply", Config: &sites.FirewallConfig{Ports: []int{99999}}}); err == nil {
+		t.Fatal("geçersiz port")
+	}
+}
+
+func TestFail2banStatusAndBan(t *testing.T) {
+	l, h := newFW()
+	h.f2b = "Status\n|- Number of jail:\t2\n`- Jail list:\tsshd, bektos-wp-login\n"
+	h.jailSt["sshd"] = "Status for the jail: sshd\n|- Filter\n`- Actions\n   |- Currently banned:\t1\n   |- Total banned:\t5\n   `- Banned IP list:\t203.0.113.9 not-an-ip\n"
+	h.jailSt["bektos-wp-login"] = "Banned IP list:\t\nTotal banned:\t0\n"
+	res, err := l.Firewall(sites.FirewallOp{Op: "status"})
+	if err != nil || !res.F2BOK || len(res.Jails) != 2 || res.Jails[0].Total != 5 || len(res.Jails[0].Banned) != 1 || res.Jails[0].Banned[0] != "203.0.113.9" {
+		t.Fatalf("%v %+v", err, res.Jails)
+	}
+	if _, err := l.Firewall(sites.FirewallOp{Op: "jail", Jail: "sshd", Action: "unban", IP: "203.0.113.9"}); err != nil || idx(h.fakeHost, "fail2ban-client set sshd unbanip 203.0.113.9") < 0 {
+		t.Fatalf("%v %v", err, h.cmds)
+	}
+	for _, bad := range []sites.FirewallOp{
+		{Op: "jail", Jail: "evil; rm -rf /", Action: "ban", IP: "203.0.113.9"},
+		{Op: "jail", Jail: "nope", Action: "ban", IP: "203.0.113.9"},
+		{Op: "jail", Jail: "sshd", Action: "ban", IP: "not-an-ip"},
+		{Op: "jail", Jail: "sshd", Action: "ban", IP: "127.0.0.1"},
+		{Op: "jail", Jail: "sshd", Action: "ban", IP: "198.51.100.5", ClientIP: "198.51.100.5"},
+		{Op: "jail", Jail: "sshd", Action: "flush", IP: "203.0.113.9"},
+	} {
+		if _, err := l.Firewall(bad); err == nil {
+			t.Errorf("kabul edildi: %+v", bad)
+		}
+	}
+}
+
+func TestWithAccessLogPatchesOnlyTheSiteBlock(t *testing.T) {
+	conf := caddyConf("ornek.com", "/srv/sites/ornek.com/public", "/run/php/x.sock")
+	got := withAccessLog(conf, "ornek.com")
+	if !strings.Contains(got, "\nornek.com {\n\timport bektos_log\n\troot *") || strings.Count(got, logImport) != 1 {
+		t.Fatalf("%s", got)
+	}
+	if strings.Contains(strings.SplitN(got, "\n\n", 2)[0], "bektos_log") {
+		t.Fatal("www yönlendirme bloğuna eklenmemeli")
+	}
+	if withAccessLog(got, "ornek.com") != got {
+		t.Fatal("ikinci kez eklememeli")
+	}
+	st := withAccessLog(stagingCaddyConf("st.ornek.com", "/p", "/s", "$2a$hash"), "st.ornek.com")
+	if !strings.Contains(st, "st.ornek.com {\n\timport bektos_log\n") {
+		t.Fatalf("staging: %s", st)
+	}
+	if withAccessLog("garip", "ornek.com") != "garip" {
+		t.Fatal("tanımadığı içeriğe dokunmamalı")
+	}
+}
+
+func TestWPLoginEnableAndRollback(t *testing.T) {
+	l, h := newFW()
+	h.f2b = "Jail list:\t"
+	wp := caddyConf("a.com", "/p", "/s")
+	h.vhosts = map[string]string{"a.com.caddy": "", "app.com.caddy": "", "_panel.caddy": ""}
+	h.files[caddyDir+"/a.com.caddy"] = wp
+	h.files[caddyDir+"/app.com.caddy"] = "app.com {\n\treverse_proxy 127.0.0.1:20000\n}\n"
+	h.files[caddyDir+"/_panel.caddy"] = "panel.x {\n\tphp_fastcgi nope\n}\n"
+	res, err := l.Firewall(sites.FirewallOp{Op: "wplogin", Enabled: true})
+	if err != nil || !res.WPLogin {
+		t.Fatalf("%v %+v", err, res)
+	}
+	if !strings.Contains(h.files[caddyDir+"/a.com.caddy"], logImport) || strings.Contains(h.files[caddyDir+"/app.com.caddy"], logImport) || strings.Contains(h.files[caddyDir+"/_panel.caddy"], logImport) {
+		t.Fatal("yalnızca WordPress siteleri yamalanmalı")
+	}
+	if !strings.Contains(h.files[logSnippet], "output file "+accessLogPath) || !strings.Contains(h.files[f2bJailFile], "maxretry = 8") || !strings.Contains(h.files[f2bFilter], "wp-login") {
+		t.Fatal("günlük parçacığı / jail / filtre yazılmalı")
+	}
+	if idx(h.fakeHost, "caddy validate") > idx(h.fakeHost, "systemctl reload caddy") {
+		t.Fatal("önce doğrula, sonra yeniden yükle")
+	}
+	// validation failure rolls everything back
+	l2, h2 := newFW()
+	h2.vhosts = map[string]string{"a.com.caddy": ""}
+	h2.files[caddyDir+"/a.com.caddy"] = wp
+	h2.fakeHost.failOn = "caddy validate"
+	if _, err := l2.Firewall(sites.FirewallOp{Op: "wplogin", Enabled: true}); err == nil {
+		t.Fatal("hata beklenirdi")
+	}
+	if h2.files[caddyDir+"/a.com.caddy"] != wp || h2.files[logSnippet] != "" || h2.files[f2bJailFile] != "" {
+		t.Fatal("başarısızlıkta her şey geri alınmalı")
+	}
+	// off
+	if res, err := l.Firewall(sites.FirewallOp{Op: "wplogin", Enabled: false}); err != nil || res.WPLogin {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func TestMaybeLogForNewVhosts(t *testing.T) {
+	l, h := newFW()
+	c := caddyConf("yeni.com", "/p", "/s")
+	if l.maybeLog(context.Background(), c, "yeni.com") != c {
+		t.Fatal("koruma kapalıyken dokunma")
+	}
+	h.files[logSnippet] = "x"
+	if !strings.Contains(l.maybeLog(context.Background(), c, "yeni.com"), logImport) {
+		t.Fatal("koruma açıkken yeni site günlüğü içermeli")
+	}
+}

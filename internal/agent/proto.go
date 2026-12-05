@@ -17,34 +17,36 @@ import (
 const DefaultSocket = "/run/bektos/agent.sock"
 
 type Request struct {
-	Op      string          `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files | db | clone | push | remote
-	Site    sites.Request   `json:"site"`
-	Domain  string          `json:"domain,omitempty"`
-	Name    string          `json:"name,omitempty"` // backup archive name
-	Target  string          `json:"target,omitempty"`
-	Dest    string          `json:"dest,omitempty"`    // clone: new domain
-	Staging bool            `json:"staging,omitempty"` // clone: noindex + password
-	File    *sites.FileOp   `json:"file,omitempty"`
-	Remote  *sites.RemoteOp `json:"remote,omitempty"`
-	Cron    *sites.CronOp   `json:"cron,omitempty"`
-	PHP     *sites.PHPOp    `json:"php,omitempty"`
-	Slug    string          `json:"slug,omitempty"`
+	Op      string            `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files | db | clone | push | remote
+	Site    sites.Request     `json:"site"`
+	Domain  string            `json:"domain,omitempty"`
+	Name    string            `json:"name,omitempty"` // backup archive name
+	Target  string            `json:"target,omitempty"`
+	Dest    string            `json:"dest,omitempty"`    // clone: new domain
+	Staging bool              `json:"staging,omitempty"` // clone: noindex + password
+	File    *sites.FileOp     `json:"file,omitempty"`
+	Remote  *sites.RemoteOp   `json:"remote,omitempty"`
+	Cron    *sites.CronOp     `json:"cron,omitempty"`
+	PHP     *sites.PHPOp      `json:"php,omitempty"`
+	FW      *sites.FirewallOp `json:"firewall,omitempty"`
+	Slug    string            `json:"slug,omitempty"`
 }
 
 type Response struct {
-	OK        bool                `json:"ok"`
-	Error     string              `json:"error,omitempty"`
-	Result    sites.Result        `json:"result,omitempty"`
-	Text      string              `json:"text,omitempty"`
-	Info      *sites.WPInfo       `json:"info,omitempty"`
-	DB        *sites.DBResult     `json:"db,omitempty"`
-	RemoteRes *sites.RemoteResult `json:"remote_result,omitempty"`
-	CronRes   *sites.CronResult   `json:"cron_result,omitempty"`
-	PHPRes    *sites.PHPResult    `json:"php_result,omitempty"`
-	UsageRes  []sites.SiteUsage   `json:"usage,omitempty"`
-	Files     *sites.FileResult   `json:"files,omitempty"`
-	Backup    *sites.BackupInfo   `json:"backup,omitempty"`
-	Backups   []sites.BackupInfo  `json:"backups,omitempty"`
+	OK        bool                  `json:"ok"`
+	Error     string                `json:"error,omitempty"`
+	Result    sites.Result          `json:"result,omitempty"`
+	Text      string                `json:"text,omitempty"`
+	Info      *sites.WPInfo         `json:"info,omitempty"`
+	DB        *sites.DBResult       `json:"db,omitempty"`
+	RemoteRes *sites.RemoteResult   `json:"remote_result,omitempty"`
+	CronRes   *sites.CronResult     `json:"cron_result,omitempty"`
+	PHPRes    *sites.PHPResult      `json:"php_result,omitempty"`
+	FWRes     *sites.FirewallResult `json:"firewall_result,omitempty"`
+	UsageRes  []sites.SiteUsage     `json:"usage,omitempty"`
+	Files     *sites.FileResult     `json:"files,omitempty"`
+	Backup    *sites.BackupInfo     `json:"backup,omitempty"`
+	Backups   []sites.BackupInfo    `json:"backups,omitempty"`
 }
 
 // Serve accepts one JSON request per connection. The socket is only reachable by
@@ -142,6 +144,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: res})
+	case "firewall":
+		if req.FW == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		fr, err := p.Firewall(*req.FW)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, FWRes: &fr})
 	case "usage":
 		u, err := p.Usage()
 		if err != nil {
@@ -305,6 +318,14 @@ func (c Client) Backups(domain string) ([]sites.BackupInfo, error) {
 func (c Client) Restore(domain, name string) (sites.Result, error) {
 	resp, err := c.call(Request{Op: "restore", Domain: domain, Name: name})
 	return resp.Result, err
+}
+
+func (c Client) Firewall(op sites.FirewallOp) (sites.FirewallResult, error) {
+	resp, err := c.call(Request{Op: "firewall", FW: &op})
+	if err != nil || resp.FWRes == nil {
+		return sites.FirewallResult{}, err
+	}
+	return *resp.FWRes, nil
 }
 
 func (c Client) Usage() ([]sites.SiteUsage, error) {

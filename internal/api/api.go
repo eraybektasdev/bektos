@@ -38,6 +38,8 @@ type Server struct {
 	SecureCookies bool
 	// TrustProxy: take the client IP from X-Forwarded-For when the peer is loopback (Caddy in front).
 	TrustProxy bool
+	// PanelPort: TCP port the panel itself listens on when it is reachable from outside (0 = loopback only).
+	PanelPort int
 	// Vulnerability feed (WordPress security scans)
 	Vuln     *vuln.Holder
 	FeedPath string
@@ -87,6 +89,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/backups", s.auth(http.HandlerFunc(s.createBackup)))
 	mux.Handle("POST /api/v1/sites/{id}/backups/{name}/restore", s.auth(http.HandlerFunc(s.restoreBackup)))
 	mux.Handle("DELETE /api/v1/sites/{id}/backups/{name}", s.auth(http.HandlerFunc(s.deleteBackup)))
+	mux.Handle("GET /api/v1/firewall", s.auth(http.HandlerFunc(s.fwStatus)))
+	mux.Handle("PUT /api/v1/firewall", s.auth(s.sessionOnly(http.HandlerFunc(s.fwApply))))
+	mux.Handle("POST /api/v1/firewall/confirm", s.auth(s.sessionOnly(http.HandlerFunc(s.fwConfirm))))
+	mux.Handle("POST /api/v1/firewall/cancel", s.auth(s.sessionOnly(http.HandlerFunc(s.fwCancel))))
+	mux.Handle("POST /api/v1/firewall/jail", s.auth(s.sessionOnly(http.HandlerFunc(s.fwJail))))
+	mux.Handle("POST /api/v1/firewall/wplogin", s.auth(s.sessionOnly(http.HandlerFunc(s.fwWPLogin))))
 	mux.Handle("GET /api/v1/system/metrics", s.auth(http.HandlerFunc(s.metrics)))
 	mux.Handle("GET /api/v1/system/usage", s.auth(http.HandlerFunc(s.siteUsage)))
 	mux.Handle("GET /api/v1/sites/{id}/php", s.auth(http.HandlerFunc(s.phpInfo)))

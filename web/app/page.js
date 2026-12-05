@@ -69,6 +69,7 @@ function Dashboard({ user, onLogout }) {
   const [bk, setBk] = useState(null); const [cl, setCl] = useState(null); const [pu, setPu] = useState(null); const [dbi, setDbi] = useState(null); const [fm, setFm] = useState(null); const [edit, setEdit] = useState(null); const [logs, setLogs] = useState(null); const [report, setReport] = useState(null);
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
   const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
+  const [fw, setFw] = useState(null); const [fwf, setFwf] = useState({ deny: false, ports: "", blocked: [] }); const [fwIp, setFwIp] = useState(""); const [fwLeft, setFwLeft] = useState(0); const [banIp, setBanIp] = useState(""); const [banJail, setBanJail] = useState("");
   const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
   const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
   const [rmf, setRmf] = useState({ endpoint: "", region: "", bucket: "", prefix: "", access_key: "", secret_key: "", passphrase: "", keep: 14 });
@@ -103,6 +104,20 @@ function Dashboard({ user, onLogout }) {
   const restoreBackup = (b) => { const typed = prompt("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:"); if (typed === null) return;
     run("Geri yükleniyor…", async () => { const r = await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed }); setRes({ title: "Geri yüklendi", steps: r.steps }); await openBackups(bk.site); }); };
   const delBackup = (b) => { if (!confirm("Bu yedek silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); }); };
+
+  // firewall
+  const fwSync = (r, keepForm) => { setFw(r); setFwLeft(r.pending ? r.pending_seconds : 0); if (!keepForm) setFwf({ deny: r.config.default_deny, ports: (r.config.ports || []).join(", "), blocked: r.config.blocked || [] }); };
+  const fwLoad = () => api("/firewall").then((r) => fwSync(r, !!fwf.dirty)).catch(() => {});
+  useEffect(() => { if (page === "firewall") api("/firewall").then((r) => fwSync(r, false)).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!fw?.pending) return; const t = setInterval(() => setFwLeft((n) => { if (n <= 1) { clearInterval(t); api("/firewall").then((r) => fwSync(r, false)).catch(() => {}); return 0; } return n - 1; }), 1000); return () => clearInterval(t); }, [fw?.pending]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fwPorts = () => fwf.ports.split(/[\s,]+/).filter(Boolean).map(Number);
+  const fwApply = (blocked) => run("Güvenlik duvarı uygulanıyor…", async () => { const r = await api("/firewall", "PUT", { default_deny: fwf.deny, ports: fwPorts(), blocked: blocked || fwf.blocked }); fwSync(r, false); if (r.steps?.length) setOkMsg(r.steps.join(" · ")); });
+  const fwConfirm = () => run("Onaylanıyor…", async () => { fwSync(await api("/firewall/confirm", "POST", {}), false); setOkMsg("Güvenlik duvarı ayarı onaylandı."); });
+  const fwCancel = () => run("Geri alınıyor…", async () => { fwSync(await api("/firewall/cancel", "POST", {}), false); setOkMsg("Önceki ayara dönüldü."); });
+  const fwBlock = () => { const ip = fwIp.trim(); if (!ip) return; setFwIp(""); fwApply([...new Set([...fwf.blocked, ip])]); };
+  const fwUnblock = (ip) => fwApply(fwf.blocked.filter((x) => x !== ip));
+  const jailAct = (jail, ip, action) => run("fail2ban…", async () => { fwSync(await api("/firewall/jail", "POST", { jail, ip, action }), true); setBanIp(""); });
+  const wpLoginSet = (on) => run("Giriş koruması ayarlanıyor…", async () => { const r = await api("/firewall/wplogin", "POST", { enabled: on }); fwSync(r, true); setOkMsg(r.steps.join(" · ")); });
 
   // monitoring
   const loadMon = useCallback((h) => api("/system/metrics?hours=" + h).then(setMon).catch(() => {}), []);
@@ -173,6 +188,7 @@ function Dashboard({ user, onLogout }) {
     { id: "sites", label: "Siteler", icon: I.Server, badge: sites.length, group: "Yönetim" },
     { id: "security", label: "Güvenlik", icon: I.Shield, group: "Yönetim" },
     { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Yönetim" },
+    { id: "firewall", label: "Güvenlik duvarı", icon: I.FileShield, group: "Yönetim" },
     { id: "monitor", label: "İzleme", icon: I.Gauge, group: "Yönetim" },
   ];
   const footer = [{ id: "settings", label: "Ayarlar", icon: I.Settings }];
@@ -261,6 +277,45 @@ function Dashboard({ user, onLogout }) {
               {rm?.configured && <><Btn disabled={!!busyMsg} onClick={rmTest}>Bağlantıyı dene</Btn><Btn kind="danger" onClick={rmClear}>Kapat</Btn></>}
             </div>
           </div>
+        </Card>
+      </>}
+
+      {page === "firewall" && <>
+        <PageHeader title="Güvenlik duvarı" sub="IP engelleme, katı mod (yalnızca gerekli portlar açık) ve kaba kuvvet koruması." actions={<Pill tone={fw?.active ? "pos" : "neutral"}>{fw?.active ? "kurallar yüklü" : "kapalı"}</Pill>} />
+        {fw && !fw.nft_installed && <div className="bk-banner" data-tone="warn"><span>nftables kurulu değil; kurmak için sunucuda <code>apt install nftables</code> çalıştırın.</span></div>}
+        {fw?.pending && <div className="bk-banner" data-tone="warn" style={{ flexWrap: "wrap" }}><span><b>{fwLeft} sn</b> içinde onaylamazsanız eski ayara dönülür. Bu sayfayı görebiliyorsanız bağlantınız kesilmedi demektir.</span>
+          <span style={{ display: "flex", gap: 8 }}><Btn kind="primary" disabled={!!busyMsg} onClick={fwConfirm}>Onayla</Btn><Btn disabled={!!busyMsg} onClick={fwCancel}>Geri al</Btn></span></div>}
+        <Card title="Katı mod" action={<Pill tone={fw?.config.default_deny ? "pos" : "neutral"}>{fw?.config.default_deny ? "açık" : "kapalı"}</Pill>}
+          sub="Açıkken dışarıdan yalnızca aşağıdaki portlara bağlanılabilir; diğer her şey düşürülür. Değişiklik 90 saniyelik onay süresiyle uygulanır: bağlantınızı keserse kendiliğinden geri alınır.">
+          <div className="bk-stack">
+            <FieldRow label="Her zaman açık" value={(fw?.always_open || []).join(", ") || "—"} />
+            <Note>SSH (sshd'nin dinlediği portlar), 80/443 (web, HTTP/3 dahil) ve bu panel doğrudan dışarı açıksa onun portu hiçbir zaman kapatılmaz.</Note>
+            <Field label="Ek açık portlar (virgülle)"><Txt v={fwf.ports} set={(v) => setFwf({ ...fwf, ports: v, dirty: true })} placeholder="3306, 25, 587" /></Field>
+            <label style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={fwf.deny} onChange={(e) => setFwf({ ...fwf, deny: e.target.checked, dirty: true })} />Katı modu aç</label>
+            <div><Btn kind="primary" disabled={!!busyMsg || fw?.pending || !fw?.nft_installed} onClick={() => fwApply()}>Uygula</Btn></div>
+          </div>
+        </Card>
+        <Card title="Engellenen adresler" sub="Katı mod kapalıyken de çalışır. IP ya da aralık girin (203.0.113.7, 198.51.100.0/24). Bağlandığınız adres engellenemez.">
+          <div className="bk-stack">
+            <div style={{ display: "flex", gap: 8 }}><Txt v={fwIp} set={setFwIp} placeholder="203.0.113.7" /><Btn kind="primary" disabled={!!busyMsg || !fwIp.trim() || fw?.pending || !fw?.nft_installed} onClick={fwBlock}>Engelle</Btn></div>
+            {fwf.blocked.length === 0 && <Note>Engellenen adres yok.</Note>}
+            {fwf.blocked.map((ip) => <div className="ig-list-row" key={ip}><code style={{ flex: 1 }}>{ip}</code><Btn disabled={!!busyMsg || fw?.pending} onClick={() => fwUnblock(ip)}>Kaldır</Btn></div>)}
+          </div>
+        </Card>
+        <Card title="fail2ban (otomatik engelleme)" action={<Pill tone={fw?.fail2ban_installed ? "pos" : "warn"}>{fw?.fail2ban_installed ? "kurulu" : "kurulu değil"}</Pill>}
+          sub="Tekrar tekrar başarısız giriş deneyen adresleri geçici olarak engeller (SSH için hazır gelir).">
+          {!fw?.fail2ban_installed && <Note>Kurmak için sunucuda <code>apt install fail2ban</code> çalıştırın.</Note>}
+          {fw?.fail2ban_installed && <div className="bk-stack">
+            <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">WordPress giriş koruması</span><Note>wp-login.php'ye 10 dakikada 8 başarısız giriş → 1 saat engel. Siteler erişim günlüğü tutar (/var/log/caddy). Yeni siteler otomatik dahil edilir.</Note></div>
+              <Switch on={!!fw.wp_login_protection} onChange={wpLoginSet} label="WordPress giriş koruması" /></div>
+            {fw.jails.length === 0 && <Note>Etkin koruma (jail) yok.</Note>}
+            {fw.jails.map((j) => <div key={j.name} className="bk-stack"><div><span className="ig-strong">{j.name}</span> <Pill tone={j.banned.length ? "warn" : "neutral"}>{j.banned.length} engelli</Pill> <Pill>toplam {j.total_banned}</Pill></div>
+              {j.banned.map((ip) => <div className="ig-list-row" key={ip}><code style={{ flex: 1 }}>{ip}</code><Btn disabled={!!busyMsg} onClick={() => jailAct(j.name, ip, "unban")}>Engeli kaldır</Btn></div>)}</div>)}
+            {fw.jails.length > 0 && <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <select className="ig-field" style={{ width: 200 }} value={banJail || fw.jails[0].name} onChange={(e) => setBanJail(e.target.value)}>{fw.jails.map((j) => <option key={j.name} value={j.name}>{j.name}</option>)}</select>
+              <div style={{ flex: "1 1 160px" }}><Txt v={banIp} set={setBanIp} placeholder="Elle engellenecek IP" /></div>
+              <Btn disabled={!!busyMsg || !banIp} onClick={() => jailAct(banJail || fw.jails[0].name, banIp.trim(), "ban")}>Engelle</Btn></div>}
+          </div>}
         </Card>
       </>}
 
