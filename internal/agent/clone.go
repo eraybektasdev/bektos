@@ -214,7 +214,7 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 			conf = stagingCaddyConf(dst, dpublic, sock, string(h))
 			creds = map[string]string{"staging_user": "staging", "staging_password": pw}
 		}
-		if e := l.H.WriteFile(caddyPath, []byte(l.maybeLog(ctx, conf, dst)), 0o644); e != nil {
+		if e := l.H.WriteFile(caddyPath, []byte(l.maybeWAF(ctx, l.maybeLog(ctx, conf, dst), dst)), 0o644); e != nil {
 			return e
 		}
 		undo = append(undo, func() { _ = l.H.Remove(caddyPath); _ = run("", "systemctl", "reload", "caddy") })

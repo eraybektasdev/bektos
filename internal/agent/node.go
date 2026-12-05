@@ -92,7 +92,7 @@ func (l *Linux) provisionNode(req sites.Request) (res sites.Result, err error) {
 	}
 
 	if err = step("Caddy yapılandırması yazıldı, SSL otomatik alınacak", func() error {
-		if e := l.H.WriteFile(caddyPath, []byte(appCaddyConf(domain, req.Port)), 0o644); e != nil {
+		if e := l.H.WriteFile(caddyPath, []byte(l.maybeWAF(ctx, appCaddyConf(domain, req.Port), domain)), 0o644); e != nil {
 			return e
 		}
 		undo = append(undo, func() { _ = l.H.Remove(caddyPath); _ = run("", "systemctl", "reload", "caddy") })

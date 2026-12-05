@@ -173,7 +173,7 @@ func (l *Linux) provisionWP(req sites.Request) (res sites.Result, err error) {
 	}
 
 	if err = step("Caddy yapılandırması yazıldı, SSL otomatik alınacak", func() error {
-		if e := l.H.WriteFile(caddyPath, []byte(l.maybeLog(ctx, caddyConf(domain, public, sock), domain)), 0o644); e != nil {
+		if e := l.H.WriteFile(caddyPath, []byte(l.maybeWAF(ctx, l.maybeLog(ctx, caddyConf(domain, public, sock), domain), domain)), 0o644); e != nil {
 			return e
 		}
 		undo = append(undo, func() { _ = l.H.Remove(caddyPath); _ = run("", "systemctl", "reload", "caddy") })

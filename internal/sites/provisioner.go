@@ -139,17 +139,18 @@ type Provisioner interface {
 	Backups(domain string) ([]BackupInfo, error) // newest first
 	Restore(domain, name string) (Result, error)
 	DeleteBackup(domain, name string) error
-	Mail(op MailOp) (MailResult, error)                          // Postfix, Dovecot, DKIM: domains, mailboxes, aliases
-	Firewall(op FirewallOp) (FirewallResult, error)              // nftables rules, blocked IPs, fail2ban
-	Usage() ([]SiteUsage, error)                                 // read-only: disk and process use per site
-	PHP(domain string, op PHPOp) (PHPResult, error)              // WordPress: PHP version and limits
-	Cron(domain string, op CronOp) (CronResult, error)           // scheduled commands run as the site user
-	Remote(op RemoteOp) (RemoteResult, error)                    // off-server (S3-compatible) backup copies
-	Push(src, dst, what string) (Result, error)                  // staging → live: code | db | all; backs up the target first, rolls back on failure
-	Clone(src, dst, backup string, staging bool) (Result, error) // WordPress copy to a new domain (from live or a backup)
-	DB(domain, op string) (DBResult, error)                      // WordPress database overview and fixed maintenance actions
-	Files(domain string, op FileOp) (FileResult, error)          // file manager (WordPress web root)
-	WPUpdate(domain, target, slug string) (Result, error)        // core|plugin|theme|all; backs up first, rolls back on failure
+	Security(domain string, op SecurityOp) (SecurityResult, error) // request filter (WAF-lite), malware scan, quarantine
+	Mail(op MailOp) (MailResult, error)                            // Postfix, Dovecot, DKIM: domains, mailboxes, aliases
+	Firewall(op FirewallOp) (FirewallResult, error)                // nftables rules, blocked IPs, fail2ban
+	Usage() ([]SiteUsage, error)                                   // read-only: disk and process use per site
+	PHP(domain string, op PHPOp) (PHPResult, error)                // WordPress: PHP version and limits
+	Cron(domain string, op CronOp) (CronResult, error)             // scheduled commands run as the site user
+	Remote(op RemoteOp) (RemoteResult, error)                      // off-server (S3-compatible) backup copies
+	Push(src, dst, what string) (Result, error)                    // staging → live: code | db | all; backs up the target first, rolls back on failure
+	Clone(src, dst, backup string, staging bool) (Result, error)   // WordPress copy to a new domain (from live or a backup)
+	DB(domain, op string) (DBResult, error)                        // WordPress database overview and fixed maintenance actions
+	Files(domain string, op FileOp) (FileResult, error)            // file manager (WordPress web root)
+	WPUpdate(domain, target, slug string) (Result, error)          // core|plugin|theme|all; backs up first, rolls back on failure
 }
 
 // DryRun only describes what would be done.

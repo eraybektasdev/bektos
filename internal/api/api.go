@@ -129,6 +129,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/mail/aliases", s.auth(s.sessionOnly(http.HandlerFunc(s.mailAliasAdd))))
 	mux.Handle("DELETE /api/v1/mail/aliases/{domain}/{local}", s.auth(s.sessionOnly(http.HandlerFunc(s.mailAliasDel))))
 	mux.Handle("POST /api/v1/mail/dns", s.auth(s.sessionOnly(http.HandlerFunc(s.mailDNS))))
+	mux.Handle("GET /api/v1/security", s.auth(http.HandlerFunc(s.secStatus)))
+	mux.Handle("POST /api/v1/security/waf", s.auth(s.sessionOnly(http.HandlerFunc(s.secWAF))))
+	mux.Handle("POST /api/v1/sites/{id}/malware-scan", s.auth(http.HandlerFunc(s.malwareScan)))
+	mux.Handle("POST /api/v1/sites/{id}/quarantine", s.auth(s.sessionOnly(http.HandlerFunc(s.quarantineFile))))
 	mux.Handle("PUT /api/v1/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.remoteSet))))
 	mux.Handle("DELETE /api/v1/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.remoteClear))))
 	mux.Handle("POST /api/v1/remote/test", s.auth(http.HandlerFunc(s.remoteTest)))
@@ -263,7 +267,7 @@ func readOnlyOK(r *http.Request) bool {
 	if r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return true
 	}
-	return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/scan")
+	return r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/scan") || strings.HasSuffix(r.URL.Path, "/malware-scan"))
 }
 
 // sessionOnly rejects API tokens: used for token management, passwords and secrets.

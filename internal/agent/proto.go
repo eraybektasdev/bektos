@@ -30,6 +30,7 @@ type Request struct {
 	PHP     *sites.PHPOp      `json:"php,omitempty"`
 	FW      *sites.FirewallOp `json:"firewall,omitempty"`
 	Mail    *sites.MailOp     `json:"mail,omitempty"`
+	Sec     *sites.SecurityOp `json:"security,omitempty"`
 	Slug    string            `json:"slug,omitempty"`
 }
 
@@ -44,6 +45,7 @@ type Response struct {
 	CronRes   *sites.CronResult     `json:"cron_result,omitempty"`
 	PHPRes    *sites.PHPResult      `json:"php_result,omitempty"`
 	FWRes     *sites.FirewallResult `json:"firewall_result,omitempty"`
+	SecRes    *sites.SecurityResult `json:"security_result,omitempty"`
 	MailRes   *sites.MailResult     `json:"mail_result,omitempty"`
 	UsageRes  []sites.SiteUsage     `json:"usage,omitempty"`
 	Files     *sites.FileResult     `json:"files,omitempty"`
@@ -157,6 +159,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, FWRes: &fr})
+	case "security":
+		if req.Sec == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		sr, err := p.Security(req.Domain, *req.Sec)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, SecRes: &sr})
 	case "mail":
 		if req.Mail == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -339,6 +352,14 @@ func (c Client) Firewall(op sites.FirewallOp) (sites.FirewallResult, error) {
 		return sites.FirewallResult{}, err
 	}
 	return *resp.FWRes, nil
+}
+
+func (c Client) Security(domain string, op sites.SecurityOp) (sites.SecurityResult, error) {
+	resp, err := c.call(Request{Op: "security", Domain: domain, Sec: &op})
+	if err != nil || resp.SecRes == nil {
+		return sites.SecurityResult{}, err
+	}
+	return *resp.SecRes, nil
 }
 
 func (c Client) Mail(op sites.MailOp) (sites.MailResult, error) {

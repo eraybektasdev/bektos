@@ -72,6 +72,7 @@ function Dashboard({ user, onLogout }) {
   const [fw, setFw] = useState(null); const [fwf, setFwf] = useState({ deny: false, ports: "", blocked: [] }); const [fwIp, setFwIp] = useState(""); const [fwLeft, setFwLeft] = useState(0); const [banIp, setBanIp] = useState(""); const [banJail, setBanJail] = useState("");
   const [dns, setDns] = useState(null); const [dnsTok, setDnsTok] = useState(""); const [dnsIp, setDnsIp] = useState(""); const [zones, setZones] = useState([]); const [zone, setZone] = useState(""); const [recs, setRecs] = useState([]); const [nr, setNr] = useState({ type: "A", name: "", content: "", ttl: 1, priority: 10 }); const [pointDom, setPointDom] = useState("");
   const [ml, setMl] = useState(null); const [mlHost, setMlHost] = useState(""); const [mlDom, setMlDom] = useState(""); const [mlBox, setMlBox] = useState({ domain: "", local: "", password: "" }); const [mlAl, setMlAl] = useState({ domain: "", local: "", dest: "" });
+  const [waf, setWaf] = useState(null); const [mal, setMal] = useState(null);
   const [nt, setNt] = useState(null); const [ntUrl, setNtUrl] = useState("");
   const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
   const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
@@ -107,6 +108,12 @@ function Dashboard({ user, onLogout }) {
   const restoreBackup = (b) => { const typed = prompt("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:"); if (typed === null) return;
     run("Geri yükleniyor…", async () => { const r = await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed }); setRes({ title: "Geri yüklendi", steps: r.steps }); await openBackups(bk.site); }); };
   const delBackup = (b) => { if (!confirm("Bu yedek silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); }); };
+
+  // istek filtresi + zararlı yazılım taraması
+  useEffect(() => { if (page === "security") api("/security").then(setWaf).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const wafSet = (on) => run("İstek filtresi ayarlanıyor…", async () => { const r = await api("/security/waf", "POST", { enabled: on }); setWaf(r); setOkMsg(r.steps.join(" · ")); });
+  const malScan = (s) => run(s.domain + " taranıyor… (büyük sitelerde birkaç dakika sürebilir)", async () => { const r = await api("/sites/" + s.id + "/malware-scan", "POST", {}); setMal({ ...r, domain: s.domain, id: s.id }); });
+  const quar = (f) => confirm(f + " dosyası karantinaya alınsın mı?\n\nDosya siteden kaldırılır ve sunucuda yalnızca yönetici erişimli bir klasöre taşınır. WordPress çekirdek dosyası ise site bozulabilir; önce yedek almanız önerilir.") && run("Karantinaya alınıyor…", async () => { const r = await api("/sites/" + mal.id + "/quarantine", "POST", { path: f }); setOkMsg(r.steps.join(" · ")); setMal({ ...mal, findings: mal.findings.filter((x) => x.file !== f), core_modified: mal.core_modified.filter((x) => x !== f) }); });
 
   // e-posta
   useEffect(() => { if (page === "mail") api("/mail").then(setMl).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -279,6 +286,21 @@ function Dashboard({ user, onLogout }) {
                 <div style={{ display: "flex", gap: 8 }}><Btn kind="primary" disabled={!key} onClick={saveKey}>Kaydet</Btn><Btn disabled={!vs?.key_set || vs?.updating} onClick={() => updateVuln("wordfence")}>Wordfence'ten yükle</Btn></div></div></details>
           </div>
         </Card>
+        <Card title="İstek filtresi (temel WAF)" action={<Pill tone={waf?.waf ? "pos" : "neutral"}>{waf?.waf ? "açık" : "kapalı"}</Pill>}
+          sub="Tüm sitelerde yol gezintisi (../), SQL enjeksiyonu (union select), <script> ve /etc/passwd denemelerini ve sqlmap/nikto/wpscan gibi tarayıcıları 403 ile durdurur. Tam bir WAF değildir; tanınmış saldırı denemelerini eler. Nadiren meşru bir isteği engelleyebilir; sorun olursa kapatın.">
+          <Switch on={!!waf?.waf} onChange={wafSet} label="İstek filtresi" />
+        </Card>
+        <Card title="Zararlı yazılım taraması" sub="Sitelerin PHP dosyalarında web shell, kodlanmış eval, gizli spam bağlantıları ve yükleme klasöründeki PHP dosyalarını arar; WordPress çekirdeğini resmî sürümle karşılaştırır; ClamAV kuruluysa onu da çalıştırır.">
+          {sites.filter((s) => wp(s) || s.kind === "node" || s.kind === "nextjs").length === 0 && <Note>Taranacak site yok.</Note>}
+          {sites.filter((s) => wp(s) || s.kind === "node" || s.kind === "nextjs").map((s) => (<div className="ig-list-row" key={s.id}><span className="ig-strong" style={{ flex: 1 }}>{s.domain}</span><Btn disabled={!!busyMsg} onClick={() => malScan(s)}>Tara</Btn></div>))}
+        </Card>
+        {mal && <Card title={"Tarama sonucu: " + mal.domain} action={<Pill tone={mal.findings.length || mal.core_modified.length ? "neg" : "pos"}>{mal.findings.length + mal.core_modified.length} bulgu</Pill>}
+          sub={"Çekirdek karşılaştırması: " + (mal.core_checked ? "yapıldı" : "yapılamadı (WordPress değilse ya da ağ yoksa)") + " · ClamAV: " + (mal.clamav === "skipped" ? "kurulu değil" : mal.clamav === "clean" ? "temiz" : "bulgu var")}>
+          {mal.findings.length === 0 && mal.core_modified.length === 0 && <Note>Şüpheli bir şey bulunamadı. Bu, sitenin temiz olduğunun garantisi değildir.</Note>}
+          {mal.truncated && <Note>Çok fazla bulgu var; ilk 200'ü gösteriliyor.</Note>}
+          {mal.findings.map((f, i) => <div className="ig-list-row" key={"f" + i} style={{ alignItems: "flex-start" }}><div style={{ flex: 1, minWidth: 0 }}><code style={{ wordBreak: "break-all" }}>{f.file}{f.line ? ":" + f.line : ""}</code> <Pill tone={f.severity === "medium" ? "warn" : "neg"}>{f.rule}</Pill>{f.snippet && <Note>{f.snippet}</Note>}</div><Btn disabled={!!busyMsg} onClick={() => quar(f.file)}>Karantinaya al</Btn></div>)}
+          {mal.core_modified.map((f) => <div className="ig-list-row" key={"c" + f}><div style={{ flex: 1 }}><code>{f}</code> <Pill tone="neg">çekirdek dosyası değişmiş ya da fazladan</Pill></div><Btn disabled={!!busyMsg} onClick={() => quar(f)}>Karantinaya al</Btn></div>)}
+        </Card>}
         <Card title="Site taraması" sub="WordPress sitelerinin çekirdek, eklenti ve temalarını zafiyet veritabanıyla karşılaştırır.">
           {sites.filter(wp).length === 0 && <Note>Taranacak WordPress sitesi yok.</Note>}
           {sites.filter(wp).map((s) => (<div className="ig-list-row" key={s.id}><span className="ig-strong" style={{ flex: 1 }}>{s.domain}</span><Btn disabled={!!busyMsg} onClick={() => scan(s)}>Tara</Btn></div>))}

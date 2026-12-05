@@ -75,3 +75,7 @@ func (DryRun) Firewall(op FirewallOp) (FirewallResult, error) {
 func (DryRun) Mail(op MailOp) (MailResult, error) {
 	return MailResult{Ports: []int{25, 587, 993}, Domains: []MailDomain{}}, nil
 }
+
+func (DryRun) Security(domain string, op SecurityOp) (SecurityResult, error) {
+	return SecurityResult{Findings: []MalwareFinding{}, CoreModified: []string{}, Clam: "skipped"}, nil
+}
