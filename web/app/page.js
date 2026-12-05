@@ -778,8 +778,8 @@ function Dashboard({ user, onLogout }) {
 
       {im && <Modal title="Başka sunucudan site içe aktar" onClose={() => setIm(null)} footer={<><Btn onClick={() => setIm(null)}>Vazgeç</Btn><Btn kind="primary" disabled={!!busyMsg || !im.file || !im.domain.trim() || !im.email.trim()} onClick={imRun}>İçe aktar</Btn></>}>
         <div className="bk-stack">
-          <Note>cPanel tam yedeği (cpmove-….tar.gz) veya içinde WordPress klasörü ve tek bir .sql dosyası olan .tar.gz / .zip arşivi. Yalnızca WordPress siteleri. Site yeni bir kullanıcı, veritabanı ve parolayla kurulur; adresler yeni alan adına çevrilir. Başarısız olursa yeni site geri alınır.</Note>
-          <Field label="Arşiv dosyası"><input type="file" accept=".gz,.tgz,.tar,.zip" disabled={!!busyMsg} onChange={(e) => imUpload(e.target.files[0])} /></Field>
+          <Note>cPanel, DirectAdmin, Plesk, Hestia tam yedeği (cpmove-….tar.gz, .tar.zst, .tar…) veya içinde WordPress klasörü ve tek bir .sql dosyası olan .tar.gz / .zip arşivi. Yalnızca WordPress siteleri. Site yeni bir kullanıcı, veritabanı ve parolayla kurulur; adresler yeni alan adına çevrilir. Başarısız olursa yeni site geri alınır.</Note>
+          <Field label="Arşiv dosyası"><input type="file" accept=".gz,.tgz,.tar,.zip,.zst,.tzst,.bz2,.tbz2,.xz,.txz" disabled={!!busyMsg} onChange={(e) => imUpload(e.target.files[0])} /></Field>
           {im.files.length > 0 && <Field label="Yüklenmiş dosya"><select className="ig-field" value={im.file} onChange={(e) => setIm({ ...im, file: e.target.value })}><option value="">Seçin…</option>{im.files.map((f) => <option key={f.name} value={f.name}>{f.name} ({Math.round(f.size / 1048576)} MB)</option>)}</select></Field>}
           <Field label="Yeni alan adı"><Txt v={im.domain} set={(v) => setIm({ ...im, domain: v })} placeholder="ornek.com" /></Field>
           <Field label="Yönetici e-postası"><Txt v={im.email} set={(v) => setIm({ ...im, email: v })} placeholder="ben@ornek.com" /></Field>

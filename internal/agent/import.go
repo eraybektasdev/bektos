@@ -121,10 +121,30 @@ func (l *Linux) Import(domain string, op sites.ImportOp) (res sites.Result, err 
 		}
 		err = run("", "unzip", "-q", "-o", archive, "-d", stage)
 	} else {
+		if strings.HasSuffix(op.File, ".zst") || strings.HasSuffix(op.File, ".tzst") {
+			if e := run("", "test", "-x", "/usr/bin/zstd"); e != nil {
+				if e := run("", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "zstd"); e != nil {
+					return res, fmt.Errorf("zstd kurulamadı: %s", shortErr(e))
+				}
+			}
+		}
 		err = run("", "tar", "--no-same-owner", "--no-same-permissions", "-xf", archive, "-C", stage)
 	}
 	if err != nil {
 		return res, fmt.Errorf("arşiv açılamadı: %s", shortErr(err))
+	}
+	// Plesk backups keep the site content in nested .tgz files next to the XML manifest: open them one level deep
+	if first := strings.TrimSpace(out("find", stage, "-name", "wp-config.php", "-type", "f")); first == "" {
+		for _, n := range strings.Split(strings.TrimSpace(out("find", stage, "(", "-name", "*.tgz", "-o", "-name", "*.tar.gz", "-o", "-name", "*.tar", ")", "-type", "f")), "\n") {
+			if n == "" || !strings.HasPrefix(n, stage+"/") {
+				continue
+			}
+			dir := n + ".d"
+			if run("", "mkdir", "-m", "0700", dir) == nil {
+				_ = run("", "tar", "--no-same-owner", "--no-same-permissions", "-xf", n, "-C", dir)
+			}
+		}
+		add("iç içe arşivler açıldı (Plesk)")
 	}
 	// only plain files and folders survive: links could point at server files, devices have no business here
 	if odd := out("find", stage, "!", "-type", "f", "!", "-type", "d"); odd != "" {

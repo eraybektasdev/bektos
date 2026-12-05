@@ -31,3 +31,16 @@ func TestPickSQL(t *testing.T) {
 		t.Fatal("yalnızca mysql.sql içe aktarılmamalı")
 	}
 }
+
+func TestPickDocrootOtherPanels(t *testing.T) {
+	for in, want := range map[string]string{
+		"/s/domains/ornek.com/public_html/wp-config.php":       "/s/domains/ornek.com/public_html",       // DirectAdmin
+		"/s/backup/x/httpdocs/wp-config.php":                   "/s/backup/x/httpdocs",                   // Plesk
+		"/s/web/ornek.com.tgz.d/httpdocs/wp-config.php":        "/s/web/ornek.com.tgz.d/httpdocs",        // Plesk nested archive
+		"/s/home/user/web/ornek.com/public_html/wp-config.php": "/s/home/user/web/ornek.com/public_html", // Hestia/Vesta
+	} {
+		if got, err := pickDocroot([]string{in}); err != nil || got != want {
+			t.Errorf("%s: %q %v", in, got, err)
+		}
+	}
+}

@@ -14,7 +14,7 @@ func ValidImportName(n string) bool {
 	if !importNameRe.MatchString(n) {
 		return false
 	}
-	for _, ext := range []string{".tar.gz", ".tgz", ".tar", ".zip"} {
+	for _, ext := range []string{".tar.gz", ".tgz", ".tar", ".zip", ".tar.zst", ".tzst", ".tar.bz2", ".tbz2", ".tar.xz", ".txz"} {
 		if len(n) > len(ext) && n[len(n)-len(ext):] == ext {
 			return true
 		}

@@ -45,7 +45,7 @@ func (s *Server) importList(w http.ResponseWriter, r *http.Request) {
 func (s *Server) importUpload(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if !sites.ValidImportName(name) {
-		writeErr(w, 400, "dosya adı .tar.gz, .tgz, .tar veya .zip ile bitmeli (yalnızca harf, rakam, nokta, tire, alt çizgi)")
+		writeErr(w, 400, "dosya adı .tar.gz, .tgz, .tar, .tar.zst, .tar.bz2, .tar.xz veya .zip ile bitmeli (yalnızca harf, rakam, nokta, tire, alt çizgi)")
 		return
 	}
 	rc := http.NewResponseController(w)
