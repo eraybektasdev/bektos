@@ -12,7 +12,7 @@ import (
 // The file manager works on a WordPress site's web root only (see agent.Files for the safety model).
 
 func (s *Server) fileOp(w http.ResponseWriter, r *http.Request, op sites.FileOp, audit string) (sites.FileResult, bool) {
-	site := s.wpSite(w, r)
+	site := s.siteOfKinds(w, r, "dosya yöneticisi yalnızca WordPress ve statik siteler için", "wordpress", "static")
 	if site == nil {
 		return sites.FileResult{}, false
 	}

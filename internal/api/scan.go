@@ -166,6 +166,11 @@ func (s *Server) StartAutoUpdate(interval time.Duration) {
 }
 
 func (s *Server) wpSite(w http.ResponseWriter, r *http.Request) *store.Site {
+	return s.siteOfKinds(w, r, "bu işlem yalnızca WordPress siteleri için", "wordpress")
+}
+
+// siteOfKinds resolves {id} and checks the site is one of the given kinds.
+func (s *Server) siteOfKinds(w http.ResponseWriter, r *http.Request, msg string, kinds ...string) *store.Site {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
 		writeErr(w, 400, "geçersiz id")
@@ -179,11 +184,13 @@ func (s *Server) wpSite(w http.ResponseWriter, r *http.Request) *store.Site {
 		writeErr(w, 500, "hata")
 		return nil
 	}
-	if site.Kind != "wordpress" {
-		writeErr(w, 400, "bu işlem yalnızca WordPress siteleri için")
-		return nil
+	for _, k := range kinds {
+		if site.Kind == k {
+			return site
+		}
 	}
-	return site
+	writeErr(w, 400, msg)
+	return nil
 }
 
 func (s *Server) scanSite(w http.ResponseWriter, r *http.Request) {

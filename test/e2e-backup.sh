@@ -15,8 +15,8 @@ echo "yedekte olmali" > $P/marker.txt; chown $ID:$ID $P/marker.txt
 echo "--- yedek al";  api -X POST -d '{}' localhost:8443/api/v1/sites/1/backups; echo
 echo "dir: $(stat -c '%a %U' /var/backups/bektos) $(stat -c '%a %U' /var/backups/bektos/wp.localhost)"
 ls -l /var/backups/bektos/wp.localhost
-echo "arsiv icerigi:"; tar -tzf /var/backups/bektos/wp.localhost/*.tar.gz | grep -E '^(db.sql|public/wp-config.php|public/marker.txt)$'
-FIRST=$(ls /var/backups/bektos/wp.localhost | grep -E '^[0-9]{14}\.tar\.gz$' | sort | head -1)
+FIRST=$(ls /var/backups/bektos/wp.localhost | grep -E '^[0-9]{14}\.tar\.gz$' | sort | tail -1)  # en yenisi: az önce alınan
+echo "arsiv icerigi:"; tar -tzf /var/backups/bektos/wp.localhost/$FIRST | grep -E '^(db.sql|public/wp-config.php|public/marker.txt)$'
 
 echo "--- siteyi boz"
 wpc option update blogname DEGISTI >/dev/null

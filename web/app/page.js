@@ -314,19 +314,19 @@ function Dashboard({ user, onLogout }) {
   const delToken = (t) => { if (!confirm(t.name + " token'ı iptal edilsin mi?")) return; run("İptal ediliyor…", async () => { await api("/tokens/" + t.id, "DELETE"); loadTokens(); }); };
 
   const nav0 = [
-    { id: "home", label: "Anasayfa", icon: I.LayoutGrid, group: "Yönetim" },
-    { id: "sites", label: "Siteler", icon: I.Server, badge: sites.length, group: "Yönetim" },
-    { id: "security", label: "Güvenlik", icon: I.Shield, group: "Yönetim" },
-    { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Yönetim" },
-    { id: "mail", label: "E-posta", icon: I.FileShield, group: "Yönetim" },
-    { id: "server", label: "Sunucu", icon: I.Gauge, group: "Yönetim" },
-    { id: "apps", label: "Uygulamalar", icon: I.LayoutGrid, group: "Yönetim" },
-    { id: "assistant", label: "Asistan", icon: I.Bug, group: "Yönetim" },
-    { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Yönetim" },
-    { id: "firewall", label: "Güvenlik duvarı", icon: I.FileShield, group: "Yönetim" },
-    { id: "monitor", label: "İzleme", icon: I.Gauge, group: "Yönetim" },
-    { id: "audit", label: "Denetim kaydı", icon: I.FileText, group: "Yönetim" },
-    { id: "users", label: "Kullanıcılar", icon: I.Shield, group: "Yönetim" },
+    { id: "home", label: "Anasayfa", icon: I.LayoutGrid, group: "Genel" },
+    { id: "sites", label: "Siteler", icon: I.Server, badge: sites.length, group: "Web" },
+    { id: "apps", label: "Uygulamalar", icon: I.LayoutGrid, group: "Web" },
+    { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Web" },
+    { id: "mail", label: "E-posta", icon: I.FileShield, group: "Web" },
+    { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Web" },
+    { id: "security", label: "Güvenlik", icon: I.Shield, group: "Güvenlik" },
+    { id: "firewall", label: "Güvenlik duvarı", icon: I.FileShield, group: "Güvenlik" },
+    { id: "server", label: "Sunucu", icon: I.Gauge, group: "Sunucu" },
+    { id: "monitor", label: "İzleme", icon: I.Gauge, group: "Sunucu" },
+    { id: "audit", label: "Denetim kaydı", icon: I.FileText, group: "Sunucu" },
+    { id: "users", label: "Kullanıcılar", icon: I.Shield, group: "Hesap" },
+    { id: "assistant", label: "Asistan", icon: I.Bug, group: "Hesap" },
   ];
   // clients see only their sites; viewers everything but user management; admins everything
   const nav = nav0.filter((n) => me.role === "admin" || (me.role === "viewer" && n.id !== "users" && n.id !== "assistant") || (me.role === "client" && n.id === "sites"));
@@ -336,7 +336,7 @@ function Dashboard({ user, onLogout }) {
 
   const siteActions = (s) => [
     { label: "Yedekler", icon: I.Download, onClick: () => openBackups(s) },
-    { label: "Dosyalar", icon: I.FileText, onClick: () => { setEdit(null); fmLoad(s, "/"); }, hidden: !wp(s) },
+    { label: "Dosyalar", icon: I.FileText, onClick: () => { setEdit(null); fmLoad(s, "/"); }, hidden: !wp(s) && s.kind !== "static" },
     { label: "Veritabanı", icon: I.Database, onClick: () => dbOpen(s), hidden: !wp(s) },
     { label: "Klonla", icon: I.LayoutGrid, onClick: () => clOpen(s), hidden: !wp(s) },
     { label: "Canlıya aktar", icon: I.ArrowUp, onClick: () => puOpen(s), hidden: !wp(s) },
@@ -354,8 +354,9 @@ function Dashboard({ user, onLogout }) {
     { label: "Sil", icon: I.Trash, onClick: () => del(s), danger: true },
   ];
 
-  const ui = { Card, PageHeader, Btn, Note, Txt, Field, Pill, FieldRow };
+  const ui = { Card, PageHeader, Btn, Note, Txt, Field, Pill, FieldRow, Switch };
   const siteH = {
+    run, ok: setOkMsg, goto: setPage,
     backupNow: (s) => run("Yedek alınıyor…", async () => { const r = await api("/sites/" + s.id + "/backups", "POST", {}); if (r.remote_error) setErr("Yedek alındı ama uzağa kopyalanamadı: " + r.remote_error); else setOkMsg("Yedek alındı."); }),
     updateWP, deploy, scan, del,
     backups: openBackups, db: dbOpen, clone: clOpen, push: puOpen, php: phOpen, cache: caOpen, limits: lmOpen, protect: prOpen, hook: hkOpen, sftp: sfOpen, cron: crOpen, logs: showLogs,
@@ -529,6 +530,17 @@ function Dashboard({ user, onLogout }) {
             {kpi("Bellek", L ? "%" + mp.toFixed(0) : "–", L ? gb(L.mem_used) + " / " + gb(L.mem_total) : "")}
             {kpi("Disk", L ? "%" + dp.toFixed(0) : "–", L ? gb(L.disk_used) + " / " + gb(L.disk_total) : "")}
           </div>
+          <Card title="Hızlı başlangıç" sub={sites.length === 0 ? "Henüz site yok. İlk sitenizi birkaç adımda kurun." : "Sık kullanılan işlemler."}>
+            <div className="bk-form">
+              {[["Yeni WordPress sitesi", "Sürüm, PHP ve yönetici hesabını seçerek kurun.", () => setPage("newsite"), true],
+                ["Başka sunucudan taşı", "cPanel, DirectAdmin, Plesk yedeğini içe aktarın.", () => { setPage("sites"); imOpen(); }],
+                ["E-posta kutusu aç", "Alan adınız için posta kutusu ve webmail.", () => setPage("mail")],
+                ["Alan adı / DNS", "Kayıtları Cloudflare ile yönetin.", () => setPage("dns")],
+                ["Yedekleme", "Zamanlanmış ve uzak yedekler.", () => setPage("backup")],
+                ["Güvenlik taraması", "Zafiyet ve zararlı yazılım kontrolü.", () => setPage("security")]].map(([t, d, fn, hot]) =>
+                <button key={t} type="button" className="ig-card" onClick={fn} style={{ textAlign: "left", cursor: "pointer", padding: 14, border: hot && sites.length === 0 ? "2px solid var(--ig-accent, #111)" : undefined }}><div className="ig-strong" style={{ marginBottom: 4 }}>{t}</div><Note>{d}</Note></button>)}
+            </div>
+          </Card>
           <Card title="Sağlık" sub="Panelin kendi kontrollerinden hesaplanır; bir güvenlik garantisi değildir." action={<Pill tone={score >= 85 ? "pos" : score >= 60 ? "warn" : "neg"}>{score}/100</Pill>}>
             {checks.length === 0 && <Note>Veri toplanıyor…</Note>}
             {checks.map((c, i) => <div className="ig-list-row" key={i}><span style={{ flex: 1 }}>{c.label}</span><Pill tone={c.ok ? "pos" : c.bad ? "neg" : "warn"}>{c.ok ? "iyi" : c.bad ? "kritik" : "dikkat"}</Pill></div>)}

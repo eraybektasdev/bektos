@@ -10,6 +10,10 @@ const unescape = (s) => s.replace(/\\n/g, "\n").replace(/\\"/g, '"').replace(/\\
 const exact = new Map(Object.entries(en).map(([k, v]) => [unescape(k), unescape(v)]));
 const frags = [...exact.entries()].filter(([k]) => k.trim().length >= 8).sort((a, b) => b[0].length - a[0].length);
 const cache = new Map();
+// "45 gün", "12 satır": number + short unit words are too short to live in en.json as fragments.
+const notLetter = "(?![A-Za-zÇĞİÖŞÜçğıöşü])";
+const unitRules = [["gün", "days"], ["saat", "hours"], ["satır", "rows"], ["tablo", "tables"], ["kayıt", "records"], ["eklenti", "plugins"], ["tema", "themes"], ["süreç", "processes"], ["dk", "min"], ["sn", "sec"], ["etkin", "active"]]
+  .map(([tr, en]) => [new RegExp("(\\d[\\d.,]*)\\s*" + tr + notLetter, "g"), "$1 " + en]);
 
 export function tr(text) {
   if (!text || !/[A-Za-zÇĞİÖŞÜçğıöşü]/.test(text)) return text;
@@ -18,7 +22,10 @@ export function tr(text) {
   const m = text.match(/^(\s*)([\s\S]*?)(\s*)$/);
   const core = exact.get(m[2]);
   if (core !== undefined) out = m[1] + core + m[3];
-  else for (const [k, v] of frags) if (out.includes(k)) out = out.split(k).join(v);
+  else {
+    for (const [k, v] of frags) if (out.includes(k)) out = out.split(k).join(v);
+    for (const [re, v] of unitRules) out = out.replace(re, v);
+  }
   if (cache.size > 5000) cache.clear();
   cache.set(text, out);
   return out;

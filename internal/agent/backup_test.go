@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 )
 
 // bkHost simulates a site's disk: which paths exist, what ls shows, what an archive contains.
@@ -201,5 +202,22 @@ func TestRestoreAppStopsAndStarts(t *testing.T) {
 	stop, start := idx(h.fakeHost, "systemctl stop bektos-app-"), idx(h.fakeHost, "systemctl start bektos-app-")
 	if stop < 0 || start < stop {
 		t.Fatalf("stop=%d start=%d %v", stop, start, h.cmds)
+	}
+}
+
+func TestNextBackupNameNeverReusesAName(t *testing.T) {
+	h := &bkHost{fakeHost: &fakeHost{}, archives: "29990101000000.tar.gz\n"}
+	l := &Linux{H: h}
+	if got := l.nextBackupName(context.Background(), backupRoot+"/a.test"); got != "29990101000001.tar.gz" {
+		t.Fatalf("name must follow the newest archive, got %s", got)
+	}
+	// an archive made in the current second must not be reused either
+	h.archives = time.Now().UTC().Format("20060102150405") + ".tar.gz\n"
+	if got := l.nextBackupName(context.Background(), backupRoot+"/a.test"); got == strings.TrimSpace(h.archives) {
+		t.Fatalf("same-second archive name reused: %s", got)
+	}
+	h.archives = ""
+	if got := l.nextBackupName(context.Background(), backupRoot+"/a.test"); !strings.HasSuffix(got, ".tar.gz") || len(got) != len("20260101000000.tar.gz") {
+		t.Fatalf("bad name %s", got)
 	}
 }

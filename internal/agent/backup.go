@@ -23,6 +23,9 @@ func (l *Linux) siteKind(ctx context.Context, home string) (string, error) {
 	if _, e := l.H.Run(ctx, "", "test", "-f", home+"/public/wp-config.php"); e == nil {
 		return "wordpress", nil
 	}
+	if _, e := l.H.Run(ctx, "", "test", "-f", home+"/.bektos-static"); e == nil {
+		return "static", nil
+	}
 	if _, e := l.H.Run(ctx, "", "test", "-d", home+"/releases"); e == nil {
 		return "app", nil
 	}
@@ -51,7 +54,7 @@ func (l *Linux) backupLocked(ctx context.Context, domain string, prune bool) (in
 	if _, e := l.H.Run(ctx, "", "install", "-d", "-m", "0700", "-o", "root", "-g", "root", backupRoot, dir); e != nil {
 		return info, e
 	}
-	name := time.Now().UTC().Format("20060102150405") + ".tar.gz"
+	name := l.nextBackupName(ctx, dir)
 	out := dir + "/" + name
 	part := out + ".part"
 	defer func() {
@@ -73,6 +76,10 @@ func (l *Linux) backupLocked(ctx context.Context, domain string, prune bool) (in
 		if _, e := l.H.Run(ctx, "", "tar", "--acls", "-czf", part, "-C", stage, "db.sql", "-C", home, "public"); e != nil {
 			return info, fmt.Errorf("arşiv oluşturulamadı: %w", e)
 		}
+	} else if kind == "static" {
+		if _, e := l.H.Run(ctx, "", "tar", "--acls", "-czf", part, "-C", home, "public"); e != nil {
+			return info, fmt.Errorf("arşiv oluşturulamadı: %w", e)
+		}
 	} else {
 		if _, e := l.H.Run(ctx, "", "tar", "--acls", "--exclude=.npm", "-czf", part, "-C", home, ".env", "releases", "current"); e != nil {
 			return info, fmt.Errorf("arşiv oluşturulamadı: %w", e)
@@ -88,6 +95,21 @@ func (l *Linux) backupLocked(ctx context.Context, domain string, prune bool) (in
 		l.pruneBackups(ctx, dir)
 	}
 	return l.statBackup(ctx, dir, name), nil
+}
+
+// nextBackupName returns a timestamp name that is strictly newer than every archive already
+// there. Names have one-second resolution, so a backup taken right after another one (a restore's
+// safety backup, for instance) would otherwise overwrite the very archive it is protecting.
+func (l *Linux) nextBackupName(ctx context.Context, dir string) string {
+	const layout = "20060102150405"
+	t := time.Now().UTC().Truncate(time.Second) // names carry whole seconds; compare at that precision
+	if names := l.backupNames(ctx, dir); len(names) > 0 {
+		last := names[len(names)-1]
+		if lt, err := time.Parse(layout, strings.TrimSuffix(last, ".tar.gz")); err == nil && !t.After(lt) {
+			t = lt.Add(time.Second)
+		}
+	}
+	return t.Format(layout) + ".tar.gz"
 }
 
 // Backups lists a site's archives, newest first.
@@ -154,6 +176,7 @@ func (l *Linux) restoreLocked(ctx context.Context, domain, name string, safety b
 		return res, fmt.Errorf("yedek arşivi okunamıyor: %w", e)
 	}
 	if kind == "wordpress" && !(strings.Contains(listing, "db.sql") && strings.Contains(listing, "public/wp-config.php")) ||
+		kind == "static" && !strings.Contains(listing, "public/") ||
 		kind == "app" && !strings.Contains(listing, "releases/") {
 		return res, fmt.Errorf("yedek bu site türüyle uyumlu değil")
 	}
@@ -179,14 +202,16 @@ func (l *Linux) restoreLocked(ctx context.Context, domain, name string, safety b
 	}
 	add("arşiv açıldı")
 
-	if kind == "wordpress" {
+	if kind == "wordpress" || kind == "static" {
 		if err = run("", "chown", "-R", id+":"+id, stage+"/public"); err != nil {
 			return res, err
 		}
-		if err = run("SOURCE "+stage+"/db.sql;\n", "mysql", id); err != nil {
-			return res, fmt.Errorf("veritabanı geri yüklenemedi (güvenlik yedeği %s ile dönebilirsiniz): %w", pre.Name, err)
+		if kind == "wordpress" {
+			if err = run("SOURCE "+stage+"/db.sql;\n", "mysql", id); err != nil {
+				return res, fmt.Errorf("veritabanı geri yüklenemedi (güvenlik yedeği %s ile dönebilirsiniz): %w", pre.Name, err)
+			}
+			add("veritabanı geri yüklendi")
 		}
-		add("veritabanı geri yüklendi")
 		old := home + "/.public.old"
 		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", old)
 		if err = run("", "mv", "--", home+"/public", old); err != nil {

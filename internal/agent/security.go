@@ -184,7 +184,7 @@ func (l *Linux) Security(domain string, op sites.SecurityOp) (res sites.Security
 		return res, fmt.Errorf("bu site için tarama yok")
 	}
 	root := home
-	if kind == "wordpress" {
+	if kind == "wordpress" || kind == "static" {
 		root = home + "/public"
 	} else {
 		root = home + "/current"

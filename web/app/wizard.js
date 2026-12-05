@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 const TYPES = [
   { id: "wordpress", title: "WordPress", desc: "Hazır kurulu WordPress: PHP sürümünü, WordPress sürümünü, dili ve yönetici hesabını siz seçersiniz." },
   { id: "nextjs", title: "Next.js", desc: "Git deposundan derlenir ve yayınlanır. Her yeni push'ta otomatik yayın için webhook açılabilir." },
+  { id: "static", title: "Statik site", desc: "HTML/CSS/JS dosyalarınızı yükleyin; PHP ve veritabanı gerekmez. Dosyalar bölümü ya da SFTP ile yönetirsiniz." },
   { id: "node", title: "Node.js", desc: "Herhangi bir Node uygulaması. Git deposundan kurulur, kendi portunda çalışır, otomatik yeniden başlar." },
 ];
 

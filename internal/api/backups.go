@@ -13,7 +13,9 @@ import (
 	"github.com/bektos/bektos/internal/store"
 )
 
-func backupable(kind string) bool { return kind == "wordpress" || kind == "nextjs" || kind == "node" }
+func backupable(kind string) bool {
+	return kind == "wordpress" || kind == "nextjs" || kind == "node" || kind == "static"
+}
 
 func (s *Server) backupSite(w http.ResponseWriter, r *http.Request) *store.Site {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

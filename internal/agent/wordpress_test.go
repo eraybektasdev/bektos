@@ -19,6 +19,7 @@ type fakeHost struct {
 	failOn    string // substring of command that should fail
 	unhealthy bool   // health check returns 000
 	prevLink  string // output of readlink
+	static    bool   // the site under test is a static site
 }
 
 func newFake() *fakeHost {
@@ -31,6 +32,9 @@ func (f *fakeHost) Run(_ context.Context, stdin, name string, args ...string) (s
 	f.stdins = append(f.stdins, stdin)
 	if f.failOn != "" && strings.Contains(c, f.failOn) {
 		return "", errors.New("boom")
+	}
+	if name == "test" && strings.Contains(c, ".bektos-static") && !f.static {
+		return "", errors.New("not a static site")
 	}
 	switch name {
 	case "php":

@@ -19,6 +19,12 @@ func (l *Linux) Ext(op sites.ExtOp) (sites.ExtResult, error) {
 		return l.extLimits(op)
 	case "wizard.options":
 		return l.extWizard()
+	case "wp.settings", "wp.setting", "wp.plugin", "wp.theme", "wp.login":
+		return l.extWP(op)
+	case "domains.list", "domains.add", "domains.del":
+		return l.extDomains(op)
+	case "logs.site":
+		return l.extSiteLogs(op)
 	case "traffic":
 		return l.extTraffic(op)
 	case "adminer.status", "adminer.enable", "adminer.disable":

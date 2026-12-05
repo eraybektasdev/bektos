@@ -31,7 +31,7 @@ func (l *Linux) Cron(domain string, op sites.CronOp) (res sites.CronResult, err 
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	kind, err := l.siteKind(ctx, home)
-	if err != nil {
+	if err != nil || kind == "static" {
 		return res, fmt.Errorf("bu site için zamanlı görev yok")
 	}
 	dir := home

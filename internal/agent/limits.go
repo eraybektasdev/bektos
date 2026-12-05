@@ -55,7 +55,7 @@ func (l *Linux) extLimits(op sites.ExtOp) (res sites.ExtResult, err error) {
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	kind, e := l.siteKind(ctx, home)
-	if e != nil {
+	if e != nil || kind == "static" {
 		return res, fmt.Errorf("bu site için sınır ayarlanamaz")
 	}
 	out := sites.SiteLimits{Kind: kind}

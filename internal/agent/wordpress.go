@@ -45,6 +45,8 @@ func (l *Linux) Provision(req sites.Request) (sites.Result, error) {
 	switch req.Kind {
 	case "wordpress":
 		return l.provisionWP(req)
+	case "static":
+		return l.provisionStatic(req)
 	case "nextjs", "node":
 		return l.provisionNode(req)
 	}
@@ -254,6 +256,7 @@ func (l *Linux) Deprovision(domain string) error {
 	keep(l.H.Remove("/etc/systemd/system/" + unit))
 	_, _ = l.H.Run(ctx, "", "systemctl", "daemon-reload")
 	keep(l.H.Remove(caddyDir + "/" + domain + ".caddy"))
+	l.removeRedirects(ctx, domain)
 	keep(l.H.Remove(cronDir + "/bektos-" + id))
 	keep(l.H.Remove(cronState + "/" + domain + ".json"))
 	_, _ = l.H.Run(ctx, "", "systemctl", "reload", "caddy")

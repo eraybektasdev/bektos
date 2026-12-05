@@ -26,8 +26,8 @@ func (l *Linux) Files(domain string, op sites.FileOp) (res sites.FileResult, err
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
-	if k, e := l.siteKind(ctx, home); e != nil || k != "wordpress" {
-		return res, fmt.Errorf("dosya yöneticisi yalnızca WordPress siteleri için")
+	if k, e := l.siteKind(ctx, home); e != nil || (k != "wordpress" && k != "static") {
+		return res, fmt.Errorf("dosya yöneticisi yalnızca WordPress ve statik siteler için")
 	}
 	u := func(stdin, name string, args ...string) (string, error) {
 		return l.H.Run(ctx, stdin, "runuser", append([]string{"-u", id, "--", name}, args...)...)
