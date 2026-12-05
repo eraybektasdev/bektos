@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -106,6 +107,36 @@ var tools = []tool{
 		func(s *Server, a map[string]any) (string, error) {
 			return s.api("POST", "/vuln/update", map[string]any{})
 		}},
+	{"list_backups", "Bir sitenin yedeklerini listeler (en yeni önce). Son 7 yedek saklanır; paneller günde bir otomatik yedek alır.",
+		obj(map[string]any{"site_id": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("GET", fmt.Sprintf("/sites/%d/backups", id), nil)
+		}},
+	{"create_backup", "Sitenin yedeğini hemen alır (WordPress: dosyalar + veritabanı; Next.js/Node: kod, sürümler, .env). Mevcut siteyi değiştirmez.",
+		obj(map[string]any{"site_id": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("POST", fmt.Sprintf("/sites/%d/backups", id), map[string]any{})
+		}},
+	{"restore_backup", "Siteyi bir yedeğe GERİ YÜKLER: mevcut dosya ve veritabanının üzerine yazar (öncesinde otomatik güvenlik yedeği alınır). confirm_domain alanına sitenin alan adını aynen yazmalısınız; kullanıcıdan açık onay almadan çağırmayın.",
+		obj(map[string]any{"site_id": intg, "name": str, "confirm_domain": str}, "site_id", "name", "confirm_domain"),
+		toolRestore},
+	{"delete_backup", "Tek bir yedeği siler (geri alınamaz).",
+		obj(map[string]any{"site_id": intg, "name": str}, "site_id", "name"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("DELETE", fmt.Sprintf("/sites/%d/backups/%s", id, url.PathEscape(strArg(a, "name"))), nil)
+		}},
 	{"delete_site", "Siteyi ve tüm dosya/veritabanını KALICI olarak siler. Geri alınamaz. confirm_domain alanına silinecek sitenin alan adını aynen yazmalısınız; kullanıcıdan açık onay almadan çağırmayın.",
 		obj(map[string]any{"site_id": intg, "confirm_domain": str}, "site_id", "confirm_domain"),
 		toolDelete},
@@ -155,6 +186,18 @@ func toolDeploy(s *Server, a map[string]any) (string, error) {
 		body["env"] = env
 	}
 	return s.api("POST", fmt.Sprintf("/sites/%d/deploy", id), body)
+}
+
+func toolRestore(s *Server, a map[string]any) (string, error) {
+	id, err := intArg(a, "site_id")
+	if err != nil {
+		return "", err
+	}
+	if strArg(a, "confirm_domain") == "" {
+		return "", fmt.Errorf("confirm_domain gerekli: geri yüklenecek sitenin alan adını aynen yazın")
+	}
+	return s.api("POST", fmt.Sprintf("/sites/%d/backups/%s/restore", id, url.PathEscape(strArg(a, "name"))),
+		map[string]any{"confirm_domain": strArg(a, "confirm_domain")})
 }
 
 // toolDelete refuses unless the caller proves intent by repeating the exact domain,

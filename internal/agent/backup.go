@@ -1,0 +1,253 @@
+package agent
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bektos/bektos/internal/sites"
+)
+
+const (
+	backupRoot  = "/var/backups/bektos" // root-only: archives hold DB passwords and .env files
+	keepBackups = 7                     // newest N per site; older ones are pruned after each backup
+)
+
+func ValidBackupName(n string) bool { return sites.ValidBackupName(n) }
+
+// siteKind detects what is installed from what is on disk; the caller is not trusted for it.
+func (l *Linux) siteKind(ctx context.Context, home string) (string, error) {
+	if _, e := l.H.Run(ctx, "", "test", "-f", home+"/public/wp-config.php"); e == nil {
+		return "wordpress", nil
+	}
+	if _, e := l.H.Run(ctx, "", "test", "-d", home+"/releases"); e == nil {
+		return "app", nil
+	}
+	return "", fmt.Errorf("bu site için yedeklenecek bir şey bulunamadı")
+}
+
+// Backup archives a site (files, plus a database dump for WordPress) and prunes old archives.
+func (l *Linux) Backup(domain string) (sites.BackupInfo, error) {
+	domain, err := sites.ValidateDomain(domain)
+	if err != nil {
+		return sites.BackupInfo{}, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.backupLocked(context.Background(), domain, true)
+}
+
+func (l *Linux) backupLocked(ctx context.Context, domain string, prune bool) (info sites.BackupInfo, err error) {
+	id := ident(domain)
+	home := sitesRoot + "/" + domain
+	dir := backupRoot + "/" + domain
+	kind, err := l.siteKind(ctx, home)
+	if err != nil {
+		return info, err
+	}
+	if _, e := l.H.Run(ctx, "", "install", "-d", "-m", "0700", "-o", "root", "-g", "root", backupRoot, dir); e != nil {
+		return info, e
+	}
+	name := time.Now().UTC().Format("20060102150405") + ".tar.gz"
+	out := dir + "/" + name
+	part := out + ".part"
+	defer func() {
+		if err != nil { // never leave a half-written archive that could be mistaken for a good one
+			_, _ = l.H.Run(ctx, "", "rm", "-f", "--", part)
+		}
+	}()
+
+	if kind == "wordpress" {
+		stage := dir + "/.stage"
+		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", stage)
+		if _, e := l.H.Run(ctx, "", "install", "-d", "-m", "0700", stage); e != nil {
+			return info, e
+		}
+		defer func() { _, _ = l.H.Run(ctx, "", "rm", "-rf", "--", stage) }()
+		if _, e := l.H.Run(ctx, "", "mysqldump", "--single-transaction", "--quick", "--result-file="+stage+"/db.sql", id); e != nil {
+			return info, fmt.Errorf("veritabanı dökümü alınamadı: %w", e)
+		}
+		if _, e := l.H.Run(ctx, "", "tar", "--acls", "-czf", part, "-C", stage, "db.sql", "-C", home, "public"); e != nil {
+			return info, fmt.Errorf("arşiv oluşturulamadı: %w", e)
+		}
+	} else {
+		if _, e := l.H.Run(ctx, "", "tar", "--acls", "--exclude=.npm", "-czf", part, "-C", home, ".env", "releases", "current"); e != nil {
+			return info, fmt.Errorf("arşiv oluşturulamadı: %w", e)
+		}
+	}
+	if _, e := l.H.Run(ctx, "", "chmod", "0600", part); e != nil {
+		return info, e
+	}
+	if _, e := l.H.Run(ctx, "", "mv", "--", part, out); e != nil {
+		return info, e
+	}
+	if prune {
+		l.pruneBackups(ctx, dir)
+	}
+	return l.statBackup(ctx, dir, name), nil
+}
+
+// Backups lists a site's archives, newest first.
+func (l *Linux) Backups(domain string) ([]sites.BackupInfo, error) {
+	domain, err := sites.ValidateDomain(domain)
+	if err != nil {
+		return nil, err
+	}
+	ctx := context.Background()
+	dir := backupRoot + "/" + domain
+	names := l.backupNames(ctx, dir)
+	res := make([]sites.BackupInfo, 0, len(names))
+	for i := len(names) - 1; i >= 0; i-- {
+		res = append(res, l.statBackup(ctx, dir, names[i]))
+	}
+	return res, nil
+}
+
+// DeleteBackup removes one archive.
+func (l *Linux) DeleteBackup(domain, name string) error {
+	domain, err := sites.ValidateDomain(domain)
+	if err != nil {
+		return err
+	}
+	if !ValidBackupName(name) {
+		return fmt.Errorf("geçersiz yedek adı")
+	}
+	_, err = l.H.Run(context.Background(), "", "rm", "-f", "--", backupRoot+"/"+domain+"/"+name)
+	return err
+}
+
+// Restore replaces the site's files (and WordPress database) with an archive's content.
+// A safety backup of the current state is taken first, so a restore can itself be undone.
+func (l *Linux) Restore(domain, name string) (res sites.Result, err error) {
+	domain, err = sites.ValidateDomain(domain)
+	if err != nil {
+		return res, err
+	}
+	if !ValidBackupName(name) {
+		return res, fmt.Errorf("geçersiz yedek adı")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ctx := context.Background()
+	id := ident(domain)
+	home := sitesRoot + "/" + domain
+	archive := backupRoot + "/" + domain + "/" + name
+	if _, e := l.H.Run(ctx, "", "test", "-f", archive); e != nil {
+		return res, fmt.Errorf("yedek bulunamadı")
+	}
+	kind, err := l.siteKind(ctx, home)
+	if err != nil {
+		return res, err
+	}
+	add := func(m string) { res.Steps = append(res.Steps, m) }
+	run := func(stdin, n string, args ...string) error { _, e := l.H.Run(ctx, stdin, n, args...); return e }
+
+	// the archive must hold what this kind of site needs, else we would delete the site and restore nothing
+	listing, e := l.H.Run(ctx, "", "tar", "-tzf", archive)
+	if e != nil {
+		return res, fmt.Errorf("yedek arşivi okunamıyor: %w", e)
+	}
+	if kind == "wordpress" && !(strings.Contains(listing, "db.sql") && strings.Contains(listing, "public/wp-config.php")) ||
+		kind == "app" && !strings.Contains(listing, "releases/") {
+		return res, fmt.Errorf("yedek bu site türüyle uyumlu değil")
+	}
+
+	pre, e := l.backupLocked(ctx, domain, false) // no pruning: the archive being restored must survive
+	if e != nil {
+		return res, fmt.Errorf("geri yüklemeden önce güvenlik yedeği alınamadı, işlem iptal: %w", e)
+	}
+	add("mevcut durumun güvenlik yedeği alındı (" + pre.Name + ")")
+
+	stage := home + "/.restore"
+	_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", stage)
+	if err = run("", "install", "-d", "-o", id, "-g", id, "-m", "0700", stage); err != nil {
+		return res, err
+	}
+	defer func() { _, _ = l.H.Run(ctx, "", "rm", "-rf", "--", stage) }()
+	if err = run("", "tar", "--acls", "--same-owner", "-xzf", archive, "-C", stage); err != nil {
+		return res, fmt.Errorf("arşiv açılamadı: %w", err)
+	}
+	add("arşiv açıldı")
+
+	if kind == "wordpress" {
+		if err = run("", "chown", "-R", id+":"+id, stage+"/public"); err != nil {
+			return res, err
+		}
+		if err = run("SOURCE "+stage+"/db.sql;\n", "mysql", id); err != nil {
+			return res, fmt.Errorf("veritabanı geri yüklenemedi (güvenlik yedeği %s ile dönebilirsiniz): %w", pre.Name, err)
+		}
+		add("veritabanı geri yüklendi")
+		old := home + "/.public.old"
+		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", old)
+		if err = run("", "mv", "--", home+"/public", old); err != nil {
+			return res, err
+		}
+		if err = run("", "mv", "--", stage+"/public", home+"/public"); err != nil {
+			_ = run("", "mv", "--", old, home+"/public") // put the original back
+			return res, err
+		}
+		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", old)
+		add("dosyalar geri yüklendi")
+		l.pruneBackups(ctx, backupRoot+"/"+domain)
+		return res, nil
+	}
+
+	// apps: stop, swap releases/.env/current, start
+	unit := unitName(id)
+	_, _ = l.H.Run(ctx, "", "systemctl", "stop", unit)
+	for _, p := range []string{"releases", ".env", "current"} {
+		if err = run("", "rm", "-rf", "--", home+"/"+p); err != nil {
+			return res, err
+		}
+		if err = run("", "mv", "--", stage+"/"+p, home+"/"+p); err != nil {
+			return res, err
+		}
+	}
+	if err = run("", "chown", "-R", id+":"+id, home+"/releases", home+"/.env"); err != nil {
+		return res, err
+	}
+	add("dosyalar geri yüklendi")
+	if err = run("", "systemctl", "start", unit); err != nil {
+		return res, fmt.Errorf("servis başlatılamadı: %w", err)
+	}
+	add("uygulama yeniden başlatıldı")
+	l.pruneBackups(ctx, backupRoot+"/"+domain)
+	return res, nil
+}
+
+func (l *Linux) backupNames(ctx context.Context, dir string) []string {
+	out, err := l.H.Run(ctx, "", "ls", "-1", dir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, n := range strings.Fields(out) {
+		if ValidBackupName(n) {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (l *Linux) pruneBackups(ctx context.Context, dir string) {
+	names := l.backupNames(ctx, dir)
+	for len(names) > keepBackups {
+		_, _ = l.H.Run(ctx, "", "rm", "-f", "--", dir+"/"+names[0])
+		names = names[1:]
+	}
+}
+
+func (l *Linux) statBackup(ctx context.Context, dir, name string) sites.BackupInfo {
+	bi := sites.BackupInfo{Name: name}
+	if t, e := time.Parse("20060102150405", strings.TrimSuffix(name, ".tar.gz")); e == nil {
+		bi.CreatedAt = t
+	}
+	if out, e := l.H.Run(ctx, "", "stat", "-c", "%s", dir+"/"+name); e == nil {
+		bi.Size, _ = strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	}
+	return bi
+}

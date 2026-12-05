@@ -36,7 +36,7 @@ function Auth({ needsSetup, onDone }) {
 
 function Dashboard({ user, onLogout }) {
   const [sites, setSites] = useState([]); const [domain, setDomain] = useState(""); const [kind, setKind] = useState("wordpress");
-  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0); const [report, setReport] = useState(null); const [scanning, setScanning] = useState(0); const [vs, setVs] = useState(null); const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState(""); const [tokens, setTokens] = useState([]); const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null);
+  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0); const [report, setReport] = useState(null); const [scanning, setScanning] = useState(0); const [vs, setVs] = useState(null); const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState(""); const [tokens, setTokens] = useState([]); const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null); const [bk, setBk] = useState(null); const [bkBusy, setBkBusy] = useState(false);
   const load = useCallback(() => api("/sites").then(setSites).catch((x) => setErr(x.message)), []);
   const loadVuln = useCallback(() => api("/vuln").then(setVs).catch(() => {}), []);
   useEffect(() => { load(); loadVuln(); }, [load, loadVuln]);
@@ -45,6 +45,14 @@ function Dashboard({ user, onLogout }) {
   const addToken = async (e) => { e.preventDefault(); setErr("");
     try { const r = await api("/tokens", "POST", { name: tname, scope: tscope }); setNewTok(r.token); setTname(""); loadTokens(); } catch (x) { setErr(x.message); } };
   const delToken = async (t) => { if (!confirm(t.name + " token'ı iptal edilsin mi?")) return; await api("/tokens/" + t.id, "DELETE"); loadTokens(); };
+  const openBackups = async (s) => { setErr(""); try { setBk({ site: s, list: await api("/sites/" + s.id + "/backups") }); } catch (x) { setErr(x.message); } };
+  const makeBackup = async () => { setErr(""); setBkBusy(true); try { await api("/sites/" + bk.site.id + "/backups", "POST", {}); await openBackups(bk.site); } catch (x) { setErr(x.message); } setBkBusy(false); };
+  const restoreBackup = async (b) => {
+    const typed = prompt("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:");
+    if (typed === null) return; setErr(""); setBkBusy(true);
+    try { const r = await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed }); setSteps(r.steps); await openBackups(bk.site); } catch (x) { setErr(x.message); } setBkBusy(false); };
+  const delBackup = async (b) => { if (!confirm("Bu yedek silinsin mi?")) return; try { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); } catch (x) { setErr(x.message); } };
+  const fmtSize = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
   const scan = async (s) => { setErr(""); setScanning(s.id);
     try { setReport(await api("/sites/" + s.id + "/scan", "POST", {})); } catch (x) { setErr(x.message); } setScanning(0); };
   const saveKey = async () => { setVmsg(""); try { await api("/vuln/key", "PUT", { key }); setKey(""); setVmsg("Anahtar kaydedildi."); loadVuln(); } catch (x) { setVmsg(x.message); } };
@@ -101,11 +109,17 @@ function Dashboard({ user, onLogout }) {
     <div className="card"><h2>Siteleriniz</h2>
       {sites.length === 0 && <p className="mut">Henüz site yok.</p>}
       {sites.map((s) => (<div className="site" key={s.id}><div><b>{s.domain}</b><span className="badge">{KINDS[s.kind]}</span><span className="badge">{s.status}</span></div>
-        <div className="row">{s.kind === "wordpress" && <button className="ghost" disabled={scanning === s.id} onClick={() => scan(s)}>{scanning === s.id ? "Taranıyor…" : "Güvenlik taraması"}</button>}
+        <div className="row"><button className="ghost" onClick={() => openBackups(s)}>Yedekler</button>{s.kind === "wordpress" && <button className="ghost" disabled={scanning === s.id} onClick={() => scan(s)}>{scanning === s.id ? "Taranıyor…" : "Güvenlik taraması"}</button>}
           {(s.kind === "nextjs" || s.kind === "node") && <>
           <button className="ghost" disabled={deploying === s.id} onClick={() => deploy(s)}>{deploying === s.id ? "Yayınlanıyor…" : "Yeniden yayınla"}</button>
           <button className="ghost" onClick={() => showLogs(s)}>Günlük</button></>}
           <button className="danger" onClick={() => del(s)}>Sil</button></div></div>))}</div>
+    {bk && <div className="card"><div className="top" style={{ marginBottom: 8 }}><h2 style={{ margin: 0 }}>Yedekler: {bk.site.domain}</h2><button className="ghost" onClick={() => setBk(null)}>Kapat</button></div>
+      <p className="mut">Her gün otomatik yedek alınır, son 7 yedek saklanır. Yedekler sunucuda <code>/var/backups/bektos</code> altındadır; sunucu diski bozulursa onlar da gider, önemli siteler için kopyayı başka yere de alın.</p>
+      <div className="row"><button disabled={bkBusy} onClick={makeBackup}>{bkBusy ? "Çalışıyor…" : "Şimdi yedekle"}</button></div>
+      {bk.list.length === 0 && <p className="mut">Henüz yedek yok.</p>}
+      {bk.list.map((b) => (<div className="site" key={b.name}><div><b>{new Date(b.created_at).toLocaleString("tr-TR")}</b><span className="badge">{fmtSize(b.size)}</span></div>
+        <div className="row"><button className="ghost" disabled={bkBusy} onClick={() => restoreBackup(b)}>Geri yükle</button><button className="danger" disabled={bkBusy} onClick={() => delBackup(b)}>Sil</button></div></div>))}</div>}
     {logs && <div className="card"><div className="top" style={{ marginBottom: 8 }}><h2 style={{ margin: 0 }}>Günlük: {logs.domain}</h2><button className="ghost" onClick={() => setLogs(null)}>Kapat</button></div>
       <pre style={{ margin: 0, maxHeight: 320, overflow: "auto", fontSize: 12, whiteSpace: "pre-wrap" }}>{logs.text || "(boş)"}</pre></div>}
   </div>);

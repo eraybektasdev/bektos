@@ -1,0 +1,152 @@
+package api
+
+import (
+	"errors"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bektos/bektos/internal/sites"
+	"github.com/bektos/bektos/internal/store"
+)
+
+func backupable(kind string) bool { return kind == "wordpress" || kind == "nextjs" || kind == "node" }
+
+func (s *Server) backupSite(w http.ResponseWriter, r *http.Request) *store.Site {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "geçersiz id")
+		return nil
+	}
+	site, err := s.st.SiteByID(id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, 404, "site bulunamadı")
+		return nil
+	} else if err != nil {
+		writeErr(w, 500, "hata")
+		return nil
+	}
+	if !backupable(site.Kind) {
+		writeErr(w, 400, "bu site türü için yedekleme yok")
+		return nil
+	}
+	return site
+}
+
+func (s *Server) listBackups(w http.ResponseWriter, r *http.Request) {
+	site := s.backupSite(w, r)
+	if site == nil {
+		return
+	}
+	l, err := s.prov.Backups(site.Domain)
+	if err != nil {
+		writeErr(w, 500, "yedekler okunamadı: "+err.Error())
+		return
+	}
+	if l == nil {
+		l = []sites.BackupInfo{}
+	}
+	writeJSON(w, 200, l)
+}
+
+func (s *Server) createBackup(w http.ResponseWriter, r *http.Request) {
+	site := s.backupSite(w, r)
+	if site == nil {
+		return
+	}
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	b, err := s.prov.Backup(site.Domain)
+	if err != nil {
+		s.st.Audit(userOf(r).Username, "backup.failed", site.Domain)
+		writeErr(w, 500, "yedek alınamadı: "+err.Error())
+		return
+	}
+	s.st.Audit(userOf(r).Username, "backup.create", site.Domain+" "+b.Name)
+	writeJSON(w, 200, b)
+}
+
+type restoreReq struct {
+	ConfirmDomain string `json:"confirm_domain"`
+}
+
+// restoreBackup overwrites the live site, so the caller must repeat the domain.
+func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
+	site := s.backupSite(w, r)
+	if site == nil {
+		return
+	}
+	name := r.PathValue("name")
+	if !sites.ValidBackupName(name) {
+		writeErr(w, 400, "geçersiz yedek adı")
+		return
+	}
+	var body restoreReq
+	if err := decode(r, &body); err != nil || !strings.EqualFold(strings.TrimSpace(body.ConfirmDomain), site.Domain) {
+		writeErr(w, 400, "geri yüklemek mevcut siteyi değiştirir: confirm_domain alanına alan adını ("+site.Domain+") yazın")
+		return
+	}
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	res, err := s.prov.Restore(site.Domain, name)
+	if err != nil {
+		s.st.Audit(userOf(r).Username, "backup.restore.failed", site.Domain+" "+name)
+		writeErr(w, 500, "geri yüklenemedi: "+err.Error())
+		return
+	}
+	s.st.Audit(userOf(r).Username, "backup.restore", site.Domain+" "+name)
+	writeJSON(w, 200, map[string]any{"steps": res.Steps})
+}
+
+func (s *Server) deleteBackup(w http.ResponseWriter, r *http.Request) {
+	site := s.backupSite(w, r)
+	if site == nil {
+		return
+	}
+	name := r.PathValue("name")
+	if !sites.ValidBackupName(name) {
+		writeErr(w, 400, "geçersiz yedek adı")
+		return
+	}
+	if err := s.prov.DeleteBackup(site.Domain, name); err != nil {
+		writeErr(w, 500, "silinemedi: "+err.Error())
+		return
+	}
+	s.st.Audit(userOf(r).Username, "backup.delete", site.Domain+" "+name)
+	writeJSON(w, 200, map[string]string{"status": "deleted"})
+}
+
+// StartBackupSchedule backs up every site once per interval (first run after a short delay).
+func (s *Server) StartBackupSchedule(interval time.Duration) {
+	go func() {
+		t := time.NewTimer(10 * time.Minute)
+		for range t.C {
+			s.backupAll()
+			t.Reset(interval)
+		}
+	}()
+}
+
+func (s *Server) backupAll() {
+	list, err := s.st.ListSites()
+	if err != nil {
+		log.Printf("zamanlı yedek: siteler okunamadı: %v", err)
+		return
+	}
+	for _, site := range list {
+		if !backupable(site.Kind) {
+			continue
+		}
+		s.createMu.Lock()
+		b, err := s.prov.Backup(site.Domain)
+		s.createMu.Unlock()
+		if err != nil {
+			log.Printf("zamanlı yedek %s: %v", site.Domain, err)
+			s.st.Audit("zamanlayıcı", "backup.failed", site.Domain)
+			continue
+		}
+		s.st.Audit("zamanlayıcı", "backup.create", site.Domain+" "+b.Name)
+	}
+}

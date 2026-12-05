@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var Kinds = map[string]bool{"wordpress": true, "nextjs": true, "node": true, "static": true}
@@ -113,6 +114,18 @@ type WPInfo struct {
 	UploadsPHP     []string `json:"uploads_php,omitempty"`     // PHP files inside wp-content/uploads
 }
 
+var backupNameRe = regexp.MustCompile(`^[0-9]{14}\.tar\.gz$`)
+
+// ValidBackupName reports whether n has the shape of an archive the agent creates.
+func ValidBackupName(n string) bool { return backupNameRe.MatchString(n) }
+
+// BackupInfo describes one archive of a site.
+type BackupInfo struct {
+	Name      string    `json:"name"`
+	Size      int64     `json:"size"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 // Provisioner creates and removes the on-server resources of a site.
 type Provisioner interface {
 	Provision(Request) (Result, error)
@@ -120,6 +133,10 @@ type Provisioner interface {
 	Logs(domain string) (string, error)
 	WPInfo(domain string) (WPInfo, error) // read-only inspection for security scans
 	Deprovision(domain string) error
+	Backup(domain string) (BackupInfo, error)
+	Backups(domain string) ([]BackupInfo, error) // newest first
+	Restore(domain, name string) (Result, error)
+	DeleteBackup(domain, name string) error
 }
 
 // DryRun only describes what would be done.
@@ -151,3 +168,12 @@ func (DryRun) WPInfo(string) (WPInfo, error) {
 func (DryRun) Logs(string) (string, error) { return "(dry-run: günlük yok)", nil }
 
 func (DryRun) Deprovision(string) error { return nil }
+
+func (DryRun) Backup(string) (BackupInfo, error) {
+	return BackupInfo{}, fmt.Errorf("dry-run modunda yedek alınamaz (-agent-socket verin)")
+}
+func (DryRun) Backups(string) ([]BackupInfo, error) { return nil, nil }
+func (DryRun) Restore(string, string) (Result, error) {
+	return Result{}, fmt.Errorf("dry-run modunda geri yükleme yapılamaz (-agent-socket verin)")
+}
+func (DryRun) DeleteBackup(string, string) error { return nil }

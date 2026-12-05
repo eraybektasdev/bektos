@@ -80,6 +80,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/tokens", s.auth(s.sessionOnly(http.HandlerFunc(s.listTokens))))
 	mux.Handle("POST /api/v1/tokens", s.auth(s.sessionOnly(http.HandlerFunc(s.createToken))))
 	mux.Handle("DELETE /api/v1/tokens/{id}", s.auth(s.sessionOnly(http.HandlerFunc(s.deleteToken))))
+	mux.Handle("GET /api/v1/sites/{id}/backups", s.auth(http.HandlerFunc(s.listBackups)))
+	mux.Handle("POST /api/v1/sites/{id}/backups", s.auth(http.HandlerFunc(s.createBackup)))
+	mux.Handle("POST /api/v1/sites/{id}/backups/{name}/restore", s.auth(http.HandlerFunc(s.restoreBackup)))
+	mux.Handle("DELETE /api/v1/sites/{id}/backups/{name}", s.auth(http.HandlerFunc(s.deleteBackup)))
 	mux.Handle("GET /api/v1/audit", s.auth(http.HandlerFunc(s.listAudit)))
 	return secureHeaders(mux)
 }

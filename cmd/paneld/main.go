@@ -22,6 +22,7 @@ func main() {
 	secure := flag.Bool("secure-cookies", false, "HTTPS arkasında true yapın")
 	agentSock := flag.String("agent-socket", "", "panel-agent unix socket (boşsa dry-run: sunucuda hiçbir şey değişmez)")
 	autoUpdate := flag.Bool("auto-update", true, "zafiyet veritabanını (bektoswp/NVD) günde bir otomatik güncelle")
+	autoBackup := flag.Bool("auto-backup", true, "tüm siteleri günde bir otomatik yedekle (son 7 yedek saklanır)")
 	flag.Parse()
 
 	st, err := store.Open(*db)
@@ -49,6 +50,10 @@ func main() {
 
 	if *autoUpdate {
 		srv.StartAutoUpdate(24 * time.Hour)
+	}
+
+	if *autoBackup && *agentSock != "" {
+		srv.StartBackupSchedule(24 * time.Hour)
 	}
 
 	mux := http.NewServeMux()

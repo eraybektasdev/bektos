@@ -17,17 +17,20 @@ import (
 const DefaultSocket = "/run/bektos/agent.sock"
 
 type Request struct {
-	Op     string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision
+	Op     string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup
 	Site   sites.Request `json:"site"`
 	Domain string        `json:"domain,omitempty"`
+	Name   string        `json:"name,omitempty"` // backup archive name
 }
 
 type Response struct {
-	OK     bool          `json:"ok"`
-	Error  string        `json:"error,omitempty"`
-	Result sites.Result  `json:"result,omitempty"`
-	Text   string        `json:"text,omitempty"`
-	Info   *sites.WPInfo `json:"info,omitempty"`
+	OK      bool               `json:"ok"`
+	Error   string             `json:"error,omitempty"`
+	Result  sites.Result       `json:"result,omitempty"`
+	Text    string             `json:"text,omitempty"`
+	Info    *sites.WPInfo      `json:"info,omitempty"`
+	Backup  *sites.BackupInfo  `json:"backup,omitempty"`
+	Backups []sites.BackupInfo `json:"backups,omitempty"`
 }
 
 // Serve accepts one JSON request per connection. The socket is only reachable by
@@ -104,6 +107,33 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Text: txt})
+	case "backup":
+		b, err := p.Backup(req.Domain)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Backup: &b})
+	case "backups":
+		l, err := p.Backups(req.Domain)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Backups: l})
+	case "restore":
+		res, err := p.Restore(req.Domain, req.Name)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Result: res})
+	case "delbackup":
+		if err := p.DeleteBackup(req.Domain, req.Name); err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true})
 	case "deprovision":
 		if err := p.Deprovision(req.Domain); err != nil {
 			_ = enc.Encode(Response{Error: err.Error()})
@@ -163,6 +193,29 @@ func (c Client) Logs(domain string) (string, error) {
 
 func (c Client) Deprovision(domain string) error {
 	_, err := c.call(Request{Op: "deprovision", Domain: domain})
+	return err
+}
+
+func (c Client) Backup(domain string) (sites.BackupInfo, error) {
+	resp, err := c.call(Request{Op: "backup", Domain: domain})
+	if err != nil || resp.Backup == nil {
+		return sites.BackupInfo{}, err
+	}
+	return *resp.Backup, nil
+}
+
+func (c Client) Backups(domain string) ([]sites.BackupInfo, error) {
+	resp, err := c.call(Request{Op: "backups", Domain: domain})
+	return resp.Backups, err
+}
+
+func (c Client) Restore(domain, name string) (sites.Result, error) {
+	resp, err := c.call(Request{Op: "restore", Domain: domain, Name: name})
+	return resp.Result, err
+}
+
+func (c Client) DeleteBackup(domain, name string) error {
+	_, err := c.call(Request{Op: "delbackup", Domain: domain, Name: name})
 	return err
 }
 
