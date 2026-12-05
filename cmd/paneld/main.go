@@ -63,6 +63,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
+	mux.HandleFunc("GET /llms.txt", srv.LLMs())
 	mux.Handle("/", ui.Handler())
 
 	hs := &http.Server{Addr: *addr, Handler: mux,
