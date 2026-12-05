@@ -31,6 +31,7 @@ type Request struct {
 	FW      *sites.FirewallOp `json:"firewall,omitempty"`
 	Mail    *sites.MailOp     `json:"mail,omitempty"`
 	Sec     *sites.SecurityOp `json:"security,omitempty"`
+	SFTPOp  *sites.SFTPOp     `json:"sftp,omitempty"`
 	Slug    string            `json:"slug,omitempty"`
 }
 
@@ -45,6 +46,7 @@ type Response struct {
 	CronRes   *sites.CronResult     `json:"cron_result,omitempty"`
 	PHPRes    *sites.PHPResult      `json:"php_result,omitempty"`
 	FWRes     *sites.FirewallResult `json:"firewall_result,omitempty"`
+	SFTPRes   *sites.SFTPResult     `json:"sftp_result,omitempty"`
 	SecRes    *sites.SecurityResult `json:"security_result,omitempty"`
 	MailRes   *sites.MailResult     `json:"mail_result,omitempty"`
 	UsageRes  []sites.SiteUsage     `json:"usage,omitempty"`
@@ -159,6 +161,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, FWRes: &fr})
+	case "sftp":
+		if req.SFTPOp == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		fr, err := p.SFTP(req.Domain, *req.SFTPOp)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, SFTPRes: &fr})
 	case "security":
 		if req.Sec == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -352,6 +365,14 @@ func (c Client) Firewall(op sites.FirewallOp) (sites.FirewallResult, error) {
 		return sites.FirewallResult{}, err
 	}
 	return *resp.FWRes, nil
+}
+
+func (c Client) SFTP(domain string, op sites.SFTPOp) (sites.SFTPResult, error) {
+	resp, err := c.call(Request{Op: "sftp", Domain: domain, SFTPOp: &op})
+	if err != nil || resp.SFTPRes == nil {
+		return sites.SFTPResult{}, err
+	}
+	return *resp.SFTPRes, nil
 }
 
 func (c Client) Security(domain string, op sites.SecurityOp) (sites.SecurityResult, error) {

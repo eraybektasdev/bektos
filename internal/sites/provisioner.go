@@ -140,6 +140,7 @@ type Provisioner interface {
 	Restore(domain, name string) (Result, error)
 	DeleteBackup(domain, name string) error
 	Security(domain string, op SecurityOp) (SecurityResult, error) // request filter (WAF-lite), malware scan, quarantine
+	SFTP(domain string, op SFTPOp) (SFTPResult, error)             // per-site SFTP-only login (key and/or password)
 	Mail(op MailOp) (MailResult, error)                            // Postfix, Dovecot, DKIM: domains, mailboxes, aliases
 	Firewall(op FirewallOp) (FirewallResult, error)                // nftables rules, blocked IPs, fail2ban
 	Usage() ([]SiteUsage, error)                                   // read-only: disk and process use per site

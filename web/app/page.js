@@ -74,6 +74,7 @@ function Dashboard({ user, onLogout }) {
   const [ml, setMl] = useState(null); const [mlHost, setMlHost] = useState(""); const [mlDom, setMlDom] = useState(""); const [mlBox, setMlBox] = useState({ domain: "", local: "", password: "" }); const [mlAl, setMlAl] = useState({ domain: "", local: "", dest: "" });
   const [waf, setWaf] = useState(null); const [mal, setMal] = useState(null);
   const [us, setUs] = useState([]); const [nu, setNu] = useState({ username: "", password: "", role: "client", sites: [] });
+  const [sf, setSf] = useState(null); const [sfKey, setSfKey] = useState(""); const [sfPw, setSfPw] = useState("");
   const [nt, setNt] = useState(null); const [ntUrl, setNtUrl] = useState("");
   const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
   const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
@@ -115,6 +116,15 @@ function Dashboard({ user, onLogout }) {
   const wafSet = (on) => run("İstek filtresi ayarlanıyor…", async () => { const r = await api("/security/waf", "POST", { enabled: on }); setWaf(r); setOkMsg(r.steps.join(" · ")); });
   const malScan = (s) => run(s.domain + " taranıyor… (büyük sitelerde birkaç dakika sürebilir)", async () => { const r = await api("/sites/" + s.id + "/malware-scan", "POST", {}); setMal({ ...r, domain: s.domain, id: s.id }); });
   const quar = (f) => confirm(f + " dosyası karantinaya alınsın mı?\n\nDosya siteden kaldırılır ve sunucuda yalnızca yönetici erişimli bir klasöre taşınır. WordPress çekirdek dosyası ise site bozulabilir; önce yedek almanız önerilir.") && run("Karantinaya alınıyor…", async () => { const r = await api("/sites/" + mal.id + "/quarantine", "POST", { path: f }); setOkMsg(r.steps.join(" · ")); setMal({ ...mal, findings: mal.findings.filter((x) => x.file !== f), core_modified: mal.core_modified.filter((x) => x !== f) }); });
+
+  // sftp
+  const sfOpen = (site) => run("SFTP durumu okunuyor…", async () => { setSfPw(""); setSfKey(""); setSf({ site, ...(await api("/sites/" + site.id + "/sftp")) }); });
+  const sfCall = (label, path, method, body) => run(label, async () => { const r = await api("/sites/" + sf.site.id + path, method, body); if (r.password) setSfPw(r.password); setSf({ site: sf.site, ...r }); return r; });
+  const sfOn = () => sfCall("SFTP açılıyor…", "/sftp", "POST", {});
+  const sfOff = () => confirm("SFTP kapatılsın mı? Parola ve anahtar silinir.") && sfCall("Kapatılıyor…", "/sftp", "DELETE").then(() => setSfPw(""));
+  const sfReset = () => sfCall("Parola yenileniyor…", "/sftp/password", "POST", {});
+  const sfSaveKey = () => sfCall("Anahtar kaydediliyor…", "/sftp/key", "POST", { key: sfKey }).then(() => setSfKey(""));
+  const sfDelKey = () => sfCall("Anahtar siliniyor…", "/sftp/key", "DELETE");
 
   // kullanıcılar
   const usLoad = () => api("/users").then(setUs).catch(() => {});
@@ -259,6 +269,7 @@ function Dashboard({ user, onLogout }) {
     { label: "Yeniden yayınla", icon: I.Play, onClick: () => deploy(s), hidden: wp(s) || s.kind === "static" },
     { label: "Günlük", icon: I.FileText, onClick: () => showLogs(s), hidden: wp(s) || s.kind === "static" },
     { label: "PHP ayarları", icon: I.Gauge, onClick: () => phOpen(s), hidden: !wp(s) },
+    { label: "SFTP erişimi", icon: I.Download, onClick: () => sfOpen(s), hidden: s.kind === "static" },
     { label: "Zamanlı görevler", icon: I.Clock, onClick: () => crOpen(s), hidden: s.kind === "static" },
     { label: "Sil", icon: I.Trash, onClick: () => del(s), danger: true },
   ];
@@ -615,6 +626,25 @@ function Dashboard({ user, onLogout }) {
           <Field label={"max_input_vars (varsayılan " + ph.defaults.max_input_vars + ")"}><Txt v={phf.max_input_vars} set={(v) => setPhf({ ...phf, max_input_vars: v })} placeholder="3000" /></Field>
         </div>
         <Note>POST sınırı, yükleme sınırından küçük olamaz. Değişiklik sonrası site yanıt vermezse otomatik eski hâline döner.</Note>
+      </Drawer>}
+
+      {sf && <Drawer title={"SFTP erişimi: " + sf.site.domain} sub="FileZilla, Cyberduck ya da WinSCP ile dosya yükleyin. Yalnızca dosya aktarımı: terminal ve tünel yok." onClose={() => { setSf(null); setSfPw(""); }}>
+        {!sf.ssh_installed && <div className="bk-banner" data-tone="warn"><span>Sunucuda SSH (openssh-server) kurulu değil; kurmak için <code>apt install openssh-server</code> çalıştırın.</span></div>}
+        <div className="bk-stack">
+          <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">SFTP</span><Note>Açıkken bu siteye özel bir kullanıcı adı ve parola oluşturulur.</Note></div>
+            <Switch on={!!sf.enabled} onChange={(on) => on ? sfOn() : sfOff()} label="SFTP" /></div>
+          {sf.enabled && <>
+            <FieldRow label="Sunucu" value={window.location.hostname} />
+            <FieldRow label="Bağlantı noktası" value={String(sf.port)} />
+            <FieldRow label="Protokol" value="SFTP (SSH)" />
+            <FieldRow label="Kullanıcı adı" value={sf.user} />
+            {sfPw ? <div className="bk-banner" data-tone="warn" style={{ flexDirection: "column", alignItems: "flex-start" }}><span>Parola (yalnızca şimdi gösterilir, kaydedin):</span><code style={{ fontSize: 16, userSelect: "all" }}>{sfPw}</code></div>
+              : <Note>Parola gösterilmez. Unuttuysanız yenileyin (eskisi geçersiz olur).</Note>}
+            <div><Btn disabled={!!busyMsg} onClick={sfReset}>Parolayı yenile</Btn></div>
+            <Field label={sf.has_key ? "SSH anahtarı kayıtlı (değiştirmek için yenisini yapıştırın)" : "İsteğe bağlı: SSH ortak anahtarı (.pub dosyasının içeriği)"}><Txt v={sfKey} set={setSfKey} placeholder="ssh-ed25519 AAAA… ben@laptop" /></Field>
+            <div style={{ display: "flex", gap: 8 }}><Btn disabled={!!busyMsg || !sfKey.trim()} onClick={sfSaveKey}>Anahtarı kaydet</Btn>{sf.has_key && <Btn disabled={!!busyMsg} onClick={sfDelKey}>Anahtarı sil</Btn>}</div>
+          </>}
+        </div>
       </Drawer>}
 
       {cr && <Drawer title={"Zamanlı görevler: " + cr.site.domain} sub="Komutlar yalnızca bu sitenin kendi kullanıcısıyla, site klasöründe çalışır. Çıktı cron.log dosyasına yazılır." onClose={() => setCr(null)}

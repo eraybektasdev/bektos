@@ -79,3 +79,7 @@ func (DryRun) Mail(op MailOp) (MailResult, error) {
 func (DryRun) Security(domain string, op SecurityOp) (SecurityResult, error) {
 	return SecurityResult{Findings: []MalwareFinding{}, CoreModified: []string{}, Clam: "skipped"}, nil
 }
+
+func (DryRun) SFTP(domain string, op SFTPOp) (SFTPResult, error) {
+	return SFTPResult{Port: 22}, nil
+}
