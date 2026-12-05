@@ -85,3 +85,7 @@ func (DryRun) SFTP(domain string, op SFTPOp) (SFTPResult, error) {
 }
 
 func (DryRun) Cache(domain string, op CacheOp) (CacheResult, error) { return CacheResult{}, nil }
+
+func (DryRun) Import(domain string, op ImportOp) (Result, error) {
+	return Result{Steps: []string{"arşiv açılır", "veritabanı ve dosyalar içe aktarılır", "adresler yeni alan adına çevrilir"}}, nil
+}

@@ -74,7 +74,7 @@ function Dashboard({ user, onLogout }) {
   const [ml, setMl] = useState(null); const [mlHost, setMlHost] = useState(""); const [mlDom, setMlDom] = useState(""); const [mlBox, setMlBox] = useState({ domain: "", local: "", password: "" }); const [mlAl, setMlAl] = useState({ domain: "", local: "", dest: "" });
   const [waf, setWaf] = useState(null); const [mal, setMal] = useState(null);
   const [us, setUs] = useState([]); const [nu, setNu] = useState({ username: "", password: "", role: "client", sites: [] });
-  const [ca, setCa] = useState(null);
+  const [ca, setCa] = useState(null); const [im, setIm] = useState(null);
   const [sf, setSf] = useState(null); const [sfKey, setSfKey] = useState(""); const [sfPw, setSfPw] = useState("");
   const [nt, setNt] = useState(null); const [ntUrl, setNtUrl] = useState("");
   const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
@@ -117,6 +117,15 @@ function Dashboard({ user, onLogout }) {
   const wafSet = (on) => run("İstek filtresi ayarlanıyor…", async () => { const r = await api("/security/waf", "POST", { enabled: on }); setWaf(r); setOkMsg(r.steps.join(" · ")); });
   const malScan = (s) => run(s.domain + " taranıyor… (büyük sitelerde birkaç dakika sürebilir)", async () => { const r = await api("/sites/" + s.id + "/malware-scan", "POST", {}); setMal({ ...r, domain: s.domain, id: s.id }); });
   const quar = (f) => confirm(f + " dosyası karantinaya alınsın mı?\n\nDosya siteden kaldırılır ve sunucuda yalnızca yönetici erişimli bir klasöre taşınır. WordPress çekirdek dosyası ise site bozulabilir; önce yedek almanız önerilir.") && run("Karantinaya alınıyor…", async () => { const r = await api("/sites/" + mal.id + "/quarantine", "POST", { path: f }); setOkMsg(r.steps.join(" · ")); setMal({ ...mal, findings: mal.findings.filter((x) => x.file !== f), core_modified: mal.core_modified.filter((x) => x !== f) }); });
+
+  // import (cPanel / generic archive)
+  const imOpen = () => run("Yüklenenler okunuyor…", async () => setIm({ files: await api("/import/files"), file: "", domain: "", email: "", up: null }));
+  const imUpload = (f) => { if (!f) return; const name = f.name.replace(/[^A-Za-z0-9._-]/g, "_"); run("Yükleniyor: " + f.name + " (büyük dosyalar birkaç dakika sürer)…", async () => {
+    const res = await fetch("/api/v1/import/files/" + encodeURIComponent(name), { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: f });
+    const d = await res.json().catch(() => ({})); if (!res.ok) throw new Error(d.error || "Yükleme başarısız");
+    setIm((m) => ({ ...m, files: [...m.files.filter((x) => x.name !== d.name), d], file: d.name }));
+  }); };
+  const imRun = () => run("İçe aktarılıyor… (arşiv boyutuna göre 1-20 dk sürebilir)", async () => { const r = await api("/import", "POST", { file: im.file, domain: im.domain.trim(), admin_email: im.email.trim() }); setIm(null); setRes({ title: "Site içe aktarıldı", steps: r.steps, creds: r.credentials }); load(); });
 
   // cache (Redis)
   const caOpen = (site) => run("Önbellek durumu okunuyor…", async () => setCa({ site, ...(await api("/sites/" + site.id + "/cache")) }));
@@ -294,7 +303,7 @@ function Dashboard({ user, onLogout }) {
       {okMsg && <div className="bk-banner" data-tone="pos"><span>{okMsg}</span><button className="ig-ghost" onClick={() => setOkMsg("")}>Kapat</button></div>}
 
       {page === "sites" && <>
-        <PageHeader title="Siteler" sub="Alan adınızın A kaydı bu sunucunun IP'sine yönlenmiş olmalı (SSL için)." actions={<button className="ig-primary" onClick={() => setMk(true)}><I.Plus size={15} />Yeni site</button>} />
+        <PageHeader title="Siteler" sub="Alan adınızın A kaydı bu sunucunun IP'sine yönlenmiş olmalı (SSL için)." actions={<div style={{ display: "flex", gap: 8 }}><Btn onClick={imOpen}>İçe aktar</Btn><button className="ig-primary" onClick={() => setMk(true)}><I.Plus size={15} />Yeni site</button></div>} />
         <DataTable title="Siteleriniz" rows={sites.map((s) => ({ ...s, id: String(s.id) }))} pageSize={10}
           tabs={{ label: "Tür", value: (s) => KINDS[s.kind] || s.kind, options: [...new Set(sites.map((s) => KINDS[s.kind] || s.kind))] }}
           searchText={(s) => s.domain} empty="Henüz site yok. “Yeni site” ile başlayın."
@@ -599,6 +608,17 @@ function Dashboard({ user, onLogout }) {
       </Modal>}
 
       {logs && <Modal title={"Günlük: " + logs.domain} onClose={() => setLogs(null)} footer={<Btn onClick={() => setLogs(null)}>Kapat</Btn>}><pre className="bk-pre">{logs.text || "(boş)"}</pre></Modal>}
+
+      {im && <Modal title="Başka sunucudan site içe aktar" onClose={() => setIm(null)} footer={<><Btn onClick={() => setIm(null)}>Vazgeç</Btn><Btn kind="primary" disabled={!!busyMsg || !im.file || !im.domain.trim() || !im.email.trim()} onClick={imRun}>İçe aktar</Btn></>}>
+        <div className="bk-stack">
+          <Note>cPanel tam yedeği (cpmove-….tar.gz) veya içinde WordPress klasörü ve tek bir .sql dosyası olan .tar.gz / .zip arşivi. Yalnızca WordPress siteleri. Site yeni bir kullanıcı, veritabanı ve parolayla kurulur; adresler yeni alan adına çevrilir. Başarısız olursa yeni site geri alınır.</Note>
+          <Field label="Arşiv dosyası"><input type="file" accept=".gz,.tgz,.tar,.zip" disabled={!!busyMsg} onChange={(e) => imUpload(e.target.files[0])} /></Field>
+          {im.files.length > 0 && <Field label="Yüklenmiş dosya"><select className="ig-field" value={im.file} onChange={(e) => setIm({ ...im, file: e.target.value })}><option value="">Seçin…</option>{im.files.map((f) => <option key={f.name} value={f.name}>{f.name} ({Math.round(f.size / 1048576)} MB)</option>)}</select></Field>}
+          <Field label="Yeni alan adı"><Txt v={im.domain} set={(v) => setIm({ ...im, domain: v })} placeholder="ornek.com" /></Field>
+          <Field label="Yönetici e-postası"><Txt v={im.email} set={(v) => setIm({ ...im, email: v })} placeholder="ben@ornek.com" /></Field>
+          <Note>wp-config.php yeniden yazılır (özel sabitler ve çoklu site taşınmaz); site yöneticileri ve içerik veritabanından gelir. Alan adının A kaydı bu sunucuya yönlenmiş olmalı.</Note>
+        </div>
+      </Modal>}
 
       {cl && <Modal title={"Klonla: " + cl.site.domain} onClose={() => setCl(null)} footer={<><Btn onClick={() => setCl(null)}>Vazgeç</Btn><Btn kind="primary" disabled={!!busyMsg || !cl.domain} onClick={clRun}>Klonla</Btn></>}>
         <div className="bk-stack">

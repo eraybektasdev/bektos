@@ -41,6 +41,7 @@ type Server struct {
 	// PanelPort: TCP port the panel itself listens on when it is reachable from outside (0 = loopback only).
 	notifyAllowLocal bool   // tests only
 	cfBase           string // tests only: Cloudflare API base URL
+	ImportDir        string // where uploaded site archives wait for the agent (default /var/lib/bektos/incoming)
 	PanelPort        int
 	// Vulnerability feed (WordPress security scans)
 	Vuln     *vuln.Holder
@@ -139,6 +140,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/users", s.auth(s.sessionOnly(http.HandlerFunc(s.createUser))))
 	mux.Handle("PUT /api/v1/users/{uid}/sites", s.auth(s.sessionOnly(http.HandlerFunc(s.setUserSites))))
 	mux.Handle("DELETE /api/v1/users/{uid}", s.auth(s.sessionOnly(http.HandlerFunc(s.deleteUser))))
+	mux.Handle("GET /api/v1/import/files", s.auth(http.HandlerFunc(s.importList)))
+	mux.Handle("PUT /api/v1/import/files/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.importUpload))))
+	mux.Handle("DELETE /api/v1/import/files/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.importDelete))))
+	mux.Handle("POST /api/v1/import", s.auth(s.sessionOnly(http.HandlerFunc(s.importSite))))
 	mux.Handle("GET /api/v1/sites/{id}/cache", s.auth(http.HandlerFunc(s.cacheStatus)))
 	mux.Handle("POST /api/v1/sites/{id}/cache", s.auth(s.sessionOnly(http.HandlerFunc(s.cacheEnable))))
 	mux.Handle("DELETE /api/v1/sites/{id}/cache", s.auth(s.sessionOnly(http.HandlerFunc(s.cacheDisable))))

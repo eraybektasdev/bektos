@@ -141,6 +141,7 @@ type Provisioner interface {
 	DeleteBackup(domain, name string) error
 	Security(domain string, op SecurityOp) (SecurityResult, error) // request filter (WAF-lite), malware scan, quarantine
 	SFTP(domain string, op SFTPOp) (SFTPResult, error)             // per-site SFTP-only login (key and/or password)
+	Import(domain string, op ImportOp) (Result, error)             // WordPress: bring in a cPanel / generic site archive
 	Cache(domain string, op CacheOp) (CacheResult, error)          // WordPress: Redis object cache
 	Mail(op MailOp) (MailResult, error)                            // Postfix, Dovecot, DKIM: domains, mailboxes, aliases
 	Firewall(op FirewallOp) (FirewallResult, error)                // nftables rules, blocked IPs, fail2ban

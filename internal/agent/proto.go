@@ -17,23 +17,24 @@ import (
 const DefaultSocket = "/run/bektos/agent.sock"
 
 type Request struct {
-	Op      string            `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files | db | clone | push | remote
-	Site    sites.Request     `json:"site"`
-	Domain  string            `json:"domain,omitempty"`
-	Name    string            `json:"name,omitempty"` // backup archive name
-	Target  string            `json:"target,omitempty"`
-	Dest    string            `json:"dest,omitempty"`    // clone: new domain
-	Staging bool              `json:"staging,omitempty"` // clone: noindex + password
-	File    *sites.FileOp     `json:"file,omitempty"`
-	Remote  *sites.RemoteOp   `json:"remote,omitempty"`
-	Cron    *sites.CronOp     `json:"cron,omitempty"`
-	PHP     *sites.PHPOp      `json:"php,omitempty"`
-	FW      *sites.FirewallOp `json:"firewall,omitempty"`
-	Mail    *sites.MailOp     `json:"mail,omitempty"`
-	Sec     *sites.SecurityOp `json:"security,omitempty"`
-	SFTPOp  *sites.SFTPOp     `json:"sftp,omitempty"`
-	CacheOp *sites.CacheOp    `json:"cache,omitempty"`
-	Slug    string            `json:"slug,omitempty"`
+	Op       string            `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files | db | clone | push | remote
+	Site     sites.Request     `json:"site"`
+	Domain   string            `json:"domain,omitempty"`
+	Name     string            `json:"name,omitempty"` // backup archive name
+	Target   string            `json:"target,omitempty"`
+	Dest     string            `json:"dest,omitempty"`    // clone: new domain
+	Staging  bool              `json:"staging,omitempty"` // clone: noindex + password
+	File     *sites.FileOp     `json:"file,omitempty"`
+	Remote   *sites.RemoteOp   `json:"remote,omitempty"`
+	Cron     *sites.CronOp     `json:"cron,omitempty"`
+	PHP      *sites.PHPOp      `json:"php,omitempty"`
+	FW       *sites.FirewallOp `json:"firewall,omitempty"`
+	Mail     *sites.MailOp     `json:"mail,omitempty"`
+	Sec      *sites.SecurityOp `json:"security,omitempty"`
+	SFTPOp   *sites.SFTPOp     `json:"sftp,omitempty"`
+	CacheOp  *sites.CacheOp    `json:"cache,omitempty"`
+	ImportOp *sites.ImportOp   `json:"import,omitempty"`
+	Slug     string            `json:"slug,omitempty"`
 }
 
 type Response struct {
@@ -163,6 +164,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, FWRes: &fr})
+	case "import":
+		if req.ImportOp == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		ir, err := p.Import(req.Domain, *req.ImportOp)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Result: ir})
 	case "cache":
 		if req.CacheOp == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -378,6 +390,14 @@ func (c Client) Firewall(op sites.FirewallOp) (sites.FirewallResult, error) {
 		return sites.FirewallResult{}, err
 	}
 	return *resp.FWRes, nil
+}
+
+func (c Client) Import(domain string, op sites.ImportOp) (sites.Result, error) {
+	resp, err := c.call(Request{Op: "import", Domain: domain, ImportOp: &op})
+	if err != nil {
+		return sites.Result{}, err
+	}
+	return resp.Result, nil
 }
 
 func (c Client) Cache(domain string, op sites.CacheOp) (sites.CacheResult, error) {
