@@ -62,3 +62,5 @@ func (OSHost) Remove(path string) error {
 	}
 	return nil
 }
+
+func osMode(m uint32) os.FileMode { return os.FileMode(m) }

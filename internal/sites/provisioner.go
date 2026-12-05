@@ -139,6 +139,7 @@ type Provisioner interface {
 	Backups(domain string) ([]BackupInfo, error) // newest first
 	Restore(domain, name string) (Result, error)
 	DeleteBackup(domain, name string) error
+	Mail(op MailOp) (MailResult, error)                          // Postfix, Dovecot, DKIM: domains, mailboxes, aliases
 	Firewall(op FirewallOp) (FirewallResult, error)              // nftables rules, blocked IPs, fail2ban
 	Usage() ([]SiteUsage, error)                                 // read-only: disk and process use per site
 	PHP(domain string, op PHPOp) (PHPResult, error)              // WordPress: PHP version and limits

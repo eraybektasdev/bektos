@@ -1,0 +1,609 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/bektos/bektos/internal/sites"
+)
+
+const (
+	mailStateDir = "/var/lib/bektos/mail"       // root-only subdirectory; /var/lib/bektos itself belongs to the panel user
+	mailState    = mailStateDir + "/state.json" // the source of truth, including password hashes
+	mailTLSDir   = "/etc/bektos/mailtls"
+	vmailRoot    = "/var/vmail"
+	pfVDomains   = "/etc/postfix/bektos_vdomains"
+	pfVMailbox   = "/etc/postfix/bektos_vmailbox"
+	pfVAlias     = "/etc/postfix/bektos_valias"
+	dcUsers      = "/etc/dovecot/bektos-users"
+	dcConf       = "/etc/dovecot/dovecot.conf"
+	dkimDir      = "/etc/opendkim"
+	dkimSelector = "bektos"
+	mailCertCron = "/etc/cron.d/bektos-mailcert"
+)
+
+var mailPorts = []int{25, 587, 993}
+
+// certWait is how long to wait between looks for the freshly requested certificate (15 looks).
+var certWait = 2 * time.Second
+
+type mBox struct{ Local, Hash string }
+type mAlias struct{ Local, Dest string }
+type mDom struct {
+	Name    string
+	Boxes   []mBox
+	Aliases []mAlias
+}
+type mState struct {
+	Hostname string
+	TLS      string
+	Domains  []mDom
+}
+
+func (s *mState) dom(name string) *mDom {
+	for i := range s.Domains {
+		if s.Domains[i].Name == name {
+			return &s.Domains[i]
+		}
+	}
+	return nil
+}
+
+func (l *Linux) mailLoad(ctx context.Context) mState {
+	var st mState
+	if out, e := l.H.Run(ctx, "", "cat", "--", mailState); e == nil {
+		_ = json.Unmarshal([]byte(out), &st)
+	}
+	return st
+}
+
+func (l *Linux) mailSave(ctx context.Context, st mState) error {
+	if _, e := l.H.Run(ctx, "", "install", "-d", "-m", "0700", "-o", "root", "-g", "root", mailStateDir); e != nil {
+		return e
+	}
+	b, _ := json.Marshal(st)
+	return l.H.WriteFile(mailState, b, 0o600)
+}
+
+func (l *Linux) mailInstalled(ctx context.Context) bool {
+	for _, p := range []string{"/usr/sbin/postfix", "/usr/sbin/dovecot", "/usr/sbin/opendkim"} {
+		if _, e := l.H.Run(ctx, "", "test", "-x", p); e != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// Mail manages mail domains, mailboxes and aliases (Postfix + Dovecot + OpenDKIM). Everything the admin can
+// change lives in one root-only JSON; the daemons' map files are regenerated from it, never edited by hand.
+func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ctx := context.Background()
+	add := func(m string) { res.Steps = append(res.Steps, m) }
+	st := l.mailLoad(ctx)
+
+	var domain string
+	if op.Domain != "" {
+		if domain, err = sites.ValidateDomain(op.Domain); err != nil {
+			return res, err
+		}
+	}
+	needReady := func() error {
+		if st.Hostname == "" {
+			return fmt.Errorf("önce e-posta kurulumunu yapın")
+		}
+		return nil
+	}
+
+	switch op.Op {
+	case "status":
+	case "setup":
+		if err = l.mailSetup(ctx, &st, op.Hostname, add); err != nil {
+			return res, err
+		}
+	case "domain_add":
+		if err = needReady(); err != nil {
+			return res, err
+		}
+		if st.dom(domain) != nil {
+			return res, fmt.Errorf("bu alan adı zaten ekli")
+		}
+		if len(st.Domains) >= sites.MaxMailDomains {
+			return res, fmt.Errorf("en fazla %d alan adı", sites.MaxMailDomains)
+		}
+		if e := l.dkimKey(ctx, domain); e != nil {
+			return res, fmt.Errorf("DKIM anahtarı üretilemedi: %s", shortErr(e))
+		}
+		st.Domains = append(st.Domains, mDom{Name: domain})
+		add("alan adı eklendi, DKIM anahtarı üretildi")
+	case "domain_del":
+		if st.dom(domain) == nil {
+			return res, fmt.Errorf("alan adı bulunamadı")
+		}
+		var keep []mDom
+		for _, d := range st.Domains {
+			if d.Name != domain {
+				keep = append(keep, d)
+			}
+		}
+		st.Domains = keep
+		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", vmailRoot+"/"+domain, dkimDir+"/keys/"+domain)
+		add("alan adı ve tüm posta kutuları silindi")
+	case "box_add", "box_pass":
+		d := st.dom(domain)
+		if d == nil {
+			return res, fmt.Errorf("alan adı bulunamadı")
+		}
+		if err = sites.ValidMailLocal(op.Local); err != nil {
+			return res, err
+		}
+		if err = sites.ValidMailPassword(op.Password); err != nil {
+			return res, err
+		}
+		h, e := bcrypt.GenerateFromPassword([]byte(op.Password), 12)
+		if e != nil {
+			return res, e
+		}
+		idx := -1
+		for i, b := range d.Boxes {
+			if b.Local == op.Local {
+				idx = i
+			}
+		}
+		if op.Op == "box_add" {
+			if idx >= 0 {
+				return res, fmt.Errorf("bu posta kutusu zaten var")
+			}
+			for _, a := range d.Aliases {
+				if a.Local == op.Local {
+					return res, fmt.Errorf("bu adla bir takma ad var")
+				}
+			}
+			n := 0
+			for _, x := range st.Domains {
+				n += len(x.Boxes)
+			}
+			if n >= sites.MaxMailBoxes {
+				return res, fmt.Errorf("en fazla %d posta kutusu", sites.MaxMailBoxes)
+			}
+			d.Boxes = append(d.Boxes, mBox{op.Local, string(h)})
+			add("posta kutusu oluşturuldu")
+		} else {
+			if idx < 0 {
+				return res, fmt.Errorf("posta kutusu bulunamadı")
+			}
+			d.Boxes[idx].Hash = string(h)
+			add("parola değiştirildi")
+		}
+	case "box_del":
+		d := st.dom(domain)
+		if d == nil || ValidLocalIdx(d, op.Local) < 0 {
+			return res, fmt.Errorf("posta kutusu bulunamadı")
+		}
+		var keep []mBox
+		for _, b := range d.Boxes {
+			if b.Local != op.Local {
+				keep = append(keep, b)
+			}
+		}
+		d.Boxes = keep
+		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", vmailRoot+"/"+domain+"/"+op.Local)
+		add("posta kutusu ve içindeki iletiler silindi")
+	case "alias_add":
+		d := st.dom(domain)
+		if d == nil {
+			return res, fmt.Errorf("alan adı bulunamadı")
+		}
+		if err = sites.ValidMailLocal(op.Local); err != nil {
+			return res, err
+		}
+		if err = sites.ValidMailDest(op.Dest); err != nil {
+			return res, err
+		}
+		for _, b := range d.Boxes {
+			if b.Local == op.Local {
+				return res, fmt.Errorf("bu adla bir posta kutusu var")
+			}
+		}
+		for _, a := range d.Aliases {
+			if a.Local == op.Local {
+				return res, fmt.Errorf("bu takma ad zaten var")
+			}
+		}
+		if len(d.Aliases) >= 200 {
+			return res, fmt.Errorf("en fazla 200 takma ad")
+		}
+		d.Aliases = append(d.Aliases, mAlias{op.Local, op.Dest})
+		add("takma ad eklendi")
+	case "alias_del":
+		d := st.dom(domain)
+		if d == nil {
+			return res, fmt.Errorf("alan adı bulunamadı")
+		}
+		var keep []mAlias
+		for _, a := range d.Aliases {
+			if a.Local != op.Local {
+				keep = append(keep, a)
+			}
+		}
+		if len(keep) == len(d.Aliases) {
+			return res, fmt.Errorf("takma ad bulunamadı")
+		}
+		d.Aliases = keep
+		add("takma ad silindi")
+	default:
+		return res, fmt.Errorf("bilinmeyen işlem")
+	}
+
+	if op.Op != "status" && op.Op != "setup" {
+		if err = l.mailSave(ctx, st); err != nil {
+			return res, err
+		}
+		if err = l.mailRender(ctx, st); err != nil {
+			return res, fmt.Errorf("posta ayarları yazılamadı: %s", shortErr(err))
+		}
+	}
+	return l.mailResult(ctx, st, res.Steps), nil
+}
+
+func ValidLocalIdx(d *mDom, local string) int {
+	for i, b := range d.Boxes {
+		if b.Local == local {
+			return i
+		}
+	}
+	return -1
+}
+
+func (l *Linux) mailResult(ctx context.Context, st mState, steps []string) sites.MailResult {
+	res := sites.MailResult{Installed: l.mailInstalled(ctx), Ready: st.Hostname != "", Hostname: st.Hostname, TLS: st.TLS, Ports: mailPorts, Steps: steps, Domains: []sites.MailDomain{}}
+	for _, d := range st.Domains {
+		md := sites.MailDomain{Name: d.Name, Boxes: []sites.MailBox{}, Aliases: []sites.MailAlias{}}
+		for _, b := range d.Boxes {
+			md.Boxes = append(md.Boxes, sites.MailBox{Address: b.Local + "@" + d.Name})
+		}
+		for _, a := range d.Aliases {
+			md.Aliases = append(md.Aliases, sites.MailAlias{Address: a.Local + "@" + d.Name, Dest: a.Dest})
+		}
+		md.Records = l.mailRecords(ctx, st.Hostname, d.Name)
+		res.Domains = append(res.Domains, md)
+	}
+	return res
+}
+
+var dkimPartRe = regexp.MustCompile(`"([^"]*)"`)
+
+func (l *Linux) mailRecords(ctx context.Context, host, domain string) []sites.MailRecord {
+	prio := 10
+	recs := []sites.MailRecord{
+		{Type: "MX", Name: domain, Content: host, Priority: &prio, Note: "gelen postanın bu sunucuya gelmesi için"},
+		{Type: "TXT", Name: domain, Content: "v=spf1 mx -all", Note: "SPF: yalnızca bu sunucu bu alan adı adına posta gönderebilir"},
+		{Type: "TXT", Name: "_dmarc." + domain, Content: "v=DMARC1; p=none; rua=mailto:postmaster@" + domain, Note: "DMARC: önce izleme modu (p=none); her şey yolundaysa p=quarantine yapın"},
+	}
+	if out, e := l.H.Run(ctx, "", "cat", "--", dkimDir+"/keys/"+domain+"/"+dkimSelector+".txt"); e == nil {
+		var v strings.Builder
+		for _, m := range dkimPartRe.FindAllStringSubmatch(out, -1) {
+			v.WriteString(m[1])
+		}
+		if v.Len() > 0 {
+			recs = append(recs, sites.MailRecord{Type: "TXT", Name: dkimSelector + "._domainkey." + domain, Content: v.String(), Note: "DKIM: giden postaya imza atar"})
+		}
+	}
+	if host == domain || strings.HasSuffix(host, "."+domain) {
+		recs = append(recs, sites.MailRecord{Type: "A", Name: host, Content: "", Note: "posta sunucusunun adı bu sunucunun IP adresine işaret etmeli"})
+	}
+	return recs
+}
+
+func (l *Linux) dkimKey(ctx context.Context, domain string) error {
+	dir := dkimDir + "/keys/" + domain
+	if _, e := l.H.Run(ctx, "", "test", "-f", dir+"/"+dkimSelector+".private"); e == nil {
+		return nil
+	}
+	if _, e := l.H.Run(ctx, "", "install", "-d", "-m", "0750", "-o", "opendkim", "-g", "opendkim", dir); e != nil {
+		return e
+	}
+	if _, e := l.H.Run(ctx, "", "opendkim-genkey", "-b", "2048", "-d", domain, "-s", dkimSelector, "-D", dir); e != nil {
+		return e
+	}
+	if _, e := l.H.Run(ctx, "", "chown", "-R", "opendkim:opendkim", dir); e != nil {
+		return e
+	}
+	_, e := l.H.Run(ctx, "", "chmod", "0600", dir+"/"+dkimSelector+".private")
+	return e
+}
+
+// mailRender regenerates every map file from the state and reloads the daemons.
+func (l *Linux) mailRender(ctx context.Context, st mState) error {
+	var vd, vm, va, users, kt, sg strings.Builder
+	doms := append([]mDom(nil), st.Domains...)
+	sort.Slice(doms, func(i, j int) bool { return doms[i].Name < doms[j].Name })
+	for _, d := range doms {
+		fmt.Fprintf(&vd, "%s OK\n", d.Name)
+		for _, b := range d.Boxes {
+			fmt.Fprintf(&vm, "%s@%s %s/%s/\n", b.Local, d.Name, d.Name, b.Local)
+			fmt.Fprintf(&users, "%s@%s:{BLF-CRYPT}%s\n", b.Local, d.Name, b.Hash)
+		}
+		for _, a := range d.Aliases {
+			fmt.Fprintf(&va, "%s@%s %s\n", a.Local, d.Name, a.Dest)
+		}
+		fmt.Fprintf(&kt, "%[2]s._domainkey.%[1]s %[1]s:%[2]s:%[3]s/keys/%[1]s/%[2]s.private\n", d.Name, dkimSelector, dkimDir)
+		fmt.Fprintf(&sg, "*@%s %s._domainkey.%s\n", d.Name, dkimSelector, d.Name)
+	}
+	files := []struct {
+		path, data string
+		mode       uint32
+	}{
+		{pfVDomains, vd.String(), 0o644}, {pfVMailbox, vm.String(), 0o644}, {pfVAlias, va.String(), 0o644},
+		{dcUsers, users.String(), 0o640}, {dkimDir + "/KeyTable", kt.String(), 0o644}, {dkimDir + "/SigningTable", sg.String(), 0o644},
+	}
+	for _, f := range files {
+		if e := l.H.WriteFile(f.path, []byte(f.data), osMode(f.mode)); e != nil {
+			return e
+		}
+	}
+	if _, e := l.H.Run(ctx, "", "chown", "root:dovecot", dcUsers); e != nil { // the auth process runs as dovecot
+		return e
+	}
+	for _, p := range []string{pfVDomains, pfVMailbox, pfVAlias} {
+		if _, e := l.H.Run(ctx, "", "postmap", p); e != nil {
+			return e
+		}
+	}
+	for _, d := range doms {
+		_, _ = l.H.Run(ctx, "", "install", "-d", "-m", "0700", "-o", "vmail", "-g", "vmail", vmailRoot+"/"+d.Name)
+	}
+	// a reload with a broken config "succeeds" while the daemon keeps the old one, so check first
+	if _, e := l.H.Run(ctx, "", "doveconf", "-n"); e != nil {
+		return fmt.Errorf("dovecot ayarı geçersiz: %w", e)
+	}
+	if _, e := l.H.Run(ctx, "", "postfix", "check"); e != nil {
+		return fmt.Errorf("postfix ayarı geçersiz: %w", e)
+	}
+	for _, u := range []string{"postfix", "dovecot", "opendkim"} {
+		if _, e := l.H.Run(ctx, "", "systemctl", "reload-or-restart", u); e != nil {
+			return fmt.Errorf("%s yeniden yüklenemedi: %w", u, e)
+		}
+	}
+	return nil
+}
+
+func dovecotConf(host string) string {
+	return `# bektOS tarafından üretilir; elle değiştirmeyin.
+protocols = imap lmtp
+listen = *
+mail_location = maildir:/var/vmail/%d/%n
+mail_uid = vmail
+mail_gid = vmail
+first_valid_uid = 5000
+disable_plaintext_auth = yes
+auth_mechanisms = plain login
+ssl = required
+ssl_cert = <` + mailTLSDir + `/fullchain.pem
+ssl_key = <` + mailTLSDir + `/privkey.pem
+ssl_min_protocol = TLSv1.2
+log_path = syslog
+passdb {
+  driver = passwd-file
+  args = ` + dcUsers + `
+}
+userdb {
+  driver = static
+  args = uid=vmail gid=vmail home=/var/vmail/%d/%n
+}
+service auth {
+  unix_listener /var/spool/postfix/private/auth {
+    mode = 0660
+    user = postfix
+    group = postfix
+  }
+}
+service lmtp {
+  unix_listener /var/spool/postfix/private/dovecot-lmtp {
+    mode = 0600
+    user = postfix
+    group = postfix
+  }
+}
+protocol lmtp {
+  postmaster_address = postmaster@` + host + `
+}
+namespace inbox {
+  inbox = yes
+  mailbox Drafts {
+    auto = subscribe
+    special_use = \Drafts
+  }
+  mailbox Sent {
+    auto = subscribe
+    special_use = \Sent
+  }
+  mailbox Trash {
+    auto = subscribe
+    special_use = \Trash
+  }
+  mailbox Junk {
+    auto = subscribe
+    special_use = \Junk
+  }
+}
+`
+}
+
+func opendkimConf() string {
+	return `# bektOS tarafından üretilir.
+Syslog yes
+UMask 007
+Mode sv
+Socket inet:8891@127.0.0.1
+PidFile /run/opendkim/opendkim.pid
+UserID opendkim
+Canonicalization relaxed/simple
+KeyTable refile:` + dkimDir + `/KeyTable
+SigningTable refile:` + dkimDir + `/SigningTable
+InternalHosts refile:` + dkimDir + `/TrustedHosts
+ExternalIgnoreList refile:` + dkimDir + `/TrustedHosts
+`
+}
+
+var dovecotVerRe = regexp.MustCompile(`^2\.3\.`)
+
+func (l *Linux) mailSetup(ctx context.Context, st *mState, hostname string, add func(string)) error {
+	host, err := sites.ValidateDomain(hostname)
+	if err != nil {
+		return fmt.Errorf("posta sunucusu adı geçersiz: %w", err)
+	}
+	if !strings.Contains(host, ".") {
+		return fmt.Errorf("posta sunucusu adı bir alan adı olmalı (mail.ornek.com)")
+	}
+	run := func(stdin, n string, a ...string) error { _, e := l.H.Run(ctx, stdin, n, a...); return e }
+
+	if !l.mailInstalled(ctx) {
+		if err := run("postfix postfix/main_mailer_type select Internet Site\npostfix postfix/mailname string "+host+"\n", "debconf-set-selections"); err != nil {
+			return err
+		}
+		if err := run("", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "postfix", "dovecot-imapd", "dovecot-lmtpd", "opendkim", "opendkim-tools", "openssl"); err != nil {
+			return fmt.Errorf("paketler kurulamadı: %s", shortErr(err))
+		}
+		add("postfix, dovecot ve opendkim kuruldu")
+	}
+	if v, e := l.H.Run(ctx, "", "dovecot", "--version"); e != nil || !dovecotVerRe.MatchString(strings.TrimSpace(v)) {
+		return fmt.Errorf("yalnızca Dovecot 2.3 desteklenir (Ubuntu 24.04, Debian 12); bulunan: %q", strings.TrimSpace(v))
+	}
+	if _, e := l.H.Run(ctx, "", "id", "vmail"); e != nil {
+		if err := run("", "groupadd", "-g", "5000", "vmail"); err != nil {
+			return err
+		}
+		if err := run("", "useradd", "-r", "-u", "5000", "-g", "vmail", "-d", vmailRoot, "-s", "/usr/sbin/nologin", "vmail"); err != nil {
+			return err
+		}
+	}
+	if err := run("", "install", "-d", "-m", "0700", "-o", "vmail", "-g", "vmail", vmailRoot); err != nil {
+		return err
+	}
+
+	// the mail host name gets a Caddy site so a real certificate is issued for it
+	caddyPath := caddyDir + "/" + host + ".caddy"
+	if _, e := l.H.Run(ctx, "", "test", "-f", caddyPath); e != nil {
+		if err := l.H.WriteFile(caddyPath, []byte(host+" {\n\trespond \"bektOS mail\" 200\n}\n"), 0o644); err != nil {
+			return err
+		}
+		if e := run("", "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"); e != nil {
+			_ = l.H.Remove(caddyPath)
+			return fmt.Errorf("Caddy yapılandırması geçersiz: %s", shortErr(e))
+		}
+		if e := run("", "systemctl", "reload", "caddy"); e != nil {
+			_ = l.H.Remove(caddyPath)
+			return fmt.Errorf("Caddy yeniden yüklenemedi: %s", shortErr(e))
+		}
+	}
+	if err := l.mailTLS(ctx, st, host, add); err != nil {
+		return err
+	}
+
+	if err := l.H.WriteFile(dcConf, []byte(dovecotConf(host)), 0o644); err != nil {
+		return err
+	}
+	if err := run("", "install", "-d", "-m", "0755", "-o", "root", "-g", "root", dkimDir); err != nil {
+		return err
+	}
+	if err := l.H.WriteFile("/etc/opendkim.conf", []byte(opendkimConf()), 0o644); err != nil {
+		return err
+	}
+	if err := l.H.WriteFile(dkimDir+"/TrustedHosts", []byte("127.0.0.1\nlocalhost\n"), 0o644); err != nil {
+		return err
+	}
+	pc := []string{"-e",
+		"myhostname=" + host, "mydestination=localhost", "mynetworks=127.0.0.0/8 [::1]/128", // default "subnet" would let the whole LAN relay
+
+		"virtual_mailbox_domains=hash:" + pfVDomains, "virtual_mailbox_maps=hash:" + pfVMailbox, "virtual_alias_maps=hash:" + pfVAlias,
+		"virtual_transport=lmtp:unix:private/dovecot-lmtp",
+		"smtpd_sasl_type=dovecot", "smtpd_sasl_path=private/auth",
+		"smtpd_tls_cert_file=" + mailTLSDir + "/fullchain.pem", "smtpd_tls_key_file=" + mailTLSDir + "/privkey.pem",
+		"smtpd_tls_security_level=may", "smtp_tls_security_level=may",
+		"smtpd_relay_restrictions=permit_mynetworks,permit_sasl_authenticated,reject_unauth_destination",
+		"milter_default_action=accept", "smtpd_milters=inet:127.0.0.1:8891", "non_smtpd_milters=inet:127.0.0.1:8891",
+		"disable_vrfy_command=yes", "message_size_limit=26214400"}
+	if err := run("", "postconf", pc...); err != nil {
+		return err
+	}
+	if err := run("", "postconf", "-M", "submission/inet=submission inet n - y - - smtpd"); err != nil {
+		return err
+	}
+	sub := []string{"-P"}
+	for _, kv := range []string{"syslog_name=postfix/submission", "smtpd_tls_security_level=encrypt", "smtpd_tls_auth_only=yes", "smtpd_sasl_auth_enable=yes",
+		"smtpd_relay_restrictions=permit_sasl_authenticated,reject", "milter_macro_daemon_name=ORIGINATING"} {
+		sub = append(sub, "submission/inet/"+kv)
+	}
+	if err := run("", "postconf", sub...); err != nil {
+		return err
+	}
+	st.Hostname = host
+	if err := l.mailSave(ctx, *st); err != nil {
+		return err
+	}
+	for _, d := range st.Domains {
+		if e := l.dkimKey(ctx, d.Name); e != nil {
+			return e
+		}
+	}
+	if err := l.mailRender(ctx, *st); err != nil {
+		return fmt.Errorf("posta servisleri başlatılamadı: %s", shortErr(err))
+	}
+	for _, u := range []string{"postfix", "dovecot", "opendkim"} {
+		_ = run("", "systemctl", "enable", u)
+		if e := run("", "systemctl", "restart", u); e != nil { // new sockets and listeners need a restart, not a reload
+			return fmt.Errorf("%s başlatılamadı: %s", u, shortErr(e))
+		}
+	}
+	add("e-posta sunucusu ayarlandı (" + host + ")")
+	return nil
+}
+
+// mailTLS copies Caddy's certificate for the mail host (daily refresh by cron) or, failing that, makes a
+// self-signed one so the daemons can start; clients will then warn.
+func (l *Linux) mailTLS(ctx context.Context, st *mState, host string, add func(string)) error {
+	run := func(n string, a ...string) error { _, e := l.H.Run(ctx, "", n, a...); return e }
+	if err := run("install", "-d", "-m", "0700", "-o", "root", "-g", "root", mailTLSDir); err != nil {
+		return err
+	}
+	var crt string
+	for i := 0; i < 15 && crt == ""; i++ {
+		out, e := l.H.Run(ctx, "", "find", "/var/lib/caddy", "-path", "*/"+host+"/"+host+".crt")
+		if e == nil && strings.TrimSpace(out) != "" {
+			crt = strings.TrimSpace(strings.Split(out, "\n")[0])
+			break
+		}
+		time.Sleep(certWait)
+	}
+	if crt != "" && strings.HasSuffix(crt, ".crt") && !strings.ContainsAny(crt, " '\"\n") {
+		key := strings.TrimSuffix(crt, ".crt") + ".key"
+		cp := "install -m 0600 " + crt + " " + mailTLSDir + "/fullchain.pem && install -m 0600 " + key + " " + mailTLSDir + "/privkey.pem && systemctl reload postfix dovecot"
+		if err := run("sh", "-c", strings.Split(cp, " && systemctl")[0]); err != nil {
+			return err
+		}
+		if err := l.H.WriteFile(mailCertCron, []byte("17 4 * * * root "+cp+" >/dev/null 2>&1\n"), 0o644); err != nil {
+			return err
+		}
+		st.TLS = "caddy"
+		add("Caddy'nin sertifikası kullanılıyor (her gün yenilenir)")
+		return nil
+	}
+	_ = l.H.Remove(mailCertCron)
+	if err := run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650", "-subj", "/CN="+host,
+		"-keyout", mailTLSDir+"/privkey.pem", "-out", mailTLSDir+"/fullchain.pem"); err != nil {
+		return err
+	}
+	_ = run("chmod", "0600", mailTLSDir+"/privkey.pem")
+	st.TLS = "selfsigned"
+	add("Caddy sertifikası alınamadı (alan adı henüz bu sunucuya yönlenmemiş olabilir); geçici kendinden imzalı sertifika kullanıldı. DNS'i ayarlayıp kurulumu yeniden çalıştırın.")
+	return nil
+}

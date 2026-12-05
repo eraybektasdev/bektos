@@ -71,6 +71,7 @@ function Dashboard({ user, onLogout }) {
   const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
   const [fw, setFw] = useState(null); const [fwf, setFwf] = useState({ deny: false, ports: "", blocked: [] }); const [fwIp, setFwIp] = useState(""); const [fwLeft, setFwLeft] = useState(0); const [banIp, setBanIp] = useState(""); const [banJail, setBanJail] = useState("");
   const [dns, setDns] = useState(null); const [dnsTok, setDnsTok] = useState(""); const [dnsIp, setDnsIp] = useState(""); const [zones, setZones] = useState([]); const [zone, setZone] = useState(""); const [recs, setRecs] = useState([]); const [nr, setNr] = useState({ type: "A", name: "", content: "", ttl: 1, priority: 10 }); const [pointDom, setPointDom] = useState("");
+  const [ml, setMl] = useState(null); const [mlHost, setMlHost] = useState(""); const [mlDom, setMlDom] = useState(""); const [mlBox, setMlBox] = useState({ domain: "", local: "", password: "" }); const [mlAl, setMlAl] = useState({ domain: "", local: "", dest: "" });
   const [nt, setNt] = useState(null); const [ntUrl, setNtUrl] = useState("");
   const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
   const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
@@ -106,6 +107,19 @@ function Dashboard({ user, onLogout }) {
   const restoreBackup = (b) => { const typed = prompt("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:"); if (typed === null) return;
     run("Geri yükleniyor…", async () => { const r = await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed }); setRes({ title: "Geri yüklendi", steps: r.steps }); await openBackups(bk.site); }); };
   const delBackup = (b) => { if (!confirm("Bu yedek silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); }); };
+
+  // e-posta
+  useEffect(() => { if (page === "mail") api("/mail").then(setMl).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mlCall = (label, path, method, body, ok) => run(label, async () => { const r = await api(path, method, body); setMl(r); setOkMsg(ok || (r.steps || []).join(" · ")); });
+  const mlSetup = () => mlCall("E-posta kuruluyor… (paketler inebilir, birkaç dakika sürebilir)", "/mail/setup", "POST", { hostname: mlHost.trim() });
+  const mlAddDom = () => mlCall("Alan adı ekleniyor…", "/mail/domains", "POST", { domain: mlDom.trim() }, "Alan adı eklendi. DNS kayıtlarını aşağıdan ekleyin.").then(() => setMlDom(""));
+  const mlDelDom = (d) => confirm(d + " alan adı ve TÜM posta kutuları (iletiler dahil) silinsin mi? Bu geri alınamaz.") && mlCall("Siliniyor…", "/mail/domains/" + d, "DELETE");
+  const mlAddBox = () => mlCall("Posta kutusu oluşturuluyor…", "/mail/boxes", "POST", mlBox, "Posta kutusu oluşturuldu.").then(() => setMlBox({ ...mlBox, local: "", password: "" }));
+  const mlDelBox = (a) => { const [l, d] = a.split("@"); return confirm(a + " ve içindeki tüm iletiler silinsin mi? Bu geri alınamaz.") && mlCall("Siliniyor…", "/mail/boxes/" + d + "/" + l, "DELETE"); };
+  const mlPass = (a) => { const [l, d] = a.split("@"); const p = prompt(a + " için yeni parola (en az 10 karakter):"); return p && mlCall("Parola değiştiriliyor…", "/mail/boxes", "PUT", { domain: d, local: l, password: p }); };
+  const mlAddAlias = () => mlCall("Takma ad ekleniyor…", "/mail/aliases", "POST", mlAl, "Takma ad eklendi.").then(() => setMlAl({ ...mlAl, local: "", dest: "" }));
+  const mlDelAlias = (a) => { const [l, d] = a.split("@"); return mlCall("Siliniyor…", "/mail/aliases/" + d + "/" + l, "DELETE"); };
+  const mlDns = (d) => run("DNS kayıtları yazılıyor…", async () => { const r = await api("/mail/dns", "POST", { domain: d }); setOkMsg(r.steps.join(" · ")); });
 
   // dns
   const dnsLoad = async () => { const d = await api("/dns"); setDns(d); setDnsIp(d.server_ip || ""); if (d.configured) { try { const z = await api("/dns/zones"); setZones(z); if (z.length && !zone) { setZone(z[0].id); setRecs(await api("/dns/zones/" + z[0].id + "/records")); } } catch (x) { setErr(x.message); } } };
@@ -207,6 +221,7 @@ function Dashboard({ user, onLogout }) {
     { id: "sites", label: "Siteler", icon: I.Server, badge: sites.length, group: "Yönetim" },
     { id: "security", label: "Güvenlik", icon: I.Shield, group: "Yönetim" },
     { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Yönetim" },
+    { id: "mail", label: "E-posta", icon: I.FileShield, group: "Yönetim" },
     { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Yönetim" },
     { id: "firewall", label: "Güvenlik duvarı", icon: I.FileShield, group: "Yönetim" },
     { id: "monitor", label: "İzleme", icon: I.Gauge, group: "Yönetim" },
@@ -298,6 +313,45 @@ function Dashboard({ user, onLogout }) {
             </div>
           </div>
         </Card>
+      </>}
+
+      {page === "mail" && <>
+        <PageHeader title="E-posta" sub="Kendi alan adınızla posta kutuları: Postfix + Dovecot (IMAP), DKIM imzalı. Telefonunuzdan ya da Thunderbird/Outlook'tan bağlanın." actions={<Pill tone={ml?.ready ? "pos" : "neutral"}>{ml?.ready ? ml.hostname : "kurulmadı"}</Pill>} />
+        {ml && !ml.ready && <Card title="Kurulum" sub="Posta sunucusunun adı (örn. mail.alan.com) bu sunucunun IP adresine yönlenmeli; Caddy bu ad için sertifika alır. Kurulum postfix, dovecot ve opendkim paketlerini indirir.">
+          <div style={{ display: "flex", gap: 8 }}><Txt v={mlHost} set={setMlHost} placeholder="mail.alan.com" /><Btn kind="primary" disabled={!!busyMsg || !mlHost.trim()} onClick={mlSetup}>E-postayı kur</Btn></div>
+        </Card>}
+        {ml?.ready && <>
+          {ml.tls === "selfsigned" && <div className="bk-banner" data-tone="warn"><span>Geçici (kendinden imzalı) sertifika kullanılıyor; e-posta istemcileri uyarı verir. {ml.hostname} adı bu sunucuya yönlendikten sonra kurulumu yeniden çalıştırın.</span></div>}
+          <div className="bk-banner" data-tone="warn"><span>Sunucuda sıkı güvenlik duvarı modu açıksa <b>{ml.ports.join(", ")}</b> portlarını Güvenlik duvarı sayfasından açın. Birçok bulut sağlayıcı 25. portu varsayılan olarak kapatır ve ters DNS (PTR) kaydını sizden ister; aksi hâlde giden postalar spam'e düşer.</span></div>
+          <Card title="Alan adları" sub="Gelen posta için DNS'e MX, SPF, DKIM ve DMARC kayıtları gerekir. Cloudflare bağlıysa tek tıkla yazılır.">
+            <div className="bk-stack">
+              <div style={{ display: "flex", gap: 8 }}><Txt v={mlDom} set={setMlDom} placeholder="alan.com" /><Btn kind="primary" disabled={!!busyMsg || !mlDom.trim()} onClick={mlAddDom}>Alan adı ekle</Btn></div>
+              {ml.domains.length === 0 && <Note>Henüz alan adı yok.</Note>}
+              {ml.domains.map((d) => <div key={d.name} className="bk-stack" style={{ borderTop: "1px solid var(--ig-border, #e5e5e5)", paddingTop: 12 }}>
+                <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}><span className="ig-strong" style={{ flex: 1 }}>{d.name}</span><Btn disabled={!!busyMsg} onClick={() => mlDns(d.name)}>DNS kayıtlarını Cloudflare'e yaz</Btn><Btn disabled={!!busyMsg} onClick={() => mlDelDom(d.name)}>Sil</Btn></div>
+                {d.boxes.map((b) => <div className="ig-list-row" key={b.address}><code style={{ flex: 1 }}>{b.address}</code><Btn disabled={!!busyMsg} onClick={() => mlPass(b.address)}>Parola</Btn><Btn disabled={!!busyMsg} onClick={() => mlDelBox(b.address)}>Sil</Btn></div>)}
+                {d.aliases.map((a) => <div className="ig-list-row" key={a.address}><code style={{ flex: 1 }}>{a.address} → {a.dest}</code><Pill>takma ad</Pill><Btn disabled={!!busyMsg} onClick={() => mlDelAlias(a.address)}>Sil</Btn></div>)}
+                <details><summary>Gerekli DNS kayıtları</summary><div className="bk-stack" style={{ marginTop: 8 }}>{d.records.map((r, i) => <div key={i}><Pill>{r.type}</Pill> <code>{r.name}</code> → <code style={{ wordBreak: "break-all" }}>{r.priority != null ? r.priority + " " : ""}{r.content || "(sunucu IP adresi)"}</code><Note>{r.note}</Note></div>)}</div></details>
+              </div>)}
+            </div>
+          </Card>
+          {ml.domains.length > 0 && <>
+            <Card title="Posta kutusu ekle" sub="Parola en az 10 karakter. İstemci ayarı: sunucu = posta sunucusu adı, IMAP 993 (SSL/TLS), SMTP 587 (STARTTLS), kullanıcı adı = tam adres.">
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <select className="ig-field" style={{ width: 200 }} value={mlBox.domain || ml.domains[0].name} onChange={(e) => setMlBox({ ...mlBox, domain: e.target.value })}>{ml.domains.map((d) => <option key={d.name}>{d.name}</option>)}</select>
+                <div style={{ flex: "1 1 140px" }}><Txt v={mlBox.local} set={(v) => setMlBox({ ...mlBox, local: v })} placeholder="ad (ali)" /></div>
+                <div style={{ flex: "1 1 180px" }}><Txt v={mlBox.password} set={(v) => setMlBox({ ...mlBox, password: v })} placeholder="parola" type="password" /></div>
+                <Btn kind="primary" disabled={!!busyMsg || !mlBox.local.trim() || mlBox.password.length < 10} onClick={() => { if (!mlBox.domain) mlBox.domain = ml.domains[0].name; mlAddBox(); }}>Oluştur</Btn></div>
+            </Card>
+            <Card title="Takma ad ekle" sub="info@alan.com gibi bir adrese gelen postayı başka bir adrese yönlendirir.">
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <select className="ig-field" style={{ width: 200 }} value={mlAl.domain || ml.domains[0].name} onChange={(e) => setMlAl({ ...mlAl, domain: e.target.value })}>{ml.domains.map((d) => <option key={d.name}>{d.name}</option>)}</select>
+                <div style={{ flex: "1 1 140px" }}><Txt v={mlAl.local} set={(v) => setMlAl({ ...mlAl, local: v })} placeholder="ad (info)" /></div>
+                <div style={{ flex: "1 1 200px" }}><Txt v={mlAl.dest} set={(v) => setMlAl({ ...mlAl, dest: v })} placeholder="hedef adres" /></div>
+                <Btn kind="primary" disabled={!!busyMsg || !mlAl.local.trim() || !mlAl.dest.trim()} onClick={() => { if (!mlAl.domain) mlAl.domain = ml.domains[0].name; mlAddAlias(); }}>Ekle</Btn></div>
+            </Card>
+          </>}
+        </>}
       </>}
 
       {page === "dns" && <>

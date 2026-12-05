@@ -71,3 +71,7 @@ func (DryRun) Firewall(op FirewallOp) (FirewallResult, error) {
 	}
 	return FirewallResult{}, fmt.Errorf("dry-run modunda güvenlik duvarı kullanılamaz (-agent-socket verin)")
 }
+
+func (DryRun) Mail(op MailOp) (MailResult, error) {
+	return MailResult{Ports: []int{25, 587, 993}, Domains: []MailDomain{}}, nil
+}

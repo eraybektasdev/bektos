@@ -66,7 +66,7 @@ func main() {
 	mux.Handle("/", ui.Handler())
 
 	hs := &http.Server{Addr: *addr, Handler: mux,
-		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second}
+		ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 10 * time.Minute}
 	log.Printf("bektOS paneld %s adresinde dinliyor", *addr)
 	log.Fatal(hs.ListenAndServe())
 }

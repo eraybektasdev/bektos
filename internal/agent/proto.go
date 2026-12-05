@@ -29,6 +29,7 @@ type Request struct {
 	Cron    *sites.CronOp     `json:"cron,omitempty"`
 	PHP     *sites.PHPOp      `json:"php,omitempty"`
 	FW      *sites.FirewallOp `json:"firewall,omitempty"`
+	Mail    *sites.MailOp     `json:"mail,omitempty"`
 	Slug    string            `json:"slug,omitempty"`
 }
 
@@ -43,6 +44,7 @@ type Response struct {
 	CronRes   *sites.CronResult     `json:"cron_result,omitempty"`
 	PHPRes    *sites.PHPResult      `json:"php_result,omitempty"`
 	FWRes     *sites.FirewallResult `json:"firewall_result,omitempty"`
+	MailRes   *sites.MailResult     `json:"mail_result,omitempty"`
 	UsageRes  []sites.SiteUsage     `json:"usage,omitempty"`
 	Files     *sites.FileResult     `json:"files,omitempty"`
 	Backup    *sites.BackupInfo     `json:"backup,omitempty"`
@@ -155,6 +157,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, FWRes: &fr})
+	case "mail":
+		if req.Mail == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		mr, err := p.Mail(*req.Mail)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, MailRes: &mr})
 	case "usage":
 		u, err := p.Usage()
 		if err != nil {
@@ -326,6 +339,14 @@ func (c Client) Firewall(op sites.FirewallOp) (sites.FirewallResult, error) {
 		return sites.FirewallResult{}, err
 	}
 	return *resp.FWRes, nil
+}
+
+func (c Client) Mail(op sites.MailOp) (sites.MailResult, error) {
+	resp, err := c.call(Request{Op: "mail", Mail: &op})
+	if err != nil || resp.MailRes == nil {
+		return sites.MailResult{}, err
+	}
+	return *resp.MailRes, nil
 }
 
 func (c Client) Usage() ([]sites.SiteUsage, error) {
