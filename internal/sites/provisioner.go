@@ -124,6 +124,8 @@ type BackupInfo struct {
 	Name      string    `json:"name"`
 	Size      int64     `json:"size"`
 	CreatedAt time.Time `json:"created_at"`
+	Local     bool      `json:"local"`  // archive is on this server's disk
+	Remote    bool      `json:"remote"` // a copy exists in the configured remote storage
 }
 
 // Provisioner creates and removes the on-server resources of a site.
@@ -137,6 +139,7 @@ type Provisioner interface {
 	Backups(domain string) ([]BackupInfo, error) // newest first
 	Restore(domain, name string) (Result, error)
 	DeleteBackup(domain, name string) error
+	Remote(op RemoteOp) (RemoteResult, error)                    // off-server (S3-compatible) backup copies
 	Push(src, dst, what string) (Result, error)                  // staging → live: code | db | all; backs up the target first, rolls back on failure
 	Clone(src, dst, backup string, staging bool) (Result, error) // WordPress copy to a new domain (from live or a backup)
 	DB(domain, op string) (DBResult, error)                      // WordPress database overview and fixed maintenance actions

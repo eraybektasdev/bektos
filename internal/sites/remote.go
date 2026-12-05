@@ -1,0 +1,50 @@
+package sites
+
+import "fmt"
+
+// RemoteConfig is what the admin enters for off-server backups (S3-compatible storage).
+// The secret is stored root-only by the agent and never returned.
+type RemoteConfig struct {
+	Endpoint   string `json:"endpoint"` // empty = AWS S3
+	Region     string `json:"region"`
+	Bucket     string `json:"bucket"`
+	Prefix     string `json:"prefix"`
+	AccessKey  string `json:"access_key"`
+	SecretKey  string `json:"secret_key"`           // blank on an existing config = keep the stored one
+	Passphrase string `json:"passphrase,omitempty"` // blank = upload unencrypted
+	Keep       int    `json:"keep"`
+}
+
+type RemoteStatus struct {
+	Configured bool   `json:"configured"`
+	Endpoint   string `json:"endpoint,omitempty"`
+	Region     string `json:"region,omitempty"`
+	Bucket     string `json:"bucket,omitempty"`
+	Prefix     string `json:"prefix,omitempty"`
+	AccessKey  string `json:"access_key,omitempty"` // shown so the admin can recognise it; the secret never is
+	Encrypted  bool   `json:"encrypted"`
+	Keep       int    `json:"keep,omitempty"`
+}
+
+// RemoteOp: set | clear | status | test | upload | list | delete
+type RemoteOp struct {
+	Op     string        `json:"op"`
+	Domain string        `json:"domain,omitempty"`
+	Name   string        `json:"name,omitempty"`
+	Config *RemoteConfig `json:"config,omitempty"`
+}
+
+type RemoteResult struct {
+	Status  *RemoteStatus `json:"status,omitempty"`
+	Backups []BackupInfo  `json:"backups,omitempty"`
+}
+
+func (DryRun) Remote(op RemoteOp) (RemoteResult, error) {
+	if op.Op == "status" {
+		return RemoteResult{Status: &RemoteStatus{}}, nil
+	}
+	if op.Op == "list" {
+		return RemoteResult{}, nil
+	}
+	return RemoteResult{}, fmt.Errorf("dry-run modunda uzak yedek kullanılamaz (-agent-socket verin)")
+}

@@ -20,7 +20,7 @@ Panelin tüm işlemleri bir REST API'dir; `bektos-mcp` aynı API'yi [MCP](https:
 Uzak sunucudaki paneli SSH tüneliyle (`ssh -L 8443:127.0.0.1:8443 ...`) yerelden erişilebilir yapın.
 
 ## Araçlar
-`list_sites`, `get_system_info`, `scan_site`, `get_last_scan`, `get_vulnerability_db_status`, `update_vulnerability_db`, `get_site_logs`, `get_audit_log`, `list_backups` (okuma) ·
+`list_sites`, `get_system_info`, `scan_site`, `get_last_scan`, `get_vulnerability_db_status`, `update_vulnerability_db`, `get_site_logs`, `get_audit_log`, `list_backups`, `get_remote_backup_status` (okuma) ·
 `create_site`, `deploy_site`, `create_backup`, `restore_backup`, `delete_backup`, `delete_site` (yazma, tam yetkili token gerekir).
 
 ## Güvenlik tasarımı

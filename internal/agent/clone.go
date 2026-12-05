@@ -95,8 +95,8 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 	} else {
 		arch := backupRoot + "/" + src + "/" + backup
 		if err = step("yedek arşivi açıldı ("+backup+")", func() error {
-			if _, e := l.H.Run(ctx, "", "test", "-f", arch); e != nil {
-				return fmt.Errorf("yedek bulunamadı")
+			if e := l.ensureArchive(ctx, src, backup); e != nil {
+				return e
 			}
 			list, e := l.H.Run(ctx, "", "tar", "-tzf", arch)
 			if e != nil || !strings.Contains(list, "db.sql") || !strings.Contains(list, "public/wp-config.php") {

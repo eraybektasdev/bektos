@@ -223,6 +223,9 @@ var tools = []tool{
 			}
 			return s.api("GET", fmt.Sprintf("/sites/%d/backups", id), nil)
 		}},
+	{"get_remote_backup_status", "Uzak (sunucu dışı, S3 uyumlu) yedek ayarının durumunu verir: açık mı, hangi kova, şifreli mi. Gizli anahtarlar asla döndürülmez. Ayarı yalnızca panel yöneticisi arayüzden değiştirebilir; list_backups uzaktaki kopyaları da (remote:true) gösterir ve restore_backup yalnızca uzakta kalan bir yedeği de geri yükleyebilir.",
+		obj(map[string]any{}),
+		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/remote", nil) }},
 	{"create_backup", "Sitenin yedeğini hemen alır (WordPress: dosyalar + veritabanı; Next.js/Node: kod, sürümler, .env). Mevcut siteyi değiştirmez.",
 		obj(map[string]any{"site_id": intg}, "site_id"),
 		func(s *Server, a map[string]any) (string, error) {

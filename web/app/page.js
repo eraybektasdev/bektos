@@ -37,7 +37,7 @@ function Auth({ needsSetup, onDone }) {
 
 function Dashboard({ user, onLogout }) {
   const [sites, setSites] = useState([]); const [domain, setDomain] = useState(""); const [kind, setKind] = useState("wordpress");
-  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0); const [report, setReport] = useState(null); const [scanning, setScanning] = useState(0); const [vs, setVs] = useState(null); const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState(""); const [tokens, setTokens] = useState([]); const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null); const [sec, setSec] = useState(null); const [secCode, setSecCode] = useState(""); const [secPw, setSecPw] = useState(""); const [pw1, setPw1] = useState(""); const [pw2, setPw2] = useState(""); const [recov, setRecov] = useState(null); const [smsg, setSmsg] = useState(""); const [me, setMe] = useState(user); const [pu, setPu] = useState(null); const [puBusy, setPuBusy] = useState(false); const [cl, setCl] = useState(null); const [clBusy, setClBusy] = useState(false); const [dbi, setDbi] = useState(null); const [dbBusy, setDbBusy] = useState(false); const [fm, setFm] = useState(null); const [edit, setEdit] = useState(null); const [updating, setUpdating] = useState(0); const [bk, setBk] = useState(null); const [bkBusy, setBkBusy] = useState(false);
+  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0); const [report, setReport] = useState(null); const [scanning, setScanning] = useState(0); const [vs, setVs] = useState(null); const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState(""); const [tokens, setTokens] = useState([]); const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null); const [sec, setSec] = useState(null); const [secCode, setSecCode] = useState(""); const [secPw, setSecPw] = useState(""); const [pw1, setPw1] = useState(""); const [pw2, setPw2] = useState(""); const [recov, setRecov] = useState(null); const [smsg, setSmsg] = useState(""); const [me, setMe] = useState(user); const [pu, setPu] = useState(null); const [puBusy, setPuBusy] = useState(false); const [cl, setCl] = useState(null); const [clBusy, setClBusy] = useState(false); const [dbi, setDbi] = useState(null); const [dbBusy, setDbBusy] = useState(false); const [fm, setFm] = useState(null); const [edit, setEdit] = useState(null); const [updating, setUpdating] = useState(0); const [bk, setBk] = useState(null); const [bkBusy, setBkBusy] = useState(false); const [rm, setRm] = useState(null); const [rmf, setRmf] = useState({ endpoint: "", region: "", bucket: "", prefix: "", access_key: "", secret_key: "", passphrase: "", keep: 14 }); const [rmMsg, setRmMsg] = useState(""); const [rmBusy, setRmBusy] = useState(false);
   const load = useCallback(() => api("/sites").then(setSites).catch((x) => setErr(x.message)), []);
   const loadVuln = useCallback(() => api("/vuln").then(setVs).catch(() => {}), []);
   useEffect(() => { load(); loadVuln(); }, [load, loadVuln]);
@@ -46,6 +46,11 @@ function Dashboard({ user, onLogout }) {
   const addToken = async (e) => { e.preventDefault(); setErr("");
     try { const r = await api("/tokens", "POST", { name: tname, scope: tscope }); setNewTok(r.token); setTname(""); loadTokens(); } catch (x) { setErr(x.message); } };
   const delToken = async (t) => { if (!confirm(t.name + " token'ı iptal edilsin mi?")) return; await api("/tokens/" + t.id, "DELETE"); loadTokens(); };
+  const rmLoad = async () => { try { setRm(await api("/remote")); } catch {} };
+  useEffect(() => { rmLoad(); }, []);
+  const rmSave = async (e) => { e.preventDefault(); setRmMsg(""); setRmBusy(true); try { setRm(await api("/remote", "PUT", { ...rmf, keep: Number(rmf.keep) || 14 })); setRmf({ ...rmf, secret_key: "", passphrase: "" }); setRmMsg("Bağlantı denendi ve ayarlar kaydedildi."); } catch (x) { setRmMsg(x.message); } setRmBusy(false); };
+  const rmTest = async () => { setRmMsg(""); setRmBusy(true); try { await api("/remote/test", "POST", {}); setRmMsg("Bağlantı çalışıyor."); } catch (x) { setRmMsg(x.message); } setRmBusy(false); };
+  const rmClear = async () => { if (!confirm("Uzak yedek kapatılsın mı? Uzaktaki mevcut yedekler silinmez, yeni yedekler yüklenmez.")) return; try { await api("/remote", "DELETE"); await rmLoad(); setRmMsg("Kapatıldı."); } catch (x) { setRmMsg(x.message); } };
   const openBackups = async (s) => { setErr(""); try { setBk({ site: s, list: await api("/sites/" + s.id + "/backups") }); } catch (x) { setErr(x.message); } };
   const makeBackup = async () => { setErr(""); setBkBusy(true); try { await api("/sites/" + bk.site.id + "/backups", "POST", {}); await openBackups(bk.site); } catch (x) { setErr(x.message); } setBkBusy(false); };
   const restoreBackup = async (b) => {
@@ -139,6 +144,21 @@ function Dashboard({ user, onLogout }) {
       {report.findings.length === 0 && <p>Sorun bulunamadı. 🎉</p>}
       {report.findings.map((f, i) => (<div className="site" key={i} style={{ alignItems: "flex-start" }}><div><b>{f.subject}</b><span className="badge" style={f.severity === "critical" || f.severity === "high" ? { color: "var(--err)" } : {}}>{f.severity}</span>{f.cve && <span className="badge">{f.cve}</span>}
         <div>{f.title}</div>{f.fix && <div className="mut">{f.fix}</div>}</div></div>))}</div>}
+    <div className="card"><h2>Uzak yedek (sunucu dışına kopya)</h2>
+      <p className="mut">Yedekler aynı diskte kalırsa disk giderken onlar da gider. Amazon S3, Cloudflare R2, Backblaze B2, Hetzner, MinIO gibi S3 uyumlu bir depoya otomatik kopya alınır. Parola girerseniz dosyalar yüklenmeden önce şifrelenir; <b>parolayı kaybederseniz yedekler açılamaz</b>. Durum: <b>{rm?.configured ? "açık — " + rm.bucket + (rm.encrypted ? " (şifreli)" : " (şifresiz)") : "kapalı"}</b></p>
+      <details><summary className="mut">{rm?.configured ? "Ayarları değiştir" : "Ayarla"}</summary>
+        <form onSubmit={rmSave} className="row" style={{ marginTop: 8 }}>
+          <input placeholder="Adres (AWS için boş bırakın) https://…" value={rmf.endpoint} onChange={(e) => setRmf({ ...rmf, endpoint: e.target.value })} />
+          <input placeholder="Bölge (us-east-1, auto…)" value={rmf.region} onChange={(e) => setRmf({ ...rmf, region: e.target.value })} />
+          <input placeholder="Kova (bucket)" value={rmf.bucket} onChange={(e) => setRmf({ ...rmf, bucket: e.target.value })} />
+          <input placeholder="Klasör öneki (isteğe bağlı)" value={rmf.prefix} onChange={(e) => setRmf({ ...rmf, prefix: e.target.value })} />
+          <input placeholder="Erişim anahtarı" value={rmf.access_key} onChange={(e) => setRmf({ ...rmf, access_key: e.target.value })} autoComplete="off" />
+          <input type="password" placeholder={rm?.configured ? "Gizli anahtar (boş = değiştirme)" : "Gizli anahtar"} value={rmf.secret_key} onChange={(e) => setRmf({ ...rmf, secret_key: e.target.value })} autoComplete="new-password" />
+          <input type="password" placeholder="Şifreleme parolası (önerilir)" value={rmf.passphrase} onChange={(e) => setRmf({ ...rmf, passphrase: e.target.value })} autoComplete="new-password" />
+          <input type="number" min="1" placeholder="Saklanacak yedek sayısı" value={rmf.keep} onChange={(e) => setRmf({ ...rmf, keep: e.target.value })} />
+          <button disabled={rmBusy || !rmf.bucket || !rmf.access_key}>{rmBusy ? "Deneniyor…" : "Denemeyle kaydet"}</button></form></details>
+      {rm?.configured && <div className="row" style={{ marginTop: 8 }}><button className="ghost" disabled={rmBusy} onClick={rmTest}>Bağlantıyı dene</button><button className="danger" onClick={rmClear}>Kapat</button></div>}
+      {rmMsg && <p className="err">{rmMsg}</p>}</div>
     <div className="card"><h2>Hesap güvenliği</h2>
       <p className="mut">İki adımlı doğrulama (2FA): parola çalınsa bile panele girilemez. Google Authenticator, Authy, 1Password gibi bir uygulama gerekir. Durum: <b>{me.totp_enabled ? "açık" : "kapalı"}</b></p>
       {!me.totp_enabled && !sec && <div className="row"><button onClick={start2fa}>2FA'yı kur</button></div>}
@@ -218,8 +238,8 @@ function Dashboard({ user, onLogout }) {
       <p className="mut">Her gün otomatik yedek alınır, son 7 yedek saklanır. Yedekler sunucuda <code>/var/backups/bektos</code> altındadır; sunucu diski bozulursa onlar da gider, önemli siteler için kopyayı başka yere de alın.</p>
       <div className="row"><button disabled={bkBusy} onClick={makeBackup}>{bkBusy ? "Çalışıyor…" : "Şimdi yedekle"}</button></div>
       {bk.list.length === 0 && <p className="mut">Henüz yedek yok.</p>}
-      {bk.list.map((b) => (<div className="site" key={b.name}><div><b>{new Date(b.created_at).toLocaleString("tr-TR")}</b><span className="badge">{fmtSize(b.size)}</span></div>
-        <div className="row"><button className="ghost" disabled={bkBusy} onClick={() => restoreBackup(b)}>Geri yükle</button><button className="danger" disabled={bkBusy} onClick={() => delBackup(b)}>Sil</button></div></div>))}</div>}
+      {bk.list.map((b) => (<div className="site" key={b.name}><div><b>{new Date(b.created_at).toLocaleString("tr-TR")}</b><span className="badge">{fmtSize(b.size)}</span>{b.local && <span className="badge">sunucuda</span>}{b.remote && <span className="badge">uzakta</span>}</div>
+        <div className="row"><button className="ghost" disabled={bkBusy} onClick={() => restoreBackup(b)}>{b.local ? "Geri yükle" : "Uzaktan geri yükle"}</button><button className="danger" disabled={bkBusy} onClick={() => delBackup(b)}>Sil</button></div></div>))}</div>}
     {logs && <div className="card"><div className="top" style={{ marginBottom: 8 }}><h2 style={{ margin: 0 }}>Günlük: {logs.domain}</h2><button className="ghost" onClick={() => setLogs(null)}>Kapat</button></div>
       <pre style={{ margin: 0, maxHeight: 320, overflow: "auto", fontSize: 12, whiteSpace: "pre-wrap" }}>{logs.text || "(boş)"}</pre></div>}
   </div>);

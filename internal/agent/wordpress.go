@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/bektos/bektos/internal/remote"
 	"github.com/bektos/bektos/internal/sites"
 )
 
@@ -22,6 +23,8 @@ const (
 type Linux struct {
 	H  Host
 	mu sync.Mutex // one provisioning at a time keeps reloads and rollbacks simple
+	// NewStore overrides the S3 client (tests).
+	NewStore func(remote.Config) remote.ObjectStore
 }
 
 // ident derives deterministic, shell-safe names (user, db, pool) from a domain.

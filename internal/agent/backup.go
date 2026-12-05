@@ -138,8 +138,8 @@ func (l *Linux) restoreLocked(ctx context.Context, domain, name string, safety b
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	archive := backupRoot + "/" + domain + "/" + name
-	if _, e := l.H.Run(ctx, "", "test", "-f", archive); e != nil {
-		return res, fmt.Errorf("yedek bulunamadı")
+	if e := l.ensureArchive(ctx, domain, name); e != nil {
+		return res, e
 	}
 	kind, err := l.siteKind(ctx, home)
 	if err != nil {
@@ -249,7 +249,7 @@ func (l *Linux) pruneBackups(ctx context.Context, dir string) {
 }
 
 func (l *Linux) statBackup(ctx context.Context, dir, name string) sites.BackupInfo {
-	bi := sites.BackupInfo{Name: name}
+	bi := sites.BackupInfo{Name: name, Local: true}
 	if t, e := time.Parse("20060102150405", strings.TrimSuffix(name, ".tar.gz")); e == nil {
 		bi.CreatedAt = t
 	}

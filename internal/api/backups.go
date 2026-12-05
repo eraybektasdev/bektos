@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -45,10 +46,52 @@ func (s *Server) listBackups(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "yedekler okunamadı: "+err.Error())
 		return
 	}
-	if l == nil {
-		l = []sites.BackupInfo{}
-	}
+	l = s.mergeRemote(site.Domain, l)
 	writeJSON(w, 200, l)
+}
+
+func (s *Server) remoteOn() bool {
+	r, err := s.prov.Remote(sites.RemoteOp{Op: "status"})
+	return err == nil && r.Status != nil && r.Status.Configured
+}
+
+// mergeRemote adds the off-server copies to the local list. A remote outage never hides local backups.
+func (s *Server) mergeRemote(domain string, local []sites.BackupInfo) []sites.BackupInfo {
+	if local == nil {
+		local = []sites.BackupInfo{}
+	}
+	if !s.remoteOn() {
+		return local
+	}
+	rr, err := s.prov.Remote(sites.RemoteOp{Op: "list", Domain: domain})
+	if err != nil {
+		log.Printf("uzak yedek listesi %s: %v", domain, err)
+		return local
+	}
+	idx := map[string]int{}
+	for i := range local {
+		idx[local[i].Name] = i
+	}
+	for _, b := range rr.Backups {
+		if i, ok := idx[b.Name]; ok {
+			local[i].Remote = true
+			continue
+		}
+		local = append(local, b)
+	}
+	sort.Slice(local, func(i, j int) bool { return local[i].Name > local[j].Name })
+	return local
+}
+
+// uploadRemote copies a fresh backup off the server. Failure is reported, never fatal to the backup.
+func (s *Server) uploadRemote(domain, name string) (done bool, errMsg string) {
+	if !s.remoteOn() {
+		return false, ""
+	}
+	if _, err := s.prov.Remote(sites.RemoteOp{Op: "upload", Domain: domain, Name: name}); err != nil {
+		return false, err.Error()
+	}
+	return true, ""
 }
 
 func (s *Server) createBackup(w http.ResponseWriter, r *http.Request) {
@@ -65,7 +108,14 @@ func (s *Server) createBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.st.Audit(userOf(r).Username, "backup.create", site.Domain+" "+b.Name)
-	writeJSON(w, 200, b)
+	up, uerr := s.uploadRemote(site.Domain, b.Name)
+	b.Remote = up
+	if uerr != "" {
+		s.st.Audit(userOf(r).Username, "backup.remote.failed", site.Domain+" "+b.Name)
+	} else if up {
+		s.st.Audit(userOf(r).Username, "backup.remote", site.Domain+" "+b.Name)
+	}
+	writeJSON(w, 200, map[string]any{"name": b.Name, "size": b.Size, "created_at": b.CreatedAt, "local": b.Local, "remote": up, "remote_error": uerr})
 }
 
 type restoreReq struct {
@@ -114,6 +164,12 @@ func (s *Server) deleteBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "silinemedi: "+err.Error())
 		return
 	}
+	if s.remoteOn() {
+		if _, err := s.prov.Remote(sites.RemoteOp{Op: "delete", Domain: site.Domain, Name: name}); err != nil {
+			writeErr(w, 500, "yerel kopya silindi ama uzak kopya silinemedi: "+err.Error())
+			return
+		}
+	}
 	s.st.Audit(userOf(r).Username, "backup.delete", site.Domain+" "+name)
 	writeJSON(w, 200, map[string]string{"status": "deleted"})
 }
@@ -148,6 +204,10 @@ func (s *Server) backupAll() {
 			continue
 		}
 		s.st.Audit("zamanlayıcı", "backup.create", site.Domain+" "+b.Name)
+		if _, uerr := s.uploadRemote(site.Domain, b.Name); uerr != "" {
+			log.Printf("uzak yedek %s: %v", site.Domain, uerr)
+			s.st.Audit("zamanlayıcı", "backup.remote.failed", site.Domain+" "+b.Name)
+		}
 	}
 }
 
@@ -315,4 +375,47 @@ func (s *Server) pushSite(w http.ResponseWriter, r *http.Request) {
 	}
 	s.st.Audit(userOf(r).Username, "site.push", src.Domain+" → "+dst.Domain+" "+b.What)
 	writeJSON(w, 200, map[string]any{"steps": res.Steps})
+}
+
+// remote backup settings: configuring where backups go is a secret-bearing, exfiltration-capable
+// action, so tokens (agents) may read the status but only a signed-in admin may change it.
+func (s *Server) remoteStatus(w http.ResponseWriter, r *http.Request) {
+	res, err := s.prov.Remote(sites.RemoteOp{Op: "status"})
+	if err != nil || res.Status == nil {
+		writeErr(w, 500, "durum okunamadı")
+		return
+	}
+	writeJSON(w, 200, res.Status)
+}
+
+func (s *Server) remoteSet(w http.ResponseWriter, r *http.Request) {
+	var c sites.RemoteConfig
+	if err := decode(r, &c); err != nil {
+		writeErr(w, 400, "geçersiz istek")
+		return
+	}
+	res, err := s.prov.Remote(sites.RemoteOp{Op: "set", Config: &c})
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	s.st.Audit(userOf(r).Username, "remote.set", c.Bucket)
+	writeJSON(w, 200, res.Status)
+}
+
+func (s *Server) remoteClear(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.prov.Remote(sites.RemoteOp{Op: "clear"}); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	s.st.Audit(userOf(r).Username, "remote.clear", "")
+	writeJSON(w, 200, map[string]string{"status": "cleared"})
+}
+
+func (s *Server) remoteTest(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.prov.Remote(sites.RemoteOp{Op: "test"}); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]string{"status": "ok"})
 }

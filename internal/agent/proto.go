@@ -17,27 +17,29 @@ import (
 const DefaultSocket = "/run/bektos/agent.sock"
 
 type Request struct {
-	Op      string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files | db | clone | push
-	Site    sites.Request `json:"site"`
-	Domain  string        `json:"domain,omitempty"`
-	Name    string        `json:"name,omitempty"` // backup archive name
-	Target  string        `json:"target,omitempty"`
-	Dest    string        `json:"dest,omitempty"`    // clone: new domain
-	Staging bool          `json:"staging,omitempty"` // clone: noindex + password
-	File    *sites.FileOp `json:"file,omitempty"`
-	Slug    string        `json:"slug,omitempty"`
+	Op      string          `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files | db | clone | push | remote
+	Site    sites.Request   `json:"site"`
+	Domain  string          `json:"domain,omitempty"`
+	Name    string          `json:"name,omitempty"` // backup archive name
+	Target  string          `json:"target,omitempty"`
+	Dest    string          `json:"dest,omitempty"`    // clone: new domain
+	Staging bool            `json:"staging,omitempty"` // clone: noindex + password
+	File    *sites.FileOp   `json:"file,omitempty"`
+	Remote  *sites.RemoteOp `json:"remote,omitempty"`
+	Slug    string          `json:"slug,omitempty"`
 }
 
 type Response struct {
-	OK      bool               `json:"ok"`
-	Error   string             `json:"error,omitempty"`
-	Result  sites.Result       `json:"result,omitempty"`
-	Text    string             `json:"text,omitempty"`
-	Info    *sites.WPInfo      `json:"info,omitempty"`
-	DB      *sites.DBResult    `json:"db,omitempty"`
-	Files   *sites.FileResult  `json:"files,omitempty"`
-	Backup  *sites.BackupInfo  `json:"backup,omitempty"`
-	Backups []sites.BackupInfo `json:"backups,omitempty"`
+	OK        bool                `json:"ok"`
+	Error     string              `json:"error,omitempty"`
+	Result    sites.Result        `json:"result,omitempty"`
+	Text      string              `json:"text,omitempty"`
+	Info      *sites.WPInfo       `json:"info,omitempty"`
+	DB        *sites.DBResult     `json:"db,omitempty"`
+	RemoteRes *sites.RemoteResult `json:"remote_result,omitempty"`
+	Files     *sites.FileResult   `json:"files,omitempty"`
+	Backup    *sites.BackupInfo   `json:"backup,omitempty"`
+	Backups   []sites.BackupInfo  `json:"backups,omitempty"`
 }
 
 // Serve accepts one JSON request per connection. The socket is only reachable by
@@ -135,6 +137,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: res})
+	case "remote":
+		if req.Remote == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		rr, err := p.Remote(*req.Remote)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, RemoteRes: &rr})
 	case "push":
 		res, err := p.Push(req.Domain, req.Dest, req.Target)
 		if err != nil {
@@ -258,6 +271,14 @@ func (c Client) Backups(domain string) ([]sites.BackupInfo, error) {
 func (c Client) Restore(domain, name string) (sites.Result, error) {
 	resp, err := c.call(Request{Op: "restore", Domain: domain, Name: name})
 	return resp.Result, err
+}
+
+func (c Client) Remote(op sites.RemoteOp) (sites.RemoteResult, error) {
+	resp, err := c.call(Request{Op: "remote", Remote: &op})
+	if err != nil || resp.RemoteRes == nil {
+		return sites.RemoteResult{}, err
+	}
+	return *resp.RemoteRes, nil
 }
 
 func (c Client) Push(src, dst, what string) (sites.Result, error) {
