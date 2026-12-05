@@ -73,6 +73,7 @@ function Dashboard({ user, onLogout }) {
   const [dns, setDns] = useState(null); const [dnsTok, setDnsTok] = useState(""); const [dnsIp, setDnsIp] = useState(""); const [zones, setZones] = useState([]); const [zone, setZone] = useState(""); const [recs, setRecs] = useState([]); const [nr, setNr] = useState({ type: "A", name: "", content: "", ttl: 1, priority: 10 }); const [pointDom, setPointDom] = useState("");
   const [ml, setMl] = useState(null); const [mlHost, setMlHost] = useState(""); const [mlDom, setMlDom] = useState(""); const [mlBox, setMlBox] = useState({ domain: "", local: "", password: "" }); const [mlAl, setMlAl] = useState({ domain: "", local: "", dest: "" });
   const [waf, setWaf] = useState(null); const [mal, setMal] = useState(null);
+  const [us, setUs] = useState([]); const [nu, setNu] = useState({ username: "", password: "", role: "client", sites: [] });
   const [nt, setNt] = useState(null); const [ntUrl, setNtUrl] = useState("");
   const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
   const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
@@ -114,6 +115,13 @@ function Dashboard({ user, onLogout }) {
   const wafSet = (on) => run("İstek filtresi ayarlanıyor…", async () => { const r = await api("/security/waf", "POST", { enabled: on }); setWaf(r); setOkMsg(r.steps.join(" · ")); });
   const malScan = (s) => run(s.domain + " taranıyor… (büyük sitelerde birkaç dakika sürebilir)", async () => { const r = await api("/sites/" + s.id + "/malware-scan", "POST", {}); setMal({ ...r, domain: s.domain, id: s.id }); });
   const quar = (f) => confirm(f + " dosyası karantinaya alınsın mı?\n\nDosya siteden kaldırılır ve sunucuda yalnızca yönetici erişimli bir klasöre taşınır. WordPress çekirdek dosyası ise site bozulabilir; önce yedek almanız önerilir.") && run("Karantinaya alınıyor…", async () => { const r = await api("/sites/" + mal.id + "/quarantine", "POST", { path: f }); setOkMsg(r.steps.join(" · ")); setMal({ ...mal, findings: mal.findings.filter((x) => x.file !== f), core_modified: mal.core_modified.filter((x) => x !== f) }); });
+
+  // kullanıcılar
+  const usLoad = () => api("/users").then(setUs).catch(() => {});
+  useEffect(() => { if (page === "users" && me.role === "admin") usLoad(); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const usAdd = () => run("Kullanıcı oluşturuluyor…", async () => { await api("/users", "POST", nu); setNu({ username: "", password: "", role: nu.role, sites: [] }); await usLoad(); setOkMsg("Kullanıcı oluşturuldu."); });
+  const usDel = (u) => confirm(u.username + " silinsin mi? Oturumları hemen kapanır.") && run("Siliniyor…", async () => { await api("/users/" + u.id, "DELETE"); await usLoad(); });
+  const usSites = (u, id, on) => run("Kaydediliyor…", async () => { const next = on ? [...(u.sites || []), id] : (u.sites || []).filter((x) => x !== id); await api("/users/" + u.id + "/sites", "PUT", { sites: next }); await usLoad(); });
 
   // e-posta
   useEffect(() => { if (page === "mail") api("/mail").then(setMl).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -224,7 +232,7 @@ function Dashboard({ user, onLogout }) {
   const addToken = () => run("Token oluşturuluyor…", async () => { const r = await api("/tokens", "POST", { name: tname, scope: tscope }); setNewTok(r.token); setTname(""); loadTokens(); });
   const delToken = (t) => { if (!confirm(t.name + " token'ı iptal edilsin mi?")) return; run("İptal ediliyor…", async () => { await api("/tokens/" + t.id, "DELETE"); loadTokens(); }); };
 
-  const nav = [
+  const nav0 = [
     { id: "sites", label: "Siteler", icon: I.Server, badge: sites.length, group: "Yönetim" },
     { id: "security", label: "Güvenlik", icon: I.Shield, group: "Yönetim" },
     { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Yönetim" },
@@ -232,7 +240,10 @@ function Dashboard({ user, onLogout }) {
     { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Yönetim" },
     { id: "firewall", label: "Güvenlik duvarı", icon: I.FileShield, group: "Yönetim" },
     { id: "monitor", label: "İzleme", icon: I.Gauge, group: "Yönetim" },
+    { id: "users", label: "Kullanıcılar", icon: I.Shield, group: "Yönetim" },
   ];
+  // clients see only their sites; viewers everything but user management; admins everything
+  const nav = nav0.filter((n) => me.role === "admin" || (me.role === "viewer" && n.id !== "users") || (me.role === "client" && n.id === "sites"));
   const footer = [{ id: "settings", label: "Ayarlar", icon: I.Settings }];
   const sevTone = (s) => (s === "critical" || s === "high" ? "neg" : s === "medium" ? "warn" : "neutral");
   const statusTone = (s) => (["active", "running", "ok", "ready", "deployed"].includes(String(s).toLowerCase()) ? "pos" : "neutral");
@@ -334,6 +345,28 @@ function Dashboard({ user, onLogout }) {
               {rm?.configured && <><Btn disabled={!!busyMsg} onClick={rmTest}>Bağlantıyı dene</Btn><Btn kind="danger" onClick={rmClear}>Kapat</Btn></>}
             </div>
           </div>
+        </Card>
+      </>}
+
+      {page === "users" && me.role === "admin" && <>
+        <PageHeader title="Kullanıcılar" sub="Müşteri ya da ekip arkadaşlarınız için hesap açın. Müşteri yalnızca kendisine verdiğiniz siteleri görür ve yönetir." />
+        <Card title="Roller" sub="Yönetici: her şey. İzleyici: her şeyi görür, hiçbir şeyi değiştiremez (dosya içeriklerini göremez). Müşteri: yalnızca atanan sitelerin yedek, dosya, veritabanı, PHP, zamanlı görev işlemleri; site oluşturamaz/silemez, sunucu ayarlarına giremez." />
+        <Card title="Yeni kullanıcı">
+          <div className="bk-stack">
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+              <div style={{ flex: "1 1 160px" }}><Txt v={nu.username} set={(v) => setNu({ ...nu, username: v })} placeholder="kullanıcı adı" /></div>
+              <div style={{ flex: "1 1 180px" }}><Txt v={nu.password} set={(v) => setNu({ ...nu, password: v })} type="password" placeholder="parola (en az 10)" autoComplete="new-password" /></div>
+              <select className="ig-field" style={{ width: 160 }} value={nu.role} onChange={(e) => setNu({ ...nu, role: e.target.value })}><option value="client">Müşteri</option><option value="viewer">İzleyici</option><option value="admin">Yönetici</option></select>
+            </div>
+            {nu.role === "client" && <div><Note>Erişebileceği siteler:</Note>{sites.map((s) => <label key={s.id} style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={nu.sites.includes(s.id)} onChange={(e) => setNu({ ...nu, sites: e.target.checked ? [...nu.sites, s.id] : nu.sites.filter((x) => x !== s.id) })} />{s.domain}</label>)}</div>}
+            <div><Btn kind="primary" disabled={!!busyMsg || nu.username.trim().length < 3 || nu.password.length < 10} onClick={usAdd}>Oluştur</Btn></div>
+          </div>
+        </Card>
+        <Card title="Hesaplar">
+          {us.map((u) => <div key={u.id} className="bk-stack" style={{ borderTop: "1px solid var(--ig-border, #e5e5e5)", padding: "10px 0" }}>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}><span className="ig-strong" style={{ flex: 1 }}>{u.username}</span><Pill tone={u.role === "admin" ? "pos" : "neutral"}>{u.role === "admin" ? "yönetici" : u.role === "viewer" ? "izleyici" : "müşteri"}</Pill>{u.totp_enabled && <Pill>2FA</Pill>}{u.id !== me.id && <Btn disabled={!!busyMsg} onClick={() => usDel(u)}>Sil</Btn>}</div>
+            {u.role === "client" && <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>{sites.map((s) => <label key={s.id} style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" disabled={!!busyMsg} checked={(u.sites || []).includes(s.id)} onChange={(e) => usSites(u, s.id, e.target.checked)} />{s.domain}</label>)}{sites.length === 0 && <Note>Site yok.</Note>}</div>}
+          </div>)}
         </Card>
       </>}
 
@@ -474,7 +507,7 @@ function Dashboard({ user, onLogout }) {
 
       {page === "settings" && <>
         <PageHeader title="Ayarlar" sub={"Oturum: " + me.username} />
-        <Card title="Bildirimler" action={<Pill tone={nt?.configured ? "pos" : "neutral"}>{nt?.configured ? nt.host : "bağlı değil"}</Pill>}
+        {me.role === "admin" && <Card title="Bildirimler" action={<Pill tone={nt?.configured ? "pos" : "neutral"}>{nt?.configured ? nt.host : "bağlı değil"}</Pill>}
           sub="Sunucu uyarıları (disk dolu, CPU/bellek yüksek) anında Slack, Discord, Mattermost ya da başka bir webhook adresine gönderilir. Adres yalnızca https olabilir; iç ağ adresleri reddedilir.">
           <div className="bk-stack">
             <Field label="Webhook adresi"><Txt v={ntUrl} set={setNtUrl} placeholder="https://hooks.slack.com/services/…" /></Field>
@@ -482,7 +515,7 @@ function Dashboard({ user, onLogout }) {
               {nt?.configured && <><Btn disabled={!!busyMsg} onClick={ntTest}>Test gönder</Btn><Btn disabled={!!busyMsg} onClick={ntClear}>Kaldır</Btn></>}</div>
             <Note>Adresin sonundaki gizli kısım kaydedildikten sonra bir daha gösterilmez.</Note>
           </div>
-        </Card>
+        </Card>}
         <Card title="Hesap güvenliği" action={<Pill tone={me.totp_enabled ? "pos" : "warn"}>2FA {me.totp_enabled ? "açık" : "kapalı"}</Pill>}
           sub="İki adımlı doğrulama (2FA): parola çalınsa bile panele girilemez. Google Authenticator, Authy, 1Password gibi bir uygulama gerekir.">
           <div className="bk-stack">
@@ -504,7 +537,7 @@ function Dashboard({ user, onLogout }) {
                 {me.totp_enabled && <Btn kind="danger" disabled={!secPw || !secCode} onClick={disable2fa}>2FA'yı kapat</Btn>}</div></details>
           </div>
         </Card>
-        <Card title="API token'ları (AI ajanlar için)" sub="Claude gibi yapay zekâ ajanları paneli bu token ile yönetebilir. Salt okunur token yalnızca bakar ve tarama yapar; tam yetki site oluşturup silebilir. Token yalnızca bir kez gösterilir.">
+        {me.role === "admin" && <Card title="API token'ları (AI ajanlar için)" sub="Claude gibi yapay zekâ ajanları paneli bu token ile yönetebilir. Salt okunur token yalnızca bakar ve tarama yapar; tam yetki site oluşturup silebilir. Token yalnızca bir kez gösterilir.">
           <div className="bk-stack">
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <div style={{ flex: "1 1 200px" }}><Txt v={tname} set={setTname} placeholder="Token adı (ör. claude)" /></div>
@@ -515,7 +548,7 @@ function Dashboard({ user, onLogout }) {
             <div>{tokens.map((t) => (<div className="ig-list-row" key={t.id}><div style={{ flex: 1 }}><span className="ig-strong">{t.name}</span> <Pill tone={t.scope === "full" ? "warn" : "neutral"}>{t.scope === "full" ? "tam yetki" : "salt okunur"}</Pill>
               <Note>{t.last_used ? "son kullanım " + dt(t.last_used) : "hiç kullanılmadı"}</Note></div><Btn kind="danger" onClick={() => delToken(t)}>İptal et</Btn></div>))}</div>
           </div>
-        </Card>
+        </Card>}
       </>}
 
       {mk && <Modal title="Yeni site ekle" onClose={() => setMk(false)} footer={<><Btn onClick={() => setMk(false)}>Vazgeç</Btn><Btn kind="primary" disabled={!!busyMsg || !f.domain} onClick={add}>Ekle</Btn></>}>

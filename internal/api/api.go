@@ -133,6 +133,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/security/waf", s.auth(s.sessionOnly(http.HandlerFunc(s.secWAF))))
 	mux.Handle("POST /api/v1/sites/{id}/malware-scan", s.auth(http.HandlerFunc(s.malwareScan)))
 	mux.Handle("POST /api/v1/sites/{id}/quarantine", s.auth(s.sessionOnly(http.HandlerFunc(s.quarantineFile))))
+	mux.Handle("GET /api/v1/users", s.auth(s.sessionOnly(http.HandlerFunc(s.listUsers))))
+	mux.Handle("POST /api/v1/users", s.auth(s.sessionOnly(http.HandlerFunc(s.createUser))))
+	mux.Handle("PUT /api/v1/users/{uid}/sites", s.auth(s.sessionOnly(http.HandlerFunc(s.setUserSites))))
+	mux.Handle("DELETE /api/v1/users/{uid}", s.auth(s.sessionOnly(http.HandlerFunc(s.deleteUser))))
 	mux.Handle("PUT /api/v1/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.remoteSet))))
 	mux.Handle("DELETE /api/v1/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.remoteClear))))
 	mux.Handle("POST /api/v1/remote/test", s.auth(http.HandlerFunc(s.remoteTest)))
@@ -257,6 +261,10 @@ func (s *Server) auth(next http.Handler) http.Handler {
 		u, err := s.st.UserBySession(hashToken(c.Value))
 		if err != nil {
 			writeErr(w, 401, "oturum geçersiz")
+			return
+		}
+		if !s.roleAllows(u, r) {
+			writeErr(w, 403, "bu işlem için yetkiniz yok")
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
@@ -409,7 +417,13 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }
 
-func (s *Server) me(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, userOf(r)) }
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	u := userOf(r)
+	if u.Role == "client" {
+		u.Sites, _ = s.st.UserSites(u.ID)
+	}
+	writeJSON(w, 200, u)
+}
 
 // ---- sites ----
 
@@ -418,6 +432,20 @@ func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeErr(w, 500, "liste alınamadı")
 		return
+	}
+	if u := userOf(r); u.Role == "client" { // clients only ever see their own sites
+		own, _ := s.st.UserSites(u.ID)
+		set := map[int64]bool{}
+		for _, id := range own {
+			set[id] = true
+		}
+		kept := l[:0:0]
+		for _, x := range l {
+			if set[x.ID] {
+				kept = append(kept, x)
+			}
+		}
+		l = kept
 	}
 	writeJSON(w, 200, l)
 }

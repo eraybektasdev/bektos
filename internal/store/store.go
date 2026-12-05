@@ -16,11 +16,12 @@ var ErrNotFound = errors.New("not found")
 type Store struct{ db *sql.DB }
 
 type User struct {
-	ID           int64  `json:"id"`
-	Username     string `json:"username"`
-	PasswordHash string `json:"-"`
-	Role         string `json:"role"`
-	TOTPEnabled  bool   `json:"totp_enabled"`
+	ID           int64   `json:"id"`
+	Username     string  `json:"username"`
+	PasswordHash string  `json:"-"`
+	Role         string  `json:"role"`
+	TOTPEnabled  bool    `json:"totp_enabled"`
+	Sites        []int64 `json:"sites,omitempty"` // client users: the site ids they manage
 }
 
 type Site struct {
@@ -59,6 +60,10 @@ func (s *Store) migrate() error {
 CREATE TABLE IF NOT EXISTS users(
   id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'admin');
+CREATE TABLE IF NOT EXISTS site_users(
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  PRIMARY KEY(user_id, site_id));
 CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   expires_at INTEGER NOT NULL);
@@ -165,6 +170,89 @@ JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHa
 		return nil, ErrNotFound
 	}
 	return u, err
+}
+
+// ---- users with roles ----
+
+func (s *Store) ListUsers() ([]User, error) {
+	rows, err := s.db.Query(`SELECT id,username,role,totp_enabled FROM users ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []User{}
+	for rows.Next() {
+		var u User
+		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.TOTPEnabled); err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) UserByID(id int64) (*User, error) {
+	u := &User{}
+	err := s.db.QueryRow(`SELECT id,username,password_hash,role,totp_enabled FROM users WHERE id=?`, id).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.TOTPEnabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return u, err
+}
+
+func (s *Store) CountRole(role string) (n int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*) FROM users WHERE role=?`, role).Scan(&n)
+	return
+}
+
+// DeleteUser removes the user; sessions and site assignments go with it (ON DELETE CASCADE).
+func (s *Store) DeleteUser(id int64) error {
+	if _, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=?`, id); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM users WHERE id=?`, id)
+	return err
+}
+
+func (s *Store) SetUserRole(id int64, role string) error {
+	_, err := s.db.Exec(`UPDATE users SET role=? WHERE id=?`, role, id)
+	return err
+}
+
+// SetUserSites replaces the sites a client user may manage.
+func (s *Store) SetUserSites(userID int64, siteIDs []int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM site_users WHERE user_id=?`, userID); err != nil {
+		return err
+	}
+	for _, id := range siteIDs {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO site_users(user_id,site_id) SELECT ?,id FROM sites WHERE id=?`, userID, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) UserSites(userID int64) ([]int64, error) {
+	rows, err := s.db.Query(`SELECT site_id FROM site_users WHERE user_id=? ORDER BY site_id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []int64{}
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) DeleteSession(tokenHash string) error {
