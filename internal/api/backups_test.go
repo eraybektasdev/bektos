@@ -17,6 +17,7 @@ type fakeBackupProv struct {
 	fail                    bool
 	updates                 []string
 	fileOps                 []sites.FileOp
+	dbOps                   []string
 }
 
 func (f *fakeBackupProv) Backup(d string) (sites.BackupInfo, error) {
@@ -191,5 +192,60 @@ func TestFileManagerEndpoints(t *testing.T) {
 	}
 	if len(prov.fileOps) != n {
 		t.Fatal("read token reached the provisioner")
+	}
+}
+
+func (f *fakeBackupProv) DB(d, op string) (sites.DBResult, error) {
+	f.dbOps = append(f.dbOps, op)
+	if f.fail {
+		return sites.DBResult{Steps: []string{"güvenlik yedeği alındı"}}, fmt.Errorf("silme yarıda kaldı")
+	}
+	if op == "info" {
+		return sites.DBResult{Info: &sites.DBInfo{Name: "x", SizeKB: 10, Revisions: 3}}, nil
+	}
+	return sites.DBResult{Steps: []string{"3 eski sürüm silindi"}}, nil
+}
+
+func TestDatabaseEndpoints(t *testing.T) {
+	st, _ := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	prov := &fakeBackupProv{}
+	h := New(st, prov).Handler()
+	ck := do(t, h, "POST", "/api/v1/setup", `{"username":"admin","password":"correct-horse-battery"}`, nil).Result().Cookies()
+	do(t, h, "POST", "/api/v1/sites", `{"domain":"wp.example.com","kind":"wordpress","admin_email":"a@b.com"}`, ck)
+	do(t, h, "POST", "/api/v1/sites", `{"domain":"app.example.com","kind":"nextjs","repo_url":"https://github.com/a/b"}`, ck)
+	if rr := do(t, h, "GET", "/api/v1/sites/1/db", "", ck); rr.Code != 200 || !strings.Contains(rr.Body.String(), `"revisions":3`) {
+		t.Fatalf("info: %d %s", rr.Code, rr.Body)
+	}
+	if rr := do(t, h, "POST", "/api/v1/sites/1/db/clean", `{"op":"revisions"}`, ck); rr.Code != 200 || prov.dbOps[len(prov.dbOps)-1] != "revisions" {
+		t.Fatalf("clean: %d %s", rr.Code, rr.Body)
+	}
+	n := len(prov.dbOps)
+	for _, bad := range []string{`{"op":"info"}`, `{"op":"drop"}`, `{"op":"DROP TABLE x"}`, `{}`} {
+		if rr := do(t, h, "POST", "/api/v1/sites/1/db/clean", bad, ck); rr.Code != 400 {
+			t.Fatalf("%s must be 400: %d", bad, rr.Code)
+		}
+	}
+	if len(prov.dbOps) != n {
+		t.Fatal("invalid ops reached the provisioner")
+	}
+	if rr := do(t, h, "GET", "/api/v1/sites/2/db", "", ck); rr.Code != 400 {
+		t.Fatalf("app site: %d", rr.Code)
+	}
+	tok := func() string {
+		rr := do(t, h, "POST", "/api/v1/tokens", `{"name":"okur","scope":"read"}`, ck)
+		var out struct{ Token string }
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+		return out.Token
+	}()
+	if rr := bearer(h, "GET", "/api/v1/sites/1/db", "", tok); rr.Code != 200 {
+		t.Fatalf("read token info: %d", rr.Code)
+	}
+	if rr := bearer(h, "POST", "/api/v1/sites/1/db/clean", `{"op":"spam"}`, tok); rr.Code != 403 {
+		t.Fatalf("read token must not clean: %d", rr.Code)
+	}
+	prov.fail = true
+	rr := do(t, h, "POST", "/api/v1/sites/1/db/clean", `{"op":"spam"}`, ck)
+	if rr.Code != 500 || !strings.Contains(rr.Body.String(), "güvenlik yedeği alındı") {
+		t.Fatalf("failure should keep steps: %d %s", rr.Code, rr.Body)
 	}
 }

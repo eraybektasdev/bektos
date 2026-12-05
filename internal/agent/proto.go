@@ -17,7 +17,7 @@ import (
 const DefaultSocket = "/run/bektos/agent.sock"
 
 type Request struct {
-	Op     string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files
+	Op     string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files | db
 	Site   sites.Request `json:"site"`
 	Domain string        `json:"domain,omitempty"`
 	Name   string        `json:"name,omitempty"` // backup archive name
@@ -32,6 +32,7 @@ type Response struct {
 	Result  sites.Result       `json:"result,omitempty"`
 	Text    string             `json:"text,omitempty"`
 	Info    *sites.WPInfo      `json:"info,omitempty"`
+	DB      *sites.DBResult    `json:"db,omitempty"`
 	Files   *sites.FileResult  `json:"files,omitempty"`
 	Backup  *sites.BackupInfo  `json:"backup,omitempty"`
 	Backups []sites.BackupInfo `json:"backups,omitempty"`
@@ -132,6 +133,13 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: res})
+	case "db":
+		r, err := p.DB(req.Domain, req.Target)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, DB: &r})
 	case "files":
 		if req.File == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -234,6 +242,14 @@ func (c Client) Backups(domain string) ([]sites.BackupInfo, error) {
 func (c Client) Restore(domain, name string) (sites.Result, error) {
 	resp, err := c.call(Request{Op: "restore", Domain: domain, Name: name})
 	return resp.Result, err
+}
+
+func (c Client) DB(domain, op string) (sites.DBResult, error) {
+	resp, err := c.call(Request{Op: "db", Domain: domain, Target: op})
+	if err != nil || resp.DB == nil {
+		return sites.DBResult{}, err
+	}
+	return *resp.DB, nil
 }
 
 func (c Client) Files(domain string, op sites.FileOp) (sites.FileResult, error) {

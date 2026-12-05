@@ -137,6 +137,7 @@ type Provisioner interface {
 	Backups(domain string) ([]BackupInfo, error) // newest first
 	Restore(domain, name string) (Result, error)
 	DeleteBackup(domain, name string) error
+	DB(domain, op string) (DBResult, error)               // WordPress database overview and fixed maintenance actions
 	Files(domain string, op FileOp) (FileResult, error)   // file manager (WordPress web root)
 	WPUpdate(domain, target, slug string) (Result, error) // core|plugin|theme|all; backs up first, rolls back on failure
 }

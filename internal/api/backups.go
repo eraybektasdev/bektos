@@ -178,3 +178,43 @@ func (s *Server) updateWP(w http.ResponseWriter, r *http.Request) {
 	s.st.Audit(userOf(r).Username, "wp.update", site.Domain+" "+b.Target+" "+b.Slug)
 	writeJSON(w, 200, map[string]any{"steps": res.Steps})
 }
+
+// dbInfo / dbClean: WordPress database overview and a fixed set of safe maintenance actions.
+func (s *Server) dbInfo(w http.ResponseWriter, r *http.Request) {
+	site := s.wpSite(w, r)
+	if site == nil {
+		return
+	}
+	res, err := s.prov.DB(site.Domain, "info")
+	if err != nil {
+		writeErr(w, 500, "veritabanı okunamadı: "+err.Error())
+		return
+	}
+	writeJSON(w, 200, res.Info)
+}
+
+type dbCleanReq struct {
+	Op string `json:"op"` // revisions | spam | trash | transients | optimize
+}
+
+func (s *Server) dbClean(w http.ResponseWriter, r *http.Request) {
+	site := s.wpSite(w, r)
+	if site == nil {
+		return
+	}
+	var b dbCleanReq
+	if err := decode(r, &b); err != nil || !sites.DBOps[b.Op] || b.Op == "info" {
+		writeErr(w, 400, "geçersiz işlem (revisions, spam, trash, transients, optimize)")
+		return
+	}
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	res, err := s.prov.DB(site.Domain, b.Op)
+	if err != nil {
+		s.st.Audit(userOf(r).Username, "db.clean.failed", site.Domain+" "+b.Op)
+		writeJSON(w, 500, map[string]any{"error": "işlem başarısız: " + err.Error(), "steps": res.Steps})
+		return
+	}
+	s.st.Audit(userOf(r).Username, "db.clean", site.Domain+" "+b.Op)
+	writeJSON(w, 200, map[string]any{"steps": res.Steps})
+}

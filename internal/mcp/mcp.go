@@ -122,6 +122,24 @@ var tools = []tool{
 			}
 			return s.api("POST", fmt.Sprintf("/sites/%d/update", id), body)
 		}},
+	{"get_database_info", "WordPress sitesinin veritabanı özeti: boyut, en büyük tablolar, eski revizyon/spam/çöp yorum/önbellek sayıları, autoload boyutu (1000 KB üstü siteyi yavaşlatır). Salt okunur.",
+		obj(map[string]any{"site_id": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("GET", fmt.Sprintf("/sites/%d/db", id), nil)
+		}},
+	{"clean_database", "WordPress veritabanını temizler. op: revisions (eski sürümleri sil) | spam (spam yorumları sil) | trash (çöpteki yorumları sil) | transients (süresi dolmuş önbellek) | optimize (tabloları sıkıştır). Silme işlemlerinden önce otomatik yedek alınır. Keyfi SQL çalıştırılamaz.",
+		obj(map[string]any{"site_id": intg, "op": str}, "site_id", "op"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("POST", fmt.Sprintf("/sites/%d/db/clean", id), map[string]any{"op": strArg(a, "op")})
+		}},
 	{"list_files", "WordPress sitesinin klasörünü listeler (path: site kökünden yol, ör. / veya /wp-content/themes). wp-config.php görünmez.",
 		obj(map[string]any{"site_id": intg, "path": str}, "site_id"),
 		func(s *Server, a map[string]any) (string, error) {
