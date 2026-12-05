@@ -39,7 +39,8 @@ type Server struct {
 	// TrustProxy: take the client IP from X-Forwarded-For when the peer is loopback (Caddy in front).
 	TrustProxy bool
 	// PanelPort: TCP port the panel itself listens on when it is reachable from outside (0 = loopback only).
-	notifyAllowLocal bool // tests only
+	notifyAllowLocal bool   // tests only
+	cfBase           string // tests only: Cloudflare API base URL
 	PanelPort        int
 	// Vulnerability feed (WordPress security scans)
 	Vuln     *vuln.Holder
@@ -110,6 +111,14 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/notify", s.auth(s.sessionOnly(http.HandlerFunc(s.notifySet))))
 	mux.Handle("DELETE /api/v1/notify", s.auth(s.sessionOnly(http.HandlerFunc(s.notifyClear))))
 	mux.Handle("POST /api/v1/notify/test", s.auth(s.sessionOnly(http.HandlerFunc(s.notifyTest))))
+	mux.Handle("GET /api/v1/dns", s.auth(http.HandlerFunc(s.dnsStatus)))
+	mux.Handle("PUT /api/v1/dns", s.auth(s.sessionOnly(http.HandlerFunc(s.dnsSet))))
+	mux.Handle("DELETE /api/v1/dns", s.auth(s.sessionOnly(http.HandlerFunc(s.dnsClear))))
+	mux.Handle("GET /api/v1/dns/zones", s.auth(http.HandlerFunc(s.dnsZones)))
+	mux.Handle("GET /api/v1/dns/zones/{zone}/records", s.auth(http.HandlerFunc(s.dnsRecords)))
+	mux.Handle("POST /api/v1/dns/zones/{zone}/records", s.auth(s.sessionOnly(http.HandlerFunc(s.dnsAdd))))
+	mux.Handle("DELETE /api/v1/dns/zones/{zone}/records/{id}", s.auth(s.sessionOnly(http.HandlerFunc(s.dnsDelete))))
+	mux.Handle("POST /api/v1/dns/point", s.auth(s.sessionOnly(http.HandlerFunc(s.dnsPoint))))
 	mux.Handle("PUT /api/v1/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.remoteSet))))
 	mux.Handle("DELETE /api/v1/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.remoteClear))))
 	mux.Handle("POST /api/v1/remote/test", s.auth(http.HandlerFunc(s.remoteTest)))

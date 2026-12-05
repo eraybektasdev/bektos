@@ -70,6 +70,7 @@ function Dashboard({ user, onLogout }) {
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
   const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
   const [fw, setFw] = useState(null); const [fwf, setFwf] = useState({ deny: false, ports: "", blocked: [] }); const [fwIp, setFwIp] = useState(""); const [fwLeft, setFwLeft] = useState(0); const [banIp, setBanIp] = useState(""); const [banJail, setBanJail] = useState("");
+  const [dns, setDns] = useState(null); const [dnsTok, setDnsTok] = useState(""); const [dnsIp, setDnsIp] = useState(""); const [zones, setZones] = useState([]); const [zone, setZone] = useState(""); const [recs, setRecs] = useState([]); const [nr, setNr] = useState({ type: "A", name: "", content: "", ttl: 1, priority: 10 }); const [pointDom, setPointDom] = useState("");
   const [nt, setNt] = useState(null); const [ntUrl, setNtUrl] = useState("");
   const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
   const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
@@ -105,6 +106,17 @@ function Dashboard({ user, onLogout }) {
   const restoreBackup = (b) => { const typed = prompt("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:"); if (typed === null) return;
     run("Geri yükleniyor…", async () => { const r = await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed }); setRes({ title: "Geri yüklendi", steps: r.steps }); await openBackups(bk.site); }); };
   const delBackup = (b) => { if (!confirm("Bu yedek silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); }); };
+
+  // dns
+  const dnsLoad = async () => { const d = await api("/dns"); setDns(d); setDnsIp(d.server_ip || ""); if (d.configured) { try { const z = await api("/dns/zones"); setZones(z); if (z.length && !zone) { setZone(z[0].id); setRecs(await api("/dns/zones/" + z[0].id + "/records")); } } catch (x) { setErr(x.message); } } };
+  useEffect(() => { if (page === "dns") dnsLoad().catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dnsPick = (id) => run("Kayıtlar okunuyor…", async () => { setZone(id); setRecs(await api("/dns/zones/" + id + "/records")); });
+  const dnsSave = () => run("Cloudflare doğrulanıyor…", async () => { setDns(await api("/dns", "PUT", { token: dnsTok.trim(), server_ip: dnsIp.trim() })); setDnsTok(""); await dnsLoad(); setOkMsg("Cloudflare bağlandı."); });
+  const dnsIpSave = () => run("Kaydediliyor…", async () => { setDns(await api("/dns", "PUT", { server_ip: dnsIp.trim() })); setOkMsg("Sunucu IP adresi kaydedildi."); });
+  const dnsOff = () => run("Kaldırılıyor…", async () => { setDns(await api("/dns", "DELETE")); setZones([]); setRecs([]); setZone(""); });
+  const dnsAdd = () => run("Kayıt ekleniyor…", async () => { const b = { type: nr.type, name: nr.name.trim(), content: nr.content.trim(), ttl: Number(nr.ttl) || 1 }; if (nr.type === "MX") b.priority = Number(nr.priority); await api("/dns/zones/" + zone + "/records", "POST", b); setRecs(await api("/dns/zones/" + zone + "/records")); setNr({ ...nr, name: "", content: "" }); });
+  const dnsDel = (id) => run("Siliniyor…", async () => { await api("/dns/zones/" + zone + "/records/" + id, "DELETE"); setRecs(await api("/dns/zones/" + zone + "/records")); });
+  const dnsPoint = () => run("Kayıtlar ayarlanıyor…", async () => { const r = await api("/dns/point", "POST", { domain: pointDom.trim() }); setOkMsg(r.steps.join(" · ")); if (zone) setRecs(await api("/dns/zones/" + zone + "/records")); });
 
   // bildirimler
   useEffect(() => { if (page === "settings") api("/notify").then(setNt).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -195,6 +207,7 @@ function Dashboard({ user, onLogout }) {
     { id: "sites", label: "Siteler", icon: I.Server, badge: sites.length, group: "Yönetim" },
     { id: "security", label: "Güvenlik", icon: I.Shield, group: "Yönetim" },
     { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Yönetim" },
+    { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Yönetim" },
     { id: "firewall", label: "Güvenlik duvarı", icon: I.FileShield, group: "Yönetim" },
     { id: "monitor", label: "İzleme", icon: I.Gauge, group: "Yönetim" },
   ];
@@ -285,6 +298,38 @@ function Dashboard({ user, onLogout }) {
             </div>
           </div>
         </Card>
+      </>}
+
+      {page === "dns" && <>
+        <PageHeader title="Alan adı / DNS" sub="Cloudflare hesabınızdaki DNS kayıtlarını buradan yönetin; bir alan adını tek tıkla bu sunucuya yönlendirin." actions={<Pill tone={dns?.configured ? "pos" : "neutral"}>{dns?.configured ? "Cloudflare bağlı" : "bağlı değil"}</Pill>} />
+        <Card title="Bağlantı" sub="Cloudflare'de 'Zone → DNS → Edit' izinli bir API anahtarı oluşturun (dash.cloudflare.com → Profil → API Tokens). Anahtar kaydedildikten sonra bir daha gösterilmez.">
+          <div className="bk-stack">
+            <Field label={dns?.configured ? "Yeni API anahtarı (değiştirmek için)" : "Cloudflare API anahtarı"}><Txt v={dnsTok} set={setDnsTok} placeholder="••••••••" /></Field>
+            <Field label="Bu sunucunun genel IP adresi"><Txt v={dnsIp} set={setDnsIp} placeholder="203.0.113.5" /></Field>
+            <div style={{ display: "flex", gap: 8 }}>
+              {dnsTok.trim() ? <Btn kind="primary" disabled={!!busyMsg} onClick={dnsSave}>Doğrula ve kaydet</Btn> : <Btn kind="primary" disabled={!!busyMsg || !dns?.configured || !dnsIp.trim()} onClick={dnsIpSave}>IP'yi kaydet</Btn>}
+              {dns?.configured && <Btn disabled={!!busyMsg} onClick={dnsOff}>Bağlantıyı kaldır</Btn>}</div>
+          </div>
+        </Card>
+        {dns?.configured && <>
+          <Card title="Alan adını bu sunucuya yönlendir" sub="alan.com ve www.alan.com için A kaydı yazar (Cloudflare proxy'si kapalı, böylece SSL otomatik alınır).">
+            <div style={{ display: "flex", gap: 8 }}><Txt v={pointDom} set={setPointDom} placeholder="alan.com" /><Btn kind="primary" disabled={!!busyMsg || !pointDom.trim() || !dns.server_ip} onClick={dnsPoint}>Yönlendir</Btn></div>
+            {!dns.server_ip && <Note>Önce sunucu IP adresini kaydedin.</Note>}
+          </Card>
+          <Card title="DNS kayıtları">
+            <div className="bk-stack">
+              <select className="ig-field" value={zone} onChange={(e) => dnsPick(e.target.value)}>{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select>
+              {recs.length === 0 && <Note>Kayıt yok.</Note>}
+              {recs.map((r) => <div className="ig-list-row" key={r.id}><Pill>{r.type}</Pill><code style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{r.name} → {r.content}</code>{r.proxied && <Pill tone="warn">proxy</Pill>}<Btn disabled={!!busyMsg} onClick={() => confirm(r.name + " kaydı silinsin mi?") && dnsDel(r.id)}>Sil</Btn></div>)}
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                <select className="ig-field" style={{ width: 100 }} value={nr.type} onChange={(e) => setNr({ ...nr, type: e.target.value })}>{["A", "AAAA", "CNAME", "TXT", "MX", "CAA"].map((t) => <option key={t}>{t}</option>)}</select>
+                <div style={{ flex: "1 1 140px" }}><Txt v={nr.name} set={(v) => setNr({ ...nr, name: v })} placeholder="ad (blog.alan.com)" /></div>
+                <div style={{ flex: "2 1 200px" }}><Txt v={nr.content} set={(v) => setNr({ ...nr, content: v })} placeholder="değer" /></div>
+                {nr.type === "MX" && <div style={{ width: 80 }}><Txt v={String(nr.priority)} set={(v) => setNr({ ...nr, priority: v })} placeholder="öncelik" /></div>}
+                <Btn kind="primary" disabled={!!busyMsg || !nr.name.trim() || !nr.content.trim()} onClick={dnsAdd}>Ekle</Btn></div>
+            </div>
+          </Card>
+        </>}
       </>}
 
       {page === "firewall" && <>
