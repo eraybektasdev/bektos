@@ -15,6 +15,7 @@ type fakeBackupProv struct {
 	sites.DryRun
 	made, restored, deleted []string
 	fail                    bool
+	updates                 []string
 }
 
 func (f *fakeBackupProv) Backup(d string) (sites.BackupInfo, error) {
@@ -88,5 +89,43 @@ func TestBackupEndpoints(t *testing.T) {
 	prov.fail = true
 	if c, b := code("POST", base, `{}`); c != 500 || !strings.Contains(b, "disk dolu") {
 		t.Fatalf("failure should surface: %d %s", c, b)
+	}
+}
+
+func (f *fakeBackupProv) WPUpdate(d, target, slug string) (sites.Result, error) {
+	f.updates = append(f.updates, d+" "+target+" "+slug)
+	if f.fail {
+		return sites.Result{Steps: []string{"yedek alındı"}}, fmt.Errorf("site yüklenemedi, geri yüklendi")
+	}
+	return sites.Result{Steps: []string{"tamam"}}, nil
+}
+
+func TestUpdateEndpoint(t *testing.T) {
+	st, _ := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	prov := &fakeBackupProv{}
+	h := New(st, prov).Handler()
+	ck := do(t, h, "POST", "/api/v1/setup", `{"username":"admin","password":"correct-horse-battery"}`, nil).Result().Cookies()
+	do(t, h, "POST", "/api/v1/sites", `{"domain":"wp.example.com","kind":"wordpress","admin_email":"a@b.com"}`, ck)
+	do(t, h, "POST", "/api/v1/sites", `{"domain":"app.example.com","kind":"nextjs","repo_url":"https://github.com/a/b"}`, ck)
+
+	if rr := do(t, h, "POST", "/api/v1/sites/1/update", `{"target":"plugin","slug":"akismet"}`, ck); rr.Code != 200 || len(prov.updates) != 1 || prov.updates[0] != "wp.example.com plugin akismet" {
+		t.Fatalf("update: %d %s %v", rr.Code, rr.Body, prov.updates)
+	}
+	if rr := do(t, h, "POST", "/api/v1/sites/2/update", `{"target":"all"}`, ck); rr.Code != 400 || len(prov.updates) != 1 {
+		t.Fatalf("app site must be refused: %d", rr.Code)
+	}
+	tok := func() string {
+		rr := do(t, h, "POST", "/api/v1/tokens", `{"name":"okur","scope":"read"}`, ck)
+		var out struct{ Token string }
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+		return out.Token
+	}()
+	if rr := bearer(h, "POST", "/api/v1/sites/1/update", `{"target":"all"}`, tok); rr.Code != 403 || len(prov.updates) != 1 {
+		t.Fatalf("read token must not update: %d", rr.Code)
+	}
+	prov.fail = true
+	rr := do(t, h, "POST", "/api/v1/sites/1/update", `{"target":"all"}`, ck)
+	if rr.Code != 500 || !strings.Contains(rr.Body.String(), "geri yüklendi") || !strings.Contains(rr.Body.String(), "yedek alındı") {
+		t.Fatalf("failure must report rollback and steps: %d %s", rr.Code, rr.Body)
 	}
 }

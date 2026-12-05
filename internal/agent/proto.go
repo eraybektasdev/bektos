@@ -17,10 +17,12 @@ import (
 const DefaultSocket = "/run/bektos/agent.sock"
 
 type Request struct {
-	Op     string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup
+	Op     string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate
 	Site   sites.Request `json:"site"`
 	Domain string        `json:"domain,omitempty"`
 	Name   string        `json:"name,omitempty"` // backup archive name
+	Target string        `json:"target,omitempty"`
+	Slug   string        `json:"slug,omitempty"`
 }
 
 type Response struct {
@@ -128,6 +130,13 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: res})
+	case "wpupdate":
+		res, err := p.WPUpdate(req.Domain, req.Target, req.Slug)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error(), Result: res})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Result: res})
 	case "delbackup":
 		if err := p.DeleteBackup(req.Domain, req.Name); err != nil {
 			_ = enc.Encode(Response{Error: err.Error()})
@@ -211,6 +220,11 @@ func (c Client) Backups(domain string) ([]sites.BackupInfo, error) {
 
 func (c Client) Restore(domain, name string) (sites.Result, error) {
 	resp, err := c.call(Request{Op: "restore", Domain: domain, Name: name})
+	return resp.Result, err
+}
+
+func (c Client) WPUpdate(domain, target, slug string) (sites.Result, error) {
+	resp, err := c.call(Request{Op: "wpupdate", Domain: domain, Target: target, Slug: slug})
 	return resp.Result, err
 }
 

@@ -36,6 +36,9 @@ func (b *bkHost) Run(ctx context.Context, stdin, name string, args ...string) (s
 	case name == "tar" && strings.Contains(c, "-tzf"):
 		b.rec(c)
 		return b.listing, nil
+	case name == "runuser" && strings.Contains(c, "bektos-ok") && (b.failOn == "" || !strings.Contains(c, b.failOn)):
+		b.rec(c)
+		return "bektos-ok", nil
 	case name == "stat":
 		b.rec(c)
 		return "1234", nil

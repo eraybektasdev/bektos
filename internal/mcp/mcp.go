@@ -107,6 +107,19 @@ var tools = []tool{
 		func(s *Server, a map[string]any) (string, error) {
 			return s.api("POST", "/vuln/update", map[string]any{})
 		}},
+	{"update_wordpress", "WordPress sitesini günceller. target: core | plugin | theme | all; plugin/theme için slug ile tek öğe seçilebilir. Önce otomatik yedek alınır, güncelleme sonrası site yüklenmezse otomatik geri yüklenir. Önce scan_site ile neyin güncel olmadığına bakın.",
+		obj(map[string]any{"site_id": intg, "target": str, "slug": str}, "site_id", "target"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			body := map[string]any{"target": strArg(a, "target")}
+			if v := strArg(a, "slug"); v != "" {
+				body["slug"] = v
+			}
+			return s.api("POST", fmt.Sprintf("/sites/%d/update", id), body)
+		}},
 	{"list_backups", "Bir sitenin yedeklerini listeler (en yeni önce). Son 7 yedek saklanır; paneller günde bir otomatik yedek alır.",
 		obj(map[string]any{"site_id": intg}, "site_id"),
 		func(s *Server, a map[string]any) (string, error) {

@@ -150,3 +150,31 @@ func (s *Server) backupAll() {
 		s.st.Audit("zamanlayıcı", "backup.create", site.Domain+" "+b.Name)
 	}
 }
+
+type updateReq struct {
+	Target string `json:"target"` // core | plugin | theme | all
+	Slug   string `json:"slug,omitempty"`
+}
+
+// updateWP updates a WordPress site. It always backs up first and rolls back if the site breaks.
+func (s *Server) updateWP(w http.ResponseWriter, r *http.Request) {
+	site := s.wpSite(w, r)
+	if site == nil {
+		return
+	}
+	var b updateReq
+	if err := decode(r, &b); err != nil {
+		writeErr(w, 400, "geçersiz istek")
+		return
+	}
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	res, err := s.prov.WPUpdate(site.Domain, b.Target, b.Slug)
+	if err != nil {
+		s.st.Audit(userOf(r).Username, "wp.update.failed", site.Domain+" "+b.Target)
+		writeJSON(w, 500, map[string]any{"error": "güncelleme başarısız: " + err.Error(), "steps": res.Steps})
+		return
+	}
+	s.st.Audit(userOf(r).Username, "wp.update", site.Domain+" "+b.Target+" "+b.Slug)
+	writeJSON(w, 200, map[string]any{"steps": res.Steps})
+}

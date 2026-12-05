@@ -131,7 +131,10 @@ func (l *Linux) Restore(domain, name string) (res sites.Result, err error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	ctx := context.Background()
+	return l.restoreLocked(context.Background(), domain, name, true)
+}
+
+func (l *Linux) restoreLocked(ctx context.Context, domain, name string, safety bool) (res sites.Result, err error) {
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	archive := backupRoot + "/" + domain + "/" + name
@@ -155,11 +158,15 @@ func (l *Linux) Restore(domain, name string) (res sites.Result, err error) {
 		return res, fmt.Errorf("yedek bu site türüyle uyumlu değil")
 	}
 
-	pre, e := l.backupLocked(ctx, domain, false) // no pruning: the archive being restored must survive
-	if e != nil {
-		return res, fmt.Errorf("geri yüklemeden önce güvenlik yedeği alınamadı, işlem iptal: %w", e)
+	var pre sites.BackupInfo
+	if safety {
+		var e error
+		pre, e = l.backupLocked(ctx, domain, false) // no pruning: the archive being restored must survive
+		if e != nil {
+			return res, fmt.Errorf("geri yüklemeden önce güvenlik yedeği alınamadı, işlem iptal: %w", e)
+		}
+		add("mevcut durumun güvenlik yedeği alındı (" + pre.Name + ")")
 	}
-	add("mevcut durumun güvenlik yedeği alındı (" + pre.Name + ")")
 
 	stage := home + "/.restore"
 	_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", stage)

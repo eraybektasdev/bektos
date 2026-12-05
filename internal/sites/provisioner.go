@@ -137,6 +137,7 @@ type Provisioner interface {
 	Backups(domain string) ([]BackupInfo, error) // newest first
 	Restore(domain, name string) (Result, error)
 	DeleteBackup(domain, name string) error
+	WPUpdate(domain, target, slug string) (Result, error) // core|plugin|theme|all; backs up first, rolls back on failure
 }
 
 // DryRun only describes what would be done.
@@ -177,3 +178,6 @@ func (DryRun) Restore(string, string) (Result, error) {
 	return Result{}, fmt.Errorf("dry-run modunda geri yükleme yapılamaz (-agent-socket verin)")
 }
 func (DryRun) DeleteBackup(string, string) error { return nil }
+func (DryRun) WPUpdate(string, string, string) (Result, error) {
+	return Result{}, fmt.Errorf("dry-run modunda güncelleme yapılamaz (-agent-socket verin)")
+}

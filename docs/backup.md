@@ -17,3 +17,10 @@
 - **WordPress döküm sırasında dosyalar ile veritabanı tam aynı anda alınmaz** (önce veritabanı, sonra dosyalar). Çok yoğun yazılan sitelerde küçük tutarsızlık olabilir.
 - Node uygulamasının kendi dışındaki veriler (harici veritabanı vb.) yedeğe girmez.
 - Büyük sitelerde yedek sırasında diskte arşiv boyutu kadar boş yer gerekir; disk doluluğu henüz denetlenmez.
+
+## WordPress güncelleme güvenlik ağı
+Panel → site → *Güncelle* (ya da `POST /api/v1/sites/{id}/update`, MCP `update_wordpress`): çekirdek, eklenti ve temaları günceller.
+1. Önce tam yedek alınır; alınamazsa hiçbir şey değişmez.
+2. wp-cli ile güncellenir (bir adım başarısızsa dururlar).
+3. WordPress eklentileri ve temalarıyla birlikte yüklenmeyi dener; ölümcül hata varsa site otomatik olarak güncelleme öncesi yedeğe geri yüklenir.
+Sınır: kontrol wp-cli yüklemesidir, ön yüzde (tema şablonu, JavaScript) görsel bozulmayı yakalamaz. Güncellemeden sonra siteye bakın; sorun varsa *Yedekler*'den geri dönebilirsiniz.

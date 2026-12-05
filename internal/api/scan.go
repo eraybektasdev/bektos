@@ -180,7 +180,7 @@ func (s *Server) wpSite(w http.ResponseWriter, r *http.Request) *store.Site {
 		return nil
 	}
 	if site.Kind != "wordpress" {
-		writeErr(w, 400, "güvenlik taraması yalnızca WordPress siteleri için")
+		writeErr(w, 400, "bu işlem yalnızca WordPress siteleri için")
 		return nil
 	}
 	return site
