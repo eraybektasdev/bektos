@@ -227,3 +227,29 @@ func (l *Linux) PHP(domain string, op sites.PHPOp) (res sites.PHPResult, err err
 	}
 	return res, nil
 }
+
+// checkPHPVersion makes sure PHP-FPM for that version is installed and has the extensions WordPress needs.
+func (l *Linux) checkPHPVersion(ctx context.Context, target string) error {
+	found := false
+	inst := l.phpVersions(ctx)
+	for _, v := range inst {
+		found = found || v == target
+	}
+	if !found {
+		return fmt.Errorf("PHP %s bu sunucuda kurulu değil (kurulu: %s)", target, strings.Join(inst, ", "))
+	}
+	mods, e := l.H.Run(ctx, "", "php"+target, "-m")
+	if e != nil {
+		return fmt.Errorf("php%s çalıştırılamadı: %w", target, e)
+	}
+	var missing []string
+	for _, m := range phpNeeded {
+		if !strings.Contains("\n"+strings.ToLower(mods)+"\n", "\n"+m+"\n") {
+			missing = append(missing, "php"+target+"-"+strings.ReplaceAll(m, "mysqli", "mysql"))
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("PHP %s için gerekli eklentiler eksik, önce kurun: apt install %s", target, strings.Join(missing, " "))
+	}
+	return nil
+}

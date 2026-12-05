@@ -138,6 +138,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/malware-scan", s.auth(http.HandlerFunc(s.malwareScan)))
 	mux.Handle("POST /api/v1/sites/{id}/quarantine", s.auth(s.sessionOnly(http.HandlerFunc(s.quarantineFile))))
 	mux.Handle("POST /api/v1/sites/{id}/core-repair", s.auth(s.sessionOnly(http.HandlerFunc(s.coreRepair))))
+	mux.Handle("GET /api/v1/wizard/options", s.auth(http.HandlerFunc(s.wizardOptions)))
+	mux.Handle("GET /api/v1/sites/{id}/wp", s.auth(http.HandlerFunc(s.wpOverview)))
 	mux.Handle("GET /api/v1/adminer", s.auth(s.sessionOnly(s.adminOnly(s.adminerStatus))))
 	mux.Handle("POST /api/v1/adminer", s.auth(s.sessionOnly(s.adminOnly(s.adminerEnable))))
 	mux.Handle("DELETE /api/v1/adminer", s.auth(s.sessionOnly(s.adminOnly(s.adminerDisable))))
@@ -519,6 +521,13 @@ type createSiteReq struct {
 	Kind       string            `json:"kind"`
 	AdminEmail string            `json:"admin_email"`
 	DryRun     bool              `json:"dry_run"` // agents can preview without side effects
+	// WordPress install choices
+	PHPVersion    string `json:"php_version"`
+	WPVersion     string `json:"wp_version"`
+	Locale        string `json:"locale"`
+	Title         string `json:"title"`
+	AdminUser     string `json:"admin_user"`
+	AdminPassword string `json:"admin_password"`
 }
 
 func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
@@ -543,6 +552,14 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	preq := sites.Request{Domain: domain, Kind: req.Kind, AdminEmail: strings.TrimSpace(req.AdminEmail)}
+	if req.Kind == "wordpress" {
+		preq.PHPVersion, preq.WPVersion, preq.Locale, preq.Title = req.PHPVersion, req.WPVersion, req.Locale, strings.TrimSpace(req.Title)
+		preq.AdminUser, preq.AdminPassword = strings.TrimSpace(req.AdminUser), req.AdminPassword
+		if err := sites.ValidateWPOptions(preq); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+	}
 	isApp := req.Kind == "nextjs" || req.Kind == "node"
 	if isApp {
 		if req.Branch == "" {

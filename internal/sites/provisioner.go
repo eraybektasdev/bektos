@@ -35,6 +35,43 @@ type Request struct {
 	RepoURL    string            `json:"repo_url,omitempty"` // node/nextjs: https git URL
 	Branch     string            `json:"branch,omitempty"`
 	Env        map[string]string `json:"env,omitempty"` // nil on redeploy = keep existing
+	// WordPress install choices (all optional; empty = sensible default)
+	PHPVersion    string `json:"php_version,omitempty"`
+	WPVersion     string `json:"wp_version,omitempty"`
+	Locale        string `json:"locale,omitempty"`
+	Title         string `json:"title,omitempty"`
+	AdminUser     string `json:"admin_user,omitempty"`
+	AdminPassword string `json:"admin_password,omitempty"`
+}
+
+var (
+	wpVersionRe  = regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,3}$`)
+	wpLocaleRe   = regexp.MustCompile(`^[a-z]{2,3}(_[A-Z]{2})?(_[a-z0-9]+)?$`)
+	wpAdminRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.@-]{2,59}$`)
+	phpVersionRe = regexp.MustCompile(`^[0-9]\.[0-9]{1,2}$`)
+)
+
+// ValidateWPOptions checks the optional WordPress install choices; nothing unvalidated reaches a command line.
+func ValidateWPOptions(r Request) error {
+	if r.PHPVersion != "" && !phpVersionRe.MatchString(r.PHPVersion) {
+		return fmt.Errorf("geçersiz PHP sürümü")
+	}
+	if r.WPVersion != "" && !wpVersionRe.MatchString(r.WPVersion) {
+		return fmt.Errorf("geçersiz WordPress sürümü")
+	}
+	if r.Locale != "" && !wpLocaleRe.MatchString(r.Locale) {
+		return fmt.Errorf("geçersiz dil kodu")
+	}
+	if len(r.Title) > 100 || strings.ContainsAny(r.Title, "\r\n\x00") {
+		return fmt.Errorf("site başlığı en fazla 100 karakter olmalı")
+	}
+	if r.AdminUser != "" && !wpAdminRe.MatchString(r.AdminUser) {
+		return fmt.Errorf("yönetici kullanıcı adı 3-60 karakter olmalı (harf, rakam, . _ - @)")
+	}
+	if r.AdminPassword != "" && (len(r.AdminPassword) < 10 || len(r.AdminPassword) > 100 || strings.ContainsAny(r.AdminPassword, "\r\n\x00")) {
+		return fmt.Errorf("yönetici parolası 10-100 karakter olmalı")
+	}
+	return nil
 }
 
 const (

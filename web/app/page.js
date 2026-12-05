@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
 import { LangSwitch } from "./i18n";
+import NewSite from "./wizard";
+import SitePage from "./sitepage";
 import { AppShell, PageHeader, Card, DataTable, Pill, Modal, Drawer, FieldRow, Switch, Icons as I } from "../components/ingot/shell/kit";
 
 async function api(path, method = "GET", body) {
@@ -66,7 +68,7 @@ function Dashboard({ user, onLogout }) {
   const [sites, setSites] = useState([]); const [vs, setVs] = useState(null); const [tokens, setTokens] = useState([]); const [rm, setRm] = useState(null); const [me, setMe] = useState(user);
   const [err, setErr] = useState(""); const [okMsg, setOkMsg] = useState(""); const [busyMsg, setBusyMsg] = useState("");
   const [res, setRes] = useState(null); // {title, steps, creds}
-  const [mk, setMk] = useState(false); const [f, setF] = useState({ domain: "", kind: "wordpress", email: "", repo: "", branch: "main", env: "" });
+  const [siteId, setSiteId] = useState(null);
   const [bk, setBk] = useState(null); const [cl, setCl] = useState(null); const [pu, setPu] = useState(null); const [dbi, setDbi] = useState(null); const [fm, setFm] = useState(null); const [edit, setEdit] = useState(null); const [logs, setLogs] = useState(null); const [report, setReport] = useState(null);
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
   const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
@@ -93,13 +95,10 @@ function Dashboard({ user, onLogout }) {
 
   // run: one place for "busy / error / success" so every action reports the same way
   const run = async (label, fn) => { setErr(""); setOkMsg(""); setBusyMsg(label); try { return await fn(); } catch (x) { setErr(x.message); } finally { setBusyMsg(""); } };
-  const isApp = f.kind === "nextjs" || f.kind === "node";
   const wp = (s) => s.kind === "wordpress";
 
-  const add = () => run("Site kuruluyor… (1-5 dk sürebilir)", async () => {
-    const r = await api("/sites", "POST", { domain: f.domain, kind: f.kind, admin_email: f.email, ...(isApp ? { repo_url: f.repo, branch: f.branch, env: parseEnv(f.env) } : {}) });
-    setMk(false); setF({ ...f, domain: "" }); setRes({ title: "Site kuruldu", steps: r.steps, creds: r.credentials || null }); load(); });
-  const del = (s) => { if (!confirm(s.domain + " silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + s.id, "DELETE"); load(); }); };
+  const siteCreated = (r) => { setRes({ title: "Site kuruldu", steps: r.steps, creds: r.credentials || null }); load(); if (r.site) { setSiteId(r.site.id); setPage("site"); } else setPage("sites"); };
+  const del = (s) => { if (!confirm(s.domain + " silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + s.id, "DELETE"); load(); setPage("sites"); }); };
   const deploy = (s) => run(s.domain + " yayınlanıyor…", async () => { const r = await api("/sites/" + s.id + "/deploy", "POST", {}); setRes({ title: "Yayınlandı", steps: r.steps }); load(); });
   const showLogs = (s) => run("Günlük okunuyor…", async () => { const r = await api("/sites/" + s.id + "/logs"); setLogs({ domain: s.domain, text: r.logs }); });
   const updateWP = (s) => { if (!confirm(s.domain + ": WordPress çekirdeği, tüm eklentiler ve temalar güncellensin mi?\nÖnce otomatik yedek alınır; site güncelleme sonrası açılmazsa kendiliğinden eski haline döner. 1-5 dk sürebilir.")) return;
@@ -355,10 +354,19 @@ function Dashboard({ user, onLogout }) {
     { label: "Sil", icon: I.Trash, onClick: () => del(s), danger: true },
   ];
 
+  const ui = { Card, PageHeader, Btn, Note, Txt, Field, Pill, FieldRow };
+  const siteH = {
+    backupNow: (s) => run("Yedek alınıyor…", async () => { const r = await api("/sites/" + s.id + "/backups", "POST", {}); if (r.remote_error) setErr("Yedek alındı ama uzağa kopyalanamadı: " + r.remote_error); else setOkMsg("Yedek alındı."); }),
+    updateWP, deploy, scan, del,
+    backups: openBackups, db: dbOpen, clone: clOpen, push: puOpen, php: phOpen, cache: caOpen, limits: lmOpen, protect: prOpen, hook: hkOpen, sftp: sfOpen, cron: crOpen, logs: showLogs,
+    files: (s) => { setEdit(null); fmLoad(s, "/"); },
+    malware: (s) => { malScan(s); setPage("security"); }, remove: del,
+  };
+
   return (
-    <AppShell brand="bektOS" layout="panel" nav={nav} footer={footer} page={page} onNavigate={setPage} user={{ name: me.username, email: "Yönetici", initials: me.username.slice(0, 2).toUpperCase() }}
+    <AppShell brand="bektOS" layout="panel" nav={nav} footer={footer} page={page === "site" || page === "newsite" ? "sites" : page} onNavigate={setPage} user={{ name: me.username, email: "Yönetici", initials: me.username.slice(0, 2).toUpperCase() }}
       onSignOut={async () => { await api("/logout", "POST", {}); onLogout(); }}
-      commands={[{ id: "new", label: "Yeni site ekle", icon: I.Plus, run: () => { setPage("sites"); setMk(true); } }]}>
+      commands={[{ id: "new", label: "Yeni site ekle", icon: I.Plus, run: () => setPage("newsite") }]}>
       {(mon?.alerts || []).map((a) => <div key={a.kind} className="bk-banner" data-tone={a.level === "crit" ? "neg" : "warn"}><span>⚠ {a.message}</span><button className="ig-ghost" onClick={() => setPage("monitor")}>İzleme</button></div>)}
       {busyMsg && <div className="bk-banner" data-tone="info"><span>⏳ {busyMsg}</span></div>}
       {err && <div className="bk-banner" data-tone="neg"><span>{err}</span><button className="ig-ghost" onClick={() => setErr("")}>Kapat</button></div>}
@@ -366,15 +374,20 @@ function Dashboard({ user, onLogout }) {
       {okMsg && <div className="bk-banner" data-tone="pos"><span>{okMsg}</span><button className="ig-ghost" onClick={() => setOkMsg("")}>Kapat</button></div>}
 
       {page === "sites" && <>
-        <PageHeader title="Siteler" sub="Alan adınızın A kaydı bu sunucunun IP'sine yönlenmiş olmalı (SSL için)." actions={<div style={{ display: "flex", gap: 8 }}><Btn onClick={imOpen}>İçe aktar</Btn><button className="ig-primary" onClick={() => setMk(true)}><I.Plus size={15} />Yeni site</button></div>} />
+        <PageHeader title="Siteler" sub="Alan adınızın A kaydı bu sunucunun IP'sine yönlenmiş olmalı (SSL için)." actions={<div style={{ display: "flex", gap: 8 }}><Btn onClick={imOpen}>İçe aktar</Btn><button className="ig-primary" onClick={() => setPage("newsite")}><I.Plus size={15} />Yeni site</button></div>} />
+        <Note>Bir alan adına tıklayarak o sitenin yönetim ekranını açın.</Note>
         <DataTable title="Siteleriniz" rows={sites.map((s) => ({ ...s, id: String(s.id) }))} pageSize={10}
           tabs={{ label: "Tür", value: (s) => KINDS[s.kind] || s.kind, options: [...new Set(sites.map((s) => KINDS[s.kind] || s.kind))] }}
           searchText={(s) => s.domain} empty="Henüz site yok. “Yeni site” ile başlayın."
-          columns={[{ key: "domain", label: "Alan adı", sort: (s) => s.domain, render: (s) => <span className="ig-strong">{s.domain}</span> },
+          columns={[{ key: "domain", label: "Alan adı", sort: (s) => s.domain, render: (s) => <button type="button" className="ig-link" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", font: "inherit", fontWeight: 600, color: "inherit", textDecoration: "underline", textUnderlineOffset: 3 }} onClick={() => { setSiteId(Number(s.id)); setPage("site"); }}>{s.domain}</button> },
             { key: "kind", label: "Tür", render: (s) => <Pill>{KINDS[s.kind] || s.kind}</Pill> },
             { key: "status", label: "Durum", render: (s) => <Pill tone={statusTone(s.status)}>{s.status}</Pill> }]}
           actions={(s) => siteActions(sites.find((x) => String(x.id) === s.id))} />
       </>}
+
+      {page === "newsite" && <NewSite ui={ui} api={api} parseEnv={parseEnv} busy={busyMsg} onRun={run} onCancel={() => setPage("sites")} onDone={siteCreated} />}
+
+      {page === "site" && (() => { const cur = sites.find((x) => x.id === siteId); return cur ? <SitePage ui={ui} api={api} site={cur} busy={busyMsg} canEdit={me.role === "admin"} onBack={() => setPage("sites")} h={siteH} /> : <><PageHeader title="Site bulunamadı" actions={<Btn onClick={() => setPage("sites")}>← Siteler</Btn>} /></>; })()}
 
       {page === "security" && <>
         <PageHeader title="Güvenlik" sub="Bilinen eklenti ve tema açıklarını sitelerinizde arayın." />
@@ -784,16 +797,6 @@ function Dashboard({ user, onLogout }) {
         </Card>}
       </>}
 
-      {mk && <Modal title="Yeni site ekle" onClose={() => setMk(false)} footer={<><Btn onClick={() => setMk(false)}>Vazgeç</Btn><Btn kind="primary" disabled={!!busyMsg || !f.domain} onClick={add}>Ekle</Btn></>}>
-        <div className="bk-stack">
-          <Field label="Alan adı"><Txt v={f.domain} set={(v) => setF({ ...f, domain: v })} placeholder="ornek.com" /></Field>
-          <Field label="Tür"><select className="ig-field" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></Field>
-          {f.kind === "wordpress" && <Field label="Yönetici e-postası"><Txt v={f.email} set={(v) => setF({ ...f, email: v })} type="email" /></Field>}
-          {isApp && <><Field label="Git deposu"><Txt v={f.repo} set={(v) => setF({ ...f, repo: v })} placeholder="https://github.com/kullanici/proje" /></Field>
-            <Field label="Dal"><Txt v={f.branch} set={(v) => setF({ ...f, branch: v })} /></Field>
-            <Field label="Ortam değişkenleri (isteğe bağlı)"><textarea className="ig-field" rows={3} value={f.env} onChange={(e) => setF({ ...f, env: e.target.value })} placeholder={"ANAHTAR=değer"} /></Field></>}
-        </div>
-      </Modal>}
 
       {res && <Modal title={res.title} onClose={() => setRes(null)} footer={<Btn kind="primary" onClick={() => setRes(null)}>Tamam</Btn>}>
         <div className="bk-stack">

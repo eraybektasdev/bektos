@@ -59,6 +59,9 @@ func (l *Linux) provisionWP(req sites.Request) (res sites.Result, err error) {
 	if err := sites.ValidateEmail(req.AdminEmail); err != nil {
 		return res, err
 	}
+	if err := sites.ValidateWPOptions(req); err != nil {
+		return res, err
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -68,8 +71,20 @@ func (l *Linux) provisionWP(req sites.Request) (res sites.Result, err error) {
 	public := home + "/public"
 	sock := "/run/php/" + id + ".sock"
 	dbPass := randHex(16)
-	adminPass := randHex(10)
-	adminUser := "admin"
+	adminPass, adminUser, generated := randHex(10), "admin", true
+	if req.AdminPassword != "" {
+		adminPass, generated = req.AdminPassword, false
+	}
+	if req.AdminUser != "" {
+		adminUser = req.AdminUser
+	}
+	title, locale := req.Title, req.Locale
+	if title == "" {
+		title = domain
+	}
+	if locale == "" {
+		locale = "tr_TR"
+	}
 
 	var undo []func()
 	step := func(msg string, f func() error) error {
@@ -98,6 +113,15 @@ func (l *Linux) provisionWP(req sites.Request) (res sites.Result, err error) {
 	phpVer, e := l.H.Run(ctx, "", "php", "-r", `echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;`)
 	if e != nil || !validPHPVer(phpVer) {
 		return res, fmt.Errorf("PHP bulunamadı veya sürüm okunamadı")
+	}
+	if req.PHPVersion != "" && req.PHPVersion != phpVer {
+		if !validPHPVer(req.PHPVersion) {
+			return res, fmt.Errorf("geçersiz PHP sürümü")
+		}
+		if err = l.checkPHPVersion(ctx, req.PHPVersion); err != nil {
+			return res, err
+		}
+		phpVer = req.PHPVersion
 	}
 	poolPath := "/etc/php/" + phpVer + "/fpm/pool.d/" + id + ".conf"
 	caddyPath := caddyDir + "/" + domain + ".caddy"
@@ -149,7 +173,11 @@ func (l *Linux) provisionWP(req sites.Request) (res sites.Result, err error) {
 	}
 
 	if err = step("WordPress indirildi", func() error {
-		return asUser("", "wp", "core", "download", "--path="+public, "--locale=tr_TR")
+		a := []string{"wp", "core", "download", "--path=" + public, "--locale=" + locale}
+		if req.WPVersion != "" {
+			a = append(a, "--version="+req.WPVersion)
+		}
+		return asUser("", a...)
 	}); err != nil {
 		return
 	}
@@ -188,7 +216,7 @@ func (l *Linux) provisionWP(req sites.Request) (res sites.Result, err error) {
 	if err = step("WordPress kuruldu", func() error {
 		// Admin password goes through stdin (--prompt), never argv, so it cannot show up in `ps`.
 		return asUser(adminPass+"\n", "wp", "core", "install", "--path="+public,
-			"--url=https://"+domain, "--title="+domain, "--admin_user="+adminUser,
+			"--url=https://"+domain, "--title="+title, "--admin_user="+adminUser,
 			"--admin_email="+req.AdminEmail, "--prompt=admin_password", "--skip-email")
 	}); err != nil {
 		return
@@ -199,6 +227,10 @@ func (l *Linux) provisionWP(req sites.Request) (res sites.Result, err error) {
 		"username":  adminUser,
 		"password":  adminPass,
 	}
+	if !generated {
+		res.Credentials["password"] = "(kurulumda sizin seçtiğiniz parola)"
+	}
+	res.Steps = append(res.Steps, "PHP "+phpVer)
 	return res, nil
 }
 
