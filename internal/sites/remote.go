@@ -83,3 +83,5 @@ func (DryRun) Security(domain string, op SecurityOp) (SecurityResult, error) {
 func (DryRun) SFTP(domain string, op SFTPOp) (SFTPResult, error) {
 	return SFTPResult{Port: 22}, nil
 }
+
+func (DryRun) Cache(domain string, op CacheOp) (CacheResult, error) { return CacheResult{}, nil }

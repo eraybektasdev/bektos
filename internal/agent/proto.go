@@ -32,6 +32,7 @@ type Request struct {
 	Mail    *sites.MailOp     `json:"mail,omitempty"`
 	Sec     *sites.SecurityOp `json:"security,omitempty"`
 	SFTPOp  *sites.SFTPOp     `json:"sftp,omitempty"`
+	CacheOp *sites.CacheOp    `json:"cache,omitempty"`
 	Slug    string            `json:"slug,omitempty"`
 }
 
@@ -46,6 +47,7 @@ type Response struct {
 	CronRes   *sites.CronResult     `json:"cron_result,omitempty"`
 	PHPRes    *sites.PHPResult      `json:"php_result,omitempty"`
 	FWRes     *sites.FirewallResult `json:"firewall_result,omitempty"`
+	CacheRes  *sites.CacheResult    `json:"cache_result,omitempty"`
 	SFTPRes   *sites.SFTPResult     `json:"sftp_result,omitempty"`
 	SecRes    *sites.SecurityResult `json:"security_result,omitempty"`
 	MailRes   *sites.MailResult     `json:"mail_result,omitempty"`
@@ -161,6 +163,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, FWRes: &fr})
+	case "cache":
+		if req.CacheOp == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		cr, err := p.Cache(req.Domain, *req.CacheOp)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, CacheRes: &cr})
 	case "sftp":
 		if req.SFTPOp == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -365,6 +378,14 @@ func (c Client) Firewall(op sites.FirewallOp) (sites.FirewallResult, error) {
 		return sites.FirewallResult{}, err
 	}
 	return *resp.FWRes, nil
+}
+
+func (c Client) Cache(domain string, op sites.CacheOp) (sites.CacheResult, error) {
+	resp, err := c.call(Request{Op: "cache", Domain: domain, CacheOp: &op})
+	if err != nil || resp.CacheRes == nil {
+		return sites.CacheResult{}, err
+	}
+	return *resp.CacheRes, nil
 }
 
 func (c Client) SFTP(domain string, op sites.SFTPOp) (sites.SFTPResult, error) {

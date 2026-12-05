@@ -74,6 +74,7 @@ function Dashboard({ user, onLogout }) {
   const [ml, setMl] = useState(null); const [mlHost, setMlHost] = useState(""); const [mlDom, setMlDom] = useState(""); const [mlBox, setMlBox] = useState({ domain: "", local: "", password: "" }); const [mlAl, setMlAl] = useState({ domain: "", local: "", dest: "" });
   const [waf, setWaf] = useState(null); const [mal, setMal] = useState(null);
   const [us, setUs] = useState([]); const [nu, setNu] = useState({ username: "", password: "", role: "client", sites: [] });
+  const [ca, setCa] = useState(null);
   const [sf, setSf] = useState(null); const [sfKey, setSfKey] = useState(""); const [sfPw, setSfPw] = useState("");
   const [nt, setNt] = useState(null); const [ntUrl, setNtUrl] = useState("");
   const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
@@ -116,6 +117,13 @@ function Dashboard({ user, onLogout }) {
   const wafSet = (on) => run("İstek filtresi ayarlanıyor…", async () => { const r = await api("/security/waf", "POST", { enabled: on }); setWaf(r); setOkMsg(r.steps.join(" · ")); });
   const malScan = (s) => run(s.domain + " taranıyor… (büyük sitelerde birkaç dakika sürebilir)", async () => { const r = await api("/sites/" + s.id + "/malware-scan", "POST", {}); setMal({ ...r, domain: s.domain, id: s.id }); });
   const quar = (f) => confirm(f + " dosyası karantinaya alınsın mı?\n\nDosya siteden kaldırılır ve sunucuda yalnızca yönetici erişimli bir klasöre taşınır. WordPress çekirdek dosyası ise site bozulabilir; önce yedek almanız önerilir.") && run("Karantinaya alınıyor…", async () => { const r = await api("/sites/" + mal.id + "/quarantine", "POST", { path: f }); setOkMsg(r.steps.join(" · ")); setMal({ ...mal, findings: mal.findings.filter((x) => x.file !== f), core_modified: mal.core_modified.filter((x) => x !== f) }); });
+
+  // cache (Redis)
+  const caOpen = (site) => run("Önbellek durumu okunuyor…", async () => setCa({ site, ...(await api("/sites/" + site.id + "/cache")) }));
+  const caCall = (label, path, method) => run(label, async () => { const r = await api("/sites/" + ca.site.id + path, method, method === "GET" ? undefined : {}); setCa({ site: ca.site, ...r }); if (r.steps && r.steps.length) setOkMsg(r.steps.join(" · ")); });
+  const caOn = () => caCall("Redis kuruluyor ve açılıyor… (birkaç dakika sürebilir)", "/cache", "POST");
+  const caOff = () => caCall("Kapatılıyor…", "/cache", "DELETE");
+  const caFlush = () => caCall("Önbellek temizleniyor…", "/cache/flush", "POST");
 
   // sftp
   const sfOpen = (site) => run("SFTP durumu okunuyor…", async () => { setSfPw(""); setSfKey(""); setSf({ site, ...(await api("/sites/" + site.id + "/sftp")) }); });
@@ -269,6 +277,7 @@ function Dashboard({ user, onLogout }) {
     { label: "Yeniden yayınla", icon: I.Play, onClick: () => deploy(s), hidden: wp(s) || s.kind === "static" },
     { label: "Günlük", icon: I.FileText, onClick: () => showLogs(s), hidden: wp(s) || s.kind === "static" },
     { label: "PHP ayarları", icon: I.Gauge, onClick: () => phOpen(s), hidden: !wp(s) },
+    { label: "Önbellek (Redis)", icon: I.Gauge, onClick: () => caOpen(s), hidden: !wp(s) },
     { label: "SFTP erişimi", icon: I.Download, onClick: () => sfOpen(s), hidden: s.kind === "static" },
     { label: "Zamanlı görevler", icon: I.Clock, onClick: () => crOpen(s), hidden: s.kind === "static" },
     { label: "Sil", icon: I.Trash, onClick: () => del(s), danger: true },
@@ -626,6 +635,18 @@ function Dashboard({ user, onLogout }) {
           <Field label={"max_input_vars (varsayılan " + ph.defaults.max_input_vars + ")"}><Txt v={phf.max_input_vars} set={(v) => setPhf({ ...phf, max_input_vars: v })} placeholder="3000" /></Field>
         </div>
         <Note>POST sınırı, yükleme sınırından küçük olamaz. Değişiklik sonrası site yanıt vermezse otomatik eski hâline döner.</Note>
+      </Drawer>}
+
+      {ca && <Drawer title={"Önbellek: " + ca.site.domain} sub="Sık kullanılan veritabanı sonuçlarını bellekte tutar; WordPress belirgin biçimde hızlanır." onClose={() => setCa(null)}>
+        <div className="bk-stack">
+          <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">Redis nesne önbelleği</span><Note>Açınca gerekirse Redis kurulur, bu siteye özel bir Redis kullanıcısı oluşturulur ve eklenti etkinleştirilir. Site yalnızca kendi anahtarlarına erişebilir.</Note></div>
+            <Switch on={!!ca.enabled} onChange={(on) => on ? caOn() : caOff()} label="Redis önbelleği" /></div>
+          {ca.enabled && <>
+            <div><Pill>{ca.connected ? "Bağlı" : "Bağlantı yok"}</Pill></div>
+            <div><Btn disabled={!!busyMsg} onClick={caFlush}>Önbelleği temizle</Btn></div>
+          </>}
+          {!ca.redis_installed && !ca.enabled && <Note>Redis bu sunucuda henüz kurulu değil; açtığınızda otomatik kurulacak.</Note>}
+        </div>
       </Drawer>}
 
       {sf && <Drawer title={"SFTP erişimi: " + sf.site.domain} sub="FileZilla, Cyberduck ya da WinSCP ile dosya yükleyin. Yalnızca dosya aktarımı: terminal ve tünel yok." onClose={() => { setSf(null); setSfPw(""); }}>
