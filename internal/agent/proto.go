@@ -17,16 +17,17 @@ import (
 const DefaultSocket = "/run/bektos/agent.sock"
 
 type Request struct {
-	Op     string        `json:"op"` // provision | deploy | logs | deprovision
+	Op     string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision
 	Site   sites.Request `json:"site"`
 	Domain string        `json:"domain,omitempty"`
 }
 
 type Response struct {
-	OK     bool         `json:"ok"`
-	Error  string       `json:"error,omitempty"`
-	Result sites.Result `json:"result,omitempty"`
-	Text   string       `json:"text,omitempty"`
+	OK     bool          `json:"ok"`
+	Error  string        `json:"error,omitempty"`
+	Result sites.Result  `json:"result,omitempty"`
+	Text   string        `json:"text,omitempty"`
+	Info   *sites.WPInfo `json:"info,omitempty"`
 }
 
 // Serve accepts one JSON request per connection. The socket is only reachable by
@@ -89,6 +90,13 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: res})
+	case "wpinfo":
+		info, err := p.WPInfo(req.Domain)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Info: &info})
 	case "logs":
 		txt, err := p.Logs(req.Domain)
 		if err != nil {
@@ -138,6 +146,14 @@ func (c Client) Provision(r sites.Request) (sites.Result, error) {
 func (c Client) Deploy(r sites.Request) (sites.Result, error) {
 	resp, err := c.call(Request{Op: "deploy", Site: r})
 	return resp.Result, err
+}
+
+func (c Client) WPInfo(domain string) (sites.WPInfo, error) {
+	resp, err := c.call(Request{Op: "wpinfo", Domain: domain})
+	if err != nil || resp.Info == nil {
+		return sites.WPInfo{}, err
+	}
+	return *resp.Info, nil
 }
 
 func (c Client) Logs(domain string) (string, error) {

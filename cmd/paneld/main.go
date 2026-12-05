@@ -4,6 +4,8 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/bektos/bektos/internal/agent"
@@ -11,6 +13,7 @@ import (
 	"github.com/bektos/bektos/internal/sites"
 	"github.com/bektos/bektos/internal/store"
 	"github.com/bektos/bektos/internal/ui"
+	"github.com/bektos/bektos/internal/vuln"
 )
 
 func main() {
@@ -18,6 +21,7 @@ func main() {
 	db := flag.String("db", "bektos.db", "SQLite dosyası")
 	secure := flag.Bool("secure-cookies", false, "HTTPS arkasında true yapın")
 	agentSock := flag.String("agent-socket", "", "panel-agent unix socket (boşsa dry-run: sunucuda hiçbir şey değişmez)")
+	autoUpdate := flag.Bool("auto-update", true, "zafiyet veritabanını (bektoswp/NVD) günde bir otomatik güncelle")
 	flag.Parse()
 
 	st, err := store.Open(*db)
@@ -34,6 +38,18 @@ func main() {
 	}
 	srv := api.New(st, prov)
 	srv.SecureCookies = *secure
+	srv.FeedPath = filepath.Join(filepath.Dir(*db), "vuln-feed.json")
+	if u := os.Getenv("BEKTOS_VULN_FEED_URL"); u != "" {
+		srv.FeedURL = u
+	}
+	if idx, err := vuln.LoadFile(srv.FeedPath); err == nil {
+		srv.Vuln.Set(idx)
+		log.Printf("zafiyet veritabanı yüklendi: %d kayıt", idx.Count)
+	}
+
+	if *autoUpdate {
+		srv.StartAutoUpdate(24 * time.Hour)
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())

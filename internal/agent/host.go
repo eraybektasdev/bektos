@@ -39,7 +39,11 @@ func (OSHost) Run(ctx context.Context, stdin string, name string, args ...string
 		if len(msg) > 400 {
 			msg = msg[len(msg)-400:]
 		}
-		return "", fmt.Errorf("%s: %v: %s", name, err, msg)
+		full := strings.TrimSpace(out.String())
+		if len(full) > 1<<20 {
+			full = full[:1<<20]
+		}
+		return full, fmt.Errorf("%s: %v: %s", name, err, msg) // output is returned too: callers may parse it
 	}
 	return strings.TrimSpace(out.String()), nil
 }

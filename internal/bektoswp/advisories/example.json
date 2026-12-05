@@ -1,0 +1,11 @@
+{
+  "id": "BWP-EXAMPLE-0001",
+  "title": "Örnek kayıt: gerçek bir eklentiyi etkilemez, biçimi göstermek içindir",
+  "type": "plugin",
+  "slug": "bektoswp-example-plugin",
+  "affected": ">=1.0.0 <1.2.0",
+  "patched": ["1.2.0"],
+  "severity": "low",
+  "cvss": 3.1,
+  "references": ["https://example.com/advisory"]
+}

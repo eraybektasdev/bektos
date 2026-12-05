@@ -36,9 +36,15 @@ function Auth({ needsSetup, onDone }) {
 
 function Dashboard({ user, onLogout }) {
   const [sites, setSites] = useState([]); const [domain, setDomain] = useState(""); const [kind, setKind] = useState("wordpress");
-  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0);
+  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0); const [report, setReport] = useState(null); const [scanning, setScanning] = useState(0); const [vs, setVs] = useState(null); const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
   const load = useCallback(() => api("/sites").then(setSites).catch((x) => setErr(x.message)), []);
-  useEffect(() => { load(); }, [load]);
+  const loadVuln = useCallback(() => api("/vuln").then(setVs).catch(() => {}), []);
+  useEffect(() => { load(); loadVuln(); }, [load, loadVuln]);
+  const scan = async (s) => { setErr(""); setScanning(s.id);
+    try { setReport(await api("/sites/" + s.id + "/scan", "POST", {})); } catch (x) { setErr(x.message); } setScanning(0); };
+  const saveKey = async () => { setVmsg(""); try { await api("/vuln/key", "PUT", { key }); setKey(""); setVmsg("Anahtar kaydedildi."); loadVuln(); } catch (x) { setVmsg(x.message); } };
+  const updateVuln = async (source) => { setVmsg(""); try { await api("/vuln/update", "POST", typeof source === "string" ? { source } : {}); loadVuln(); } catch (x) { setVmsg(x.message); } };
+  useEffect(() => { if (!vs?.updating) return; const t = setInterval(loadVuln, 3000); return () => clearInterval(t); }, [vs?.updating, loadVuln]);
   const isApp = kind === "nextjs" || kind === "node";
   const deploy = async (s) => { setErr(""); setSteps(null); setDeploying(s.id);
     try { const r = await api("/sites/" + s.id + "/deploy", "POST", {}); setSteps(r.steps); load(); } catch (x) { setErr(x.message); } setDeploying(0); };
@@ -63,10 +69,26 @@ function Dashboard({ user, onLogout }) {
         <p><a href={creds.login_url} target="_blank" rel="noreferrer">{creds.login_url}</a><br />Kullanıcı: <code>{creds.username}</code><br />Parola: <code>{creds.password}</code></p></div>}
       {steps && <ul className="steps">{steps.map((s, i) => <li key={i}>{s}</li>)}</ul>}
       <p className="mut">Alan adınızın A kaydı bu sunucunun IP\u2019sine yönlenmiş olmalı (SSL için).</p></div>
+    <div className="card"><h2>Güvenlik veritabanı (bektoswp)</h2>
+      <p className="mut">{vs?.loaded ? vs.records + " bilinen zafiyet kaydı yüklü (" + new Date(vs.updated_at).toLocaleString("tr-TR") + ")." : "Henüz yüklü değil: bilinen eklenti/tema açıkları kontrol edilemez."}{" "}
+        Veri ücretsiz kaynaklardan (ABD NVD + topluluk kayıtları) derlenir, anahtar gerekmez. İlk indirme birkaç dakika sürer, sonra günde bir otomatik güncellenir.</p>
+      <div className="row"><button disabled={vs?.updating} onClick={updateVuln}>{vs?.updating ? "Güncelleniyor… " + (vs.progress || "") : "Veritabanını şimdi güncelle"}</button></div>
+      {(vs?.error || vmsg) && <p className="err">{vs?.error || vmsg}</p>}
+      <details style={{ marginTop: 12 }}><summary className="mut">İsteğe bağlı: Wordfence kaynağı (ek veri)</summary>
+        <p className="mut">Kendi ücretsiz Wordfence API anahtarınız varsa onu da kullanabilirsiniz. Anahtarı kimseyle paylaşmayın.</p>
+        <div className="row"><input type="password" placeholder={vs?.key_set ? "Anahtar kayıtlı (değiştirmek için yenisini yazın)" : "Wordfence API anahtarı"} value={key} onChange={(e) => setKey(e.target.value)} autoComplete="off" />
+          <button disabled={!key} onClick={saveKey}>Kaydet</button>
+          <button className="ghost" disabled={!vs?.key_set || vs?.updating} onClick={() => updateVuln("wordfence")}>Wordfence'ten yükle</button></div></details></div>
+    {report && <div className="card"><div className="top" style={{ marginBottom: 8 }}><h2 style={{ margin: 0 }}>Tarama: {report.domain} — puan {report.score}/100</h2><button className="ghost" onClick={() => setReport(null)}>Kapat</button></div>
+      <p className="mut">WordPress {report.core} · {report.plugins} eklenti · {report.themes} tema · zafiyet veritabanı: {report.vuln_db === "ok" ? "var" : "yok"}</p>
+      {report.findings.length === 0 && <p>Sorun bulunamadı. 🎉</p>}
+      {report.findings.map((f, i) => (<div className="site" key={i} style={{ alignItems: "flex-start" }}><div><b>{f.subject}</b><span className="badge" style={f.severity === "critical" || f.severity === "high" ? { color: "var(--err)" } : {}}>{f.severity}</span>{f.cve && <span className="badge">{f.cve}</span>}
+        <div>{f.title}</div>{f.fix && <div className="mut">{f.fix}</div>}</div></div>))}</div>}
     <div className="card"><h2>Siteleriniz</h2>
       {sites.length === 0 && <p className="mut">Henüz site yok.</p>}
       {sites.map((s) => (<div className="site" key={s.id}><div><b>{s.domain}</b><span className="badge">{KINDS[s.kind]}</span><span className="badge">{s.status}</span></div>
-        <div className="row">{(s.kind === "nextjs" || s.kind === "node") && <>
+        <div className="row">{s.kind === "wordpress" && <button className="ghost" disabled={scanning === s.id} onClick={() => scan(s)}>{scanning === s.id ? "Taranıyor…" : "Güvenlik taraması"}</button>}
+          {(s.kind === "nextjs" || s.kind === "node") && <>
           <button className="ghost" disabled={deploying === s.id} onClick={() => deploy(s)}>{deploying === s.id ? "Yayınlanıyor…" : "Yeniden yayınla"}</button>
           <button className="ghost" onClick={() => showLogs(s)}>Günlük</button></>}
           <button className="danger" onClick={() => del(s)}>Sil</button></div></div>))}</div>

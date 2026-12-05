@@ -63,6 +63,8 @@ CREATE TABLE IF NOT EXISTS sessions(
 CREATE TABLE IF NOT EXISTS sites(
   id INTEGER PRIMARY KEY, domain TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
   status TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS scans(site_id INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE, report TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
   detail TEXT NOT NULL, at INTEGER NOT NULL);`)
@@ -232,4 +234,40 @@ func (s *Store) ListAudit(limit int) ([]AuditEntry, error) {
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// ---- settings / scans ----
+
+func (s *Store) GetSetting(key string) (string, error) {
+	var v string
+	err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return v, err
+}
+
+func (s *Store) SetSetting(key, value string) error {
+	_, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	return err
+}
+
+func (s *Store) DeleteSetting(key string) error {
+	_, err := s.db.Exec(`DELETE FROM settings WHERE key=?`, key)
+	return err
+}
+
+func (s *Store) SaveScan(siteID int64, reportJSON string) error {
+	_, err := s.db.Exec(`INSERT INTO scans(site_id,report,at) VALUES(?,?,?) ON CONFLICT(site_id) DO UPDATE SET report=excluded.report, at=excluded.at`,
+		siteID, reportJSON, time.Now().Unix())
+	return err
+}
+
+func (s *Store) LastScan(siteID int64) (string, error) {
+	var r string
+	err := s.db.QueryRow(`SELECT report FROM scans WHERE site_id=?`, siteID).Scan(&r)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return r, err
 }

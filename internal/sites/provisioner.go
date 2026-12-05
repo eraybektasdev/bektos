@@ -94,11 +94,31 @@ func ValidateEmail(e string) error {
 	return nil
 }
 
+// WPItem is an installed plugin or theme.
+type WPItem struct {
+	Slug          string `json:"slug"`
+	Version       string `json:"version"`
+	Status        string `json:"status"`
+	UpdateVersion string `json:"update_version,omitempty"`
+}
+
+// WPInfo is what a read-only inspection of a WordPress install found.
+type WPInfo struct {
+	Core           string   `json:"core"`
+	CoreUpdate     string   `json:"core_update,omitempty"`
+	Plugins        []WPItem `json:"plugins"`
+	Themes         []WPItem `json:"themes"`
+	CoreModified   []string `json:"core_modified,omitempty"`   // core files that fail checksum verification
+	PluginModified []string `json:"plugin_modified,omitempty"` // "plugin: file"
+	UploadsPHP     []string `json:"uploads_php,omitempty"`     // PHP files inside wp-content/uploads
+}
+
 // Provisioner creates and removes the on-server resources of a site.
 type Provisioner interface {
 	Provision(Request) (Result, error)
 	Deploy(Request) (Result, error) // node/nextjs: build a new release and switch to it
 	Logs(domain string) (string, error)
+	WPInfo(domain string) (WPInfo, error) // read-only inspection for security scans
 	Deprovision(domain string) error
 }
 
@@ -122,6 +142,10 @@ func (DryRun) Provision(r Request) (Result, error) {
 
 func (d DryRun) Deploy(r Request) (Result, error) {
 	return Result{Steps: []string{"git clone " + r.RepoURL, "npm ci && npm run build", "yeni sürüme geç ve servisi yeniden başlat"}}, nil
+}
+
+func (DryRun) WPInfo(string) (WPInfo, error) {
+	return WPInfo{}, fmt.Errorf("dry-run modunda tarama yapılamaz (-agent-socket verin)")
 }
 
 func (DryRun) Logs(string) (string, error) { return "(dry-run: günlük yok)", nil }

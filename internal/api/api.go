@@ -19,6 +19,7 @@ import (
 	"github.com/bektos/bektos/internal/sites"
 	"github.com/bektos/bektos/internal/store"
 	"github.com/bektos/bektos/internal/system"
+	"github.com/bektos/bektos/internal/vuln"
 )
 
 const (
@@ -34,10 +35,22 @@ type Server struct {
 	fails    map[string][]time.Time // login rate limiting by IP
 	// Secure cookie flag; true when served over HTTPS.
 	SecureCookies bool
+	// Vulnerability feed (WordPress security scans)
+	Vuln     *vuln.Holder
+	FeedPath string
+	FeedURL  string // Wordfence (optional source)
+	// BuildFeed builds the bektoswp feed into FeedPath; replaceable in tests.
+	BuildFeed func(ctx context.Context, progress func(string)) error
+
+	updMu    sync.Mutex
+	updating bool
+	updMsg   string
+	updErr   string
+	updAt    time.Time
 }
 
 func New(st *store.Store, prov sites.Provisioner) *Server {
-	return &Server{st: st, prov: prov, fails: map[string][]time.Time{}}
+	return &Server{st: st, prov: prov, fails: map[string][]time.Time{}, Vuln: &vuln.Holder{}, FeedURL: vuln.DefaultFeedURL}
 }
 
 type ctxKey struct{}
@@ -58,6 +71,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/sites/{id}", s.auth(http.HandlerFunc(s.deleteSite)))
 	mux.Handle("POST /api/v1/sites/{id}/deploy", s.auth(http.HandlerFunc(s.deploySite)))
 	mux.Handle("GET /api/v1/sites/{id}/logs", s.auth(http.HandlerFunc(s.siteLogs)))
+	mux.Handle("GET /api/v1/vuln", s.auth(http.HandlerFunc(s.vulnStatus)))
+	mux.Handle("PUT /api/v1/vuln/key", s.auth(http.HandlerFunc(s.vulnSetKey)))
+	mux.Handle("POST /api/v1/vuln/update", s.auth(http.HandlerFunc(s.vulnUpdate)))
+	mux.Handle("POST /api/v1/sites/{id}/scan", s.auth(http.HandlerFunc(s.scanSite)))
+	mux.Handle("GET /api/v1/sites/{id}/scan", s.auth(http.HandlerFunc(s.lastScan)))
 	mux.Handle("GET /api/v1/audit", s.auth(http.HandlerFunc(s.listAudit)))
 	return secureHeaders(mux)
 }
