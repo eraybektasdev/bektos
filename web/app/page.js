@@ -163,6 +163,16 @@ function Dashboard({ user, onLogout }) {
   const mlAddAlias = () => mlCall("Takma ad ekleniyor…", "/mail/aliases", "POST", mlAl, "Takma ad eklendi.").then(() => setMlAl({ ...mlAl, local: "", dest: "" }));
   const mlDelAlias = (a) => { const [l, d] = a.split("@"); return mlCall("Siliniyor…", "/mail/aliases/" + d + "/" + l, "DELETE"); };
   const mlWeb = (on) => mlCall(on ? "Webmail kuruluyor… (paketler inebilir)" : "Webmail kapatılıyor…", "/mail/webmail", on ? "POST" : "DELETE", on ? {} : undefined);
+  // assistant (user's own LLM key; read-only tools)
+  const [as, setAs] = useState(null);
+  const [asF, setAsF] = useState({ provider: "anthropic", model: "", base_url: "", key: "" });
+  const [chat, setChat] = useState([]);
+  const [chatIn, setChatIn] = useState("");
+  useEffect(() => { if (page === "assistant" && me.role === "admin") api("/assistant").then((a) => { setAs(a); if (a.provider) setAsF((f) => ({ ...f, provider: a.provider, model: a.model, base_url: a.base_url || "" })); }).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const asSave = () => run("Kaydediliyor…", async () => { const a = await api("/assistant", "PUT", asF); setAs(a); setAsF({ ...asF, key: "" }); setOkMsg("Asistan ayarları kaydedildi."); });
+  const asClear = () => confirm("Asistan ayarları ve API anahtarı silinsin mi?") && run("Siliniyor…", async () => { await api("/assistant", "DELETE"); setAs({ configured: false }); setChat([]); });
+  const asSend = () => { const q = chatIn.trim(); if (!q) return; const next = [...chat, { role: "user", content: q }]; setChat(next); setChatIn("");
+    run("Asistan düşünüyor… (sunucuyu inceliyor olabilir)", async () => { try { const r = await api("/assistant/chat", "POST", { messages: next.map(({ role, content }) => ({ role, content })) }); setChat([...next, { role: "assistant", content: r.reply || "(boş yanıt)", tools: r.tools }]); } catch (e) { setChat([...next, { role: "assistant", content: "Hata: " + e.message, tools: [] }]); } }); };
   // apps (Docker app store)
   const [ap, setAp] = useState(null);
   const [apDom, setApDom] = useState({});
@@ -274,13 +284,14 @@ function Dashboard({ user, onLogout }) {
     { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Yönetim" },
     { id: "mail", label: "E-posta", icon: I.FileShield, group: "Yönetim" },
     { id: "apps", label: "Uygulamalar", icon: I.LayoutGrid, group: "Yönetim" },
+    { id: "assistant", label: "Asistan", icon: I.Bug, group: "Yönetim" },
     { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Yönetim" },
     { id: "firewall", label: "Güvenlik duvarı", icon: I.FileShield, group: "Yönetim" },
     { id: "monitor", label: "İzleme", icon: I.Gauge, group: "Yönetim" },
     { id: "users", label: "Kullanıcılar", icon: I.Shield, group: "Yönetim" },
   ];
   // clients see only their sites; viewers everything but user management; admins everything
-  const nav = nav0.filter((n) => me.role === "admin" || (me.role === "viewer" && n.id !== "users") || (me.role === "client" && n.id === "sites"));
+  const nav = nav0.filter((n) => me.role === "admin" || (me.role === "viewer" && n.id !== "users" && n.id !== "assistant") || (me.role === "client" && n.id === "sites"));
   const footer = [{ id: "settings", label: "Ayarlar", icon: I.Settings }];
   const sevTone = (s) => (s === "critical" || s === "high" ? "neg" : s === "medium" ? "warn" : "neutral");
   const statusTone = (s) => (["active", "running", "ok", "ready", "deployed"].includes(String(s).toLowerCase()) ? "pos" : "neutral");
@@ -407,6 +418,28 @@ function Dashboard({ user, onLogout }) {
             {u.role === "client" && <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>{sites.map((s) => <label key={s.id} style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" disabled={!!busyMsg} checked={(u.sites || []).includes(s.id)} onChange={(e) => usSites(u, s.id, e.target.checked)} />{s.domain}</label>)}{sites.length === 0 && <Note>Site yok.</Note>}</div>}
           </div>)}
         </Card>
+      </>}
+
+      {page === "assistant" && me.role === "admin" && <>
+        <PageHeader title="Asistan" sub="Sunucunuz ve siteleriniz hakkında soru sorun: “Hangi sitem yavaş?”, “Son yedekler sağlam mı?”. Asistan yalnızca okur, hiçbir değişiklik yapmaz." actions={<Pill tone={as?.configured ? "pos" : "neutral"}>{as?.configured ? as.model : "ayarlanmadı"}</Pill>} />
+        <Card title="Yapay zekâ bağlantısı" sub="Kendi API anahtarınızı kullanırsınız; panel ücretsiz kalır, kullanım ücretini sağlayıcınız keser. Sorduğunuz sorular ve araçların döndürdüğü site bilgileri (alan adları, günlük satırları, tarama sonuçları) bu sağlayıcıya gönderilir.">
+          <div className="bk-stack">
+            <Field label="Sağlayıcı"><select className="ig-field" value={asF.provider} onChange={(e) => setAsF({ ...asF, provider: e.target.value })}><option value="anthropic">Anthropic (Claude)</option><option value="openai">OpenAI uyumlu</option></select></Field>
+            <Field label="Model"><Txt v={asF.model} set={(v) => setAsF({ ...asF, model: v })} placeholder={asF.provider === "anthropic" ? "claude-sonnet-5-5" : "gpt-4o-mini"} /></Field>
+            <Field label="Adres (isteğe bağlı)"><Txt v={asF.base_url} set={(v) => setAsF({ ...asF, base_url: v })} placeholder={asF.provider === "anthropic" ? "https://api.anthropic.com" : "https://api.openai.com/v1"} /></Field>
+            <Field label="API anahtarı"><Txt v={asF.key} set={(v) => setAsF({ ...asF, key: v })} placeholder={as?.configured ? "Anahtar kayıtlı (değiştirmek için yenisini yazın)" : "sk-…"} /></Field>
+            <div style={{ display: "flex", gap: 8 }}><Btn kind="primary" disabled={!!busyMsg || !asF.model.trim() || (!as?.configured && !asF.key.trim())} onClick={asSave}>Kaydet</Btn>{as?.configured && <Btn disabled={!!busyMsg} onClick={asClear}>Bağlantıyı kaldır</Btn>}</div>
+            <Note>Adres https olmalı ve sunucunuzun iç ağını göstermemeli; yerel modeller (Ollama gibi) bu yüzden desteklenmez.</Note>
+          </div>
+        </Card>
+        {as?.configured && <Card title="Sohbet">
+          <div className="bk-stack">
+            {chat.length === 0 && <Note>Örnek: “Sitelerimin durumu nasıl?”, “Disk ne kadar dolu?”, “example.com’un son tarama sonucu ne diyor?”</Note>}
+            {chat.map((m, i) => <div key={i} className="ig-list-row" style={{ alignItems: "flex-start" }}><Pill tone={m.role === "user" ? "neutral" : "pos"}>{m.role === "user" ? "Siz" : "Asistan"}</Pill><div style={{ flex: 1, whiteSpace: "pre-wrap" }}>{m.content}{m.tools && m.tools.length > 0 && <Note>İncelenen: {[...new Set(m.tools)].join(", ")}</Note>}</div></div>)}
+            <div style={{ display: "flex", gap: 8 }}><Txt v={chatIn} set={setChatIn} placeholder="Sorunuzu yazın…" onKeyDown={(e) => e.key === "Enter" && asSend()} /><Btn kind="primary" disabled={!!busyMsg || !chatIn.trim()} onClick={asSend}>Gönder</Btn>{chat.length > 0 && <Btn disabled={!!busyMsg} onClick={() => setChat([])}>Temizle</Btn>}</div>
+            <Note>Asistan yanılabilir; önemli bir işlem yapmadan önce söylediklerini panelde kontrol edin.</Note>
+          </div>
+        </Card>}
       </>}
 
       {page === "apps" && <>

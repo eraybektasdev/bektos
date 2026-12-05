@@ -1,4 +1,4 @@
-package mcp
+package mcp_test
 
 import (
 	"crypto/sha256"
@@ -10,23 +10,24 @@ import (
 	"testing"
 
 	"github.com/bektos/bektos/internal/api"
+	"github.com/bektos/bektos/internal/mcp"
 	"github.com/bektos/bektos/internal/sites"
 	"github.com/bektos/bektos/internal/store"
 )
 
-func setup(t *testing.T) (full, read *Server, st *store.Store) {
+func setup(t *testing.T) (full, read *mcp.Server, st *store.Store) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(api.New(st, sites.DryRun{}).Handler())
 	t.Cleanup(ts.Close)
-	mk := func(secret, scope string) *Server {
+	mk := func(secret, scope string) *mcp.Server {
 		h := sha256.Sum256([]byte(secret))
 		if _, err := st.CreateToken("t-"+scope, hex.EncodeToString(h[:]), scope); err != nil {
 			t.Fatal(err)
 		}
-		return &Server{BaseURL: ts.URL, Token: secret}
+		return &mcp.Server{BaseURL: ts.URL, Token: secret}
 	}
 	return mk("bk_fulltokenfulltokenfulltokenfulltoken", "full"), mk("bk_readtokenreadtokenreadtokenreadtoken", "read"), st
 }
@@ -40,7 +41,7 @@ type result struct {
 	Error *struct{ Message string } `json:"error"`
 }
 
-func call(t *testing.T, s *Server, name string, args map[string]any) (string, bool) {
+func call(t *testing.T, s *mcp.Server, name string, args map[string]any) (string, bool) {
 	t.Helper()
 	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
 	out := s.Handle(b)
@@ -127,7 +128,7 @@ func TestReadTokenCannotWrite(t *testing.T) {
 	if out, isErr := call(t, read, "delete_site", map[string]any{"site_id": 1, "confirm_domain": "a.com"}); !isErr {
 		t.Fatalf("read token silememeli: %s", out)
 	}
-	bad := &Server{BaseURL: read.BaseURL, Token: "bk_yanlis"}
+	bad := &mcp.Server{BaseURL: read.BaseURL, Token: "bk_yanlis"}
 	if out, isErr := call(t, bad, "list_sites", nil); !isErr || !strings.Contains(out, "401") {
 		t.Fatalf("yanlış token reddedilmeli: %s", out)
 	}

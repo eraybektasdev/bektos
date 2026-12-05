@@ -43,6 +43,7 @@ type Server struct {
 	cfBase           string // tests only: Cloudflare API base URL
 	ImportDir        string // where uploaded site archives wait for the agent (default /var/lib/bektos/incoming)
 	PanelPort        int
+	self             http.Handler // the full handler, for in-process calls (assistant)
 	// Vulnerability feed (WordPress security scans)
 	Vuln     *vuln.Holder
 	FeedPath string
@@ -144,6 +145,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/import/files/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.importUpload))))
 	mux.Handle("DELETE /api/v1/import/files/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.importDelete))))
 	mux.Handle("POST /api/v1/import", s.auth(s.sessionOnly(http.HandlerFunc(s.importSite))))
+	mux.Handle("GET /api/v1/assistant", s.auth(s.sessionOnly(http.HandlerFunc(s.assistantGet))))
+	mux.Handle("PUT /api/v1/assistant", s.auth(s.sessionOnly(http.HandlerFunc(s.assistantSet))))
+	mux.Handle("DELETE /api/v1/assistant", s.auth(s.sessionOnly(http.HandlerFunc(s.assistantClear))))
+	mux.Handle("POST /api/v1/assistant/chat", s.auth(s.sessionOnly(http.HandlerFunc(s.assistantChat))))
 	mux.Handle("GET /api/v1/apps", s.auth(http.HandlerFunc(s.appsList)))
 	mux.Handle("POST /api/v1/apps", s.auth(s.sessionOnly(http.HandlerFunc(s.appsInstall))))
 	mux.Handle("POST /api/v1/apps/{appid}/start", s.auth(s.sessionOnly(s.appsAction("start"))))
@@ -179,7 +184,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/push", s.auth(http.HandlerFunc(s.pushSite)))
 	mux.Handle("GET /api/v1/audit", s.auth(http.HandlerFunc(s.listAudit)))
 	mux.HandleFunc("GET /api/v1/openapi.json", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, openAPI(mux.patterns)) })
-	return secureHeaders(mux)
+	s.self = secureHeaders(mux)
+	return s.self
 }
 
 // ---- helpers ----

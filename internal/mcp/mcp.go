@@ -530,3 +530,34 @@ func (s *Server) Serve(in io.Reader, out io.Writer) error {
 	}
 	return sc.Err()
 }
+
+// ToolInfo is the public description of one tool, for callers that drive the tools in-process.
+type ToolInfo struct {
+	Name        string
+	Description string
+	Schema      map[string]any
+}
+
+// ToolInfos lists the tools whose names are in allow.
+func ToolInfos(allow map[string]bool) []ToolInfo {
+	var out []ToolInfo
+	for _, t := range tools {
+		if allow[t.Name] {
+			out = append(out, ToolInfo{t.Name, t.Description, t.InputSchema})
+		}
+	}
+	return out
+}
+
+// Call runs one tool by name.
+func (s *Server) Call(name string, args map[string]any) (string, error) {
+	for _, t := range tools {
+		if t.Name == name {
+			if args == nil {
+				args = map[string]any{}
+			}
+			return t.handler(s, args)
+		}
+	}
+	return "", fmt.Errorf("bilinmeyen araç: %s", name)
+}
