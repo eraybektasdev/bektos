@@ -36,10 +36,15 @@ function Auth({ needsSetup, onDone }) {
 
 function Dashboard({ user, onLogout }) {
   const [sites, setSites] = useState([]); const [domain, setDomain] = useState(""); const [kind, setKind] = useState("wordpress");
-  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0); const [report, setReport] = useState(null); const [scanning, setScanning] = useState(0); const [vs, setVs] = useState(null); const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
+  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0); const [report, setReport] = useState(null); const [scanning, setScanning] = useState(0); const [vs, setVs] = useState(null); const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState(""); const [tokens, setTokens] = useState([]); const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null);
   const load = useCallback(() => api("/sites").then(setSites).catch((x) => setErr(x.message)), []);
   const loadVuln = useCallback(() => api("/vuln").then(setVs).catch(() => {}), []);
   useEffect(() => { load(); loadVuln(); }, [load, loadVuln]);
+  const loadTokens = useCallback(() => api("/tokens").then(setTokens).catch(() => {}), []);
+  useEffect(() => { loadTokens(); }, [loadTokens]);
+  const addToken = async (e) => { e.preventDefault(); setErr("");
+    try { const r = await api("/tokens", "POST", { name: tname, scope: tscope }); setNewTok(r.token); setTname(""); loadTokens(); } catch (x) { setErr(x.message); } };
+  const delToken = async (t) => { if (!confirm(t.name + " token'ı iptal edilsin mi?")) return; await api("/tokens/" + t.id, "DELETE"); loadTokens(); };
   const scan = async (s) => { setErr(""); setScanning(s.id);
     try { setReport(await api("/sites/" + s.id + "/scan", "POST", {})); } catch (x) { setErr(x.message); } setScanning(0); };
   const saveKey = async () => { setVmsg(""); try { await api("/vuln/key", "PUT", { key }); setKey(""); setVmsg("Anahtar kaydedildi."); loadVuln(); } catch (x) { setVmsg(x.message); } };
@@ -84,6 +89,15 @@ function Dashboard({ user, onLogout }) {
       {report.findings.length === 0 && <p>Sorun bulunamadı. 🎉</p>}
       {report.findings.map((f, i) => (<div className="site" key={i} style={{ alignItems: "flex-start" }}><div><b>{f.subject}</b><span className="badge" style={f.severity === "critical" || f.severity === "high" ? { color: "var(--err)" } : {}}>{f.severity}</span>{f.cve && <span className="badge">{f.cve}</span>}
         <div>{f.title}</div>{f.fix && <div className="mut">{f.fix}</div>}</div></div>))}</div>}
+    <div className="card"><h2>API token'ları (AI ajanlar için)</h2>
+      <p className="mut">Claude gibi yapay zekâ ajanları paneli bu token ile yönetebilir. <b>Salt okunur</b> token yalnızca bakar ve tarama yapar; <b>tam yetki</b> site oluşturup silebilir. Token yalnızca bir kez gösterilir.</p>
+      <form onSubmit={addToken} className="row"><input placeholder="Token adı (ör. claude)" value={tname} onChange={(e) => setTname(e.target.value)} />
+        <select value={tscope} onChange={(e) => setTscope(e.target.value)}><option value="read">Salt okunur</option><option value="full">Tam yetki</option></select><button disabled={!tname}>Oluştur</button></form>
+      {newTok && <div className="card" style={{ background: "var(--bg)", marginTop: 12 }}><b>Yeni token (şimdi kopyalayın):</b><p><code style={{ wordBreak: "break-all" }}>{newTok}</code></p>
+        <p className="mut">MCP için: <code>BEKTOS_URL=http://127.0.0.1:8443 BEKTOS_TOKEN=… bektos-mcp</code></p><button className="ghost" onClick={() => setNewTok(null)}>Kapat</button></div>}
+      {tokens.map((t) => (<div className="site" key={t.id}><div><b>{t.name}</b><span className="badge">{t.scope === "full" ? "tam yetki" : "salt okunur"}</span>
+        <span className="mut"> {t.last_used ? "son kullanım " + new Date(t.last_used).toLocaleString("tr-TR") : "hiç kullanılmadı"}</span></div>
+        <button className="danger" onClick={() => delToken(t)}>İptal et</button></div>))}</div>
     <div className="card"><h2>Siteleriniz</h2>
       {sites.length === 0 && <p className="mut">Henüz site yok.</p>}
       {sites.map((s) => (<div className="site" key={s.id}><div><b>{s.domain}</b><span className="badge">{KINDS[s.kind]}</span><span className="badge">{s.status}</span></div>

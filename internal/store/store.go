@@ -63,6 +63,9 @@ CREATE TABLE IF NOT EXISTS sessions(
 CREATE TABLE IF NOT EXISTS sites(
   id INTEGER PRIMARY KEY, domain TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
   status TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS tokens(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT UNIQUE NOT NULL, scope TEXT NOT NULL,
+  created_at INTEGER NOT NULL, last_used INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scans(site_id INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE, report TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
@@ -270,4 +273,67 @@ func (s *Store) LastScan(siteID int64) (string, error) {
 		return "", ErrNotFound
 	}
 	return r, err
+}
+
+// ---- API tokens ----
+
+type Token struct {
+	ID       int64     `json:"id"`
+	Name     string    `json:"name"`
+	Scope    string    `json:"scope"` // read | full
+	Created  time.Time `json:"created_at"`
+	LastUsed time.Time `json:"last_used,omitempty"`
+}
+
+func (s *Store) CreateToken(name, hash, scope string) (*Token, error) {
+	now := time.Now()
+	r, err := s.db.Exec(`INSERT INTO tokens(name,hash,scope,created_at) VALUES(?,?,?,?)`, name, hash, scope, now.Unix())
+	if err != nil {
+		return nil, err
+	}
+	id, _ := r.LastInsertId()
+	return &Token{ID: id, Name: name, Scope: scope, Created: now}, nil
+}
+
+func (s *Store) ListTokens() ([]Token, error) {
+	rows, err := s.db.Query(`SELECT id,name,scope,created_at,last_used FROM tokens ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Token{}
+	for rows.Next() {
+		var t Token
+		var c, l int64
+		if err := rows.Scan(&t.ID, &t.Name, &t.Scope, &c, &l); err != nil {
+			return nil, err
+		}
+		t.Created = time.Unix(c, 0)
+		if l > 0 {
+			t.LastUsed = time.Unix(l, 0)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteToken(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM tokens WHERE id=?`, id)
+	return err
+}
+
+// TokenByHash returns the token and records its use.
+func (s *Store) TokenByHash(hash string) (*Token, error) {
+	var t Token
+	var c int64
+	err := s.db.QueryRow(`SELECT id,name,scope,created_at FROM tokens WHERE hash=?`, hash).Scan(&t.ID, &t.Name, &t.Scope, &c)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	t.Created = time.Unix(c, 0)
+	_, _ = s.db.Exec(`UPDATE tokens SET last_used=? WHERE id=?`, time.Now().Unix(), t.ID)
+	return &t, nil
 }

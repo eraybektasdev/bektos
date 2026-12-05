@@ -20,3 +20,6 @@ Mimari: `paneld` (yetkisiz kullanıcı, API+UI) → unix socket → `panel-agent
 
 ## Güvenlik taraması ve bektoswp
 WordPress siteleri panelden taranır (zafiyetli eklenti/tema, değiştirilmiş çekirdek dosyası, yüklemelerde PHP dosyası). Zafiyet verisi bizim ücretsiz veritabanımız **bektoswp**'tan gelir (NVD + topluluk kayıtları, anahtar gerekmez). Ayrıntı, kayıt ekleme ve sınırlar: [docs/bektoswp.md](docs/bektoswp.md).
+
+## Yapay zekâ ajanları
+Panel API-first'tür: token'larla ve `bektos-mcp` (MCP sunucusu) ile ajanlar siteleri yönetebilir, tarayabilir. Ayrıntı: [docs/mcp.md](docs/mcp.md).

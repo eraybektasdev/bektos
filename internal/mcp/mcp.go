@@ -1,0 +1,297 @@
+// Package mcp exposes the panel's REST API as Model Context Protocol tools over stdio,
+// so AI agents can manage sites. Safety rules: writes need an explicit confirmation
+// argument, creation previews (dry run) unless confirmed, and everything is bounded
+// by the scope of the API token the agent was given.
+package mcp
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+)
+
+const protocolVersion = "2024-11-05"
+
+type Server struct {
+	BaseURL string // e.g. http://127.0.0.1:8443
+	Token   string
+	Client  *http.Client
+}
+
+type rpcReq struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id,omitempty"`
+	Method  string          `json:"method"`
+	Params  json.RawMessage `json:"params,omitempty"`
+}
+
+type rpcResp struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result,omitempty"`
+	Error   *rpcErr         `json:"error,omitempty"`
+}
+
+type rpcErr struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type tool struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	InputSchema map[string]any `json:"inputSchema"`
+	handler     func(s *Server, args map[string]any) (string, error)
+}
+
+func obj(props map[string]any, required ...string) map[string]any {
+	m := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		m["required"] = required
+	}
+	return m
+}
+
+var (
+	str  = map[string]any{"type": "string"}
+	bol  = map[string]any{"type": "boolean"}
+	intg = map[string]any{"type": "integer"}
+)
+
+var tools = []tool{
+	{"get_system_info", "Sunucu ve panel hakkında temel bilgi.", obj(map[string]any{}),
+		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/system", nil) }},
+	{"list_sites", "Panelde kayıtlı tüm siteleri listeler (id, alan adı, tür, durum).", obj(map[string]any{}),
+		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/sites", nil) }},
+	{"create_site", "Yeni site oluşturur. confirm=true verilmedikçe SADECE önizleme yapar (hiçbir şey kurulmaz). kind: wordpress | nextjs | node | static. wordpress için admin_email, nextjs/node için repo_url (https) gerekir. Kurulum dakikalar sürebilir. WordPress giriş bilgileri yalnızca bir kez döner, kullanıcıya iletin.",
+		obj(map[string]any{"domain": str, "kind": str, "admin_email": str, "repo_url": str, "branch": str,
+			"env": map[string]any{"type": "object", "additionalProperties": str}, "confirm": bol}, "domain", "kind"),
+		toolCreateSite},
+	{"deploy_site", "Next.js/Node sitesini yeniden yayınlar (git'ten yeni sürüm kurar; başarısızsa önceki sürüme döner). site_id gerekir. env verilirse ortam değişkenlerinin TAMAMINI değiştirir.",
+		obj(map[string]any{"site_id": intg, "env": map[string]any{"type": "object", "additionalProperties": str}}, "site_id"),
+		toolDeploy},
+	{"get_site_logs", "Next.js/Node uygulamasının son 200 satır günlüğü.", obj(map[string]any{"site_id": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("GET", fmt.Sprintf("/sites/%d/logs", id), nil)
+		}},
+	{"scan_site", "WordPress sitesinde güvenlik taraması yapar (bilinen açıklar, değiştirilmiş çekirdek dosyaları, yüklemelerde PHP dosyası). Salt okunurdur.",
+		obj(map[string]any{"site_id": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("POST", fmt.Sprintf("/sites/%d/scan", id), map[string]any{})
+		}},
+	{"get_last_scan", "Bir WordPress sitesinin en son kaydedilmiş tarama raporunu getirir.", obj(map[string]any{"site_id": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("GET", fmt.Sprintf("/sites/%d/scan", id), nil)
+		}},
+	{"get_vulnerability_db_status", "Zafiyet veritabanının (bektoswp) durumu: kayıt sayısı, son güncelleme.", obj(map[string]any{}),
+		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/vuln", nil) }},
+	{"update_vulnerability_db", "Zafiyet veritabanını arka planda günceller (birkaç dakika sürer).", obj(map[string]any{}),
+		func(s *Server, a map[string]any) (string, error) {
+			return s.api("POST", "/vuln/update", map[string]any{})
+		}},
+	{"delete_site", "Siteyi ve tüm dosya/veritabanını KALICI olarak siler. Geri alınamaz. confirm_domain alanına silinecek sitenin alan adını aynen yazmalısınız; kullanıcıdan açık onay almadan çağırmayın.",
+		obj(map[string]any{"site_id": intg, "confirm_domain": str}, "site_id", "confirm_domain"),
+		toolDelete},
+	{"get_audit_log", "Panelin son 100 işlem kaydı (kim, ne zaman, ne yaptı).", obj(map[string]any{}),
+		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/audit", nil) }},
+}
+
+func intArg(a map[string]any, k string) (int64, error) {
+	f, ok := a[k].(float64)
+	if !ok || f != float64(int64(f)) || f <= 0 {
+		return 0, fmt.Errorf("%s pozitif bir tam sayı olmalı", k)
+	}
+	return int64(f), nil
+}
+
+func strArg(a map[string]any, k string) string { s, _ := a[k].(string); return strings.TrimSpace(s) }
+
+func toolCreateSite(s *Server, a map[string]any) (string, error) {
+	body := map[string]any{"domain": strArg(a, "domain"), "kind": strArg(a, "kind")}
+	for _, k := range []string{"admin_email", "repo_url", "branch"} {
+		if v := strArg(a, k); v != "" {
+			body[k] = v
+		}
+	}
+	if env, ok := a["env"].(map[string]any); ok {
+		body["env"] = env
+	}
+	confirmed, _ := a["confirm"].(bool)
+	body["dry_run"] = !confirmed
+	out, err := s.api("POST", "/sites", body)
+	if err != nil {
+		return "", err
+	}
+	if !confirmed {
+		out += "\n\n(ÖNİZLEME: hiçbir şey kurulmadı. Kurmak için kullanıcıdan onay alıp confirm=true ile tekrar çağırın.)"
+	}
+	return out, nil
+}
+
+func toolDeploy(s *Server, a map[string]any) (string, error) {
+	id, err := intArg(a, "site_id")
+	if err != nil {
+		return "", err
+	}
+	body := map[string]any{}
+	if env, ok := a["env"].(map[string]any); ok {
+		body["env"] = env
+	}
+	return s.api("POST", fmt.Sprintf("/sites/%d/deploy", id), body)
+}
+
+// toolDelete refuses unless the caller proves intent by repeating the exact domain,
+// and re-checks it against the panel so a wrong id cannot delete another site.
+func toolDelete(s *Server, a map[string]any) (string, error) {
+	id, err := intArg(a, "site_id")
+	if err != nil {
+		return "", err
+	}
+	want := strings.ToLower(strArg(a, "confirm_domain"))
+	if want == "" {
+		return "", fmt.Errorf("confirm_domain gerekli: silinecek sitenin alan adını aynen yazın")
+	}
+	list, err := s.api("GET", "/sites", nil)
+	if err != nil {
+		return "", err
+	}
+	var sites []struct {
+		ID     int64  `json:"id"`
+		Domain string `json:"domain"`
+	}
+	if err := json.Unmarshal([]byte(list), &sites); err != nil {
+		return "", err
+	}
+	for _, st := range sites {
+		if st.ID == id {
+			if st.Domain != want {
+				return "", fmt.Errorf("confirm_domain (%s) site #%d ile eşleşmiyor (%s). Silinmedi", want, id, st.Domain)
+			}
+			return s.api("DELETE", fmt.Sprintf("/sites/%d", id), nil)
+		}
+	}
+	return "", fmt.Errorf("site #%d bulunamadı", id)
+}
+
+// api performs a request against the panel and returns the response body.
+func (s *Server) api(method, path string, body any) (string, error) {
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequest(method, strings.TrimRight(s.BaseURL, "/")+"/api/v1"+path, rd)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.Token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	c := s.Client
+	if c == nil {
+		c = &http.Client{Timeout: 20 * time.Minute}
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("panele ulaşılamadı: %w", err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode >= 400 {
+		var e struct{ Error string }
+		if json.Unmarshal(b, &e) == nil && e.Error != "" {
+			return "", fmt.Errorf("panel HTTP %d: %s", resp.StatusCode, e.Error)
+		}
+		return "", fmt.Errorf("panel HTTP %d", resp.StatusCode)
+	}
+	var pretty bytes.Buffer
+	if json.Indent(&pretty, b, "", "  ") == nil {
+		return pretty.String(), nil
+	}
+	return string(b), nil
+}
+
+// Handle processes one JSON-RPC message; it returns nil for notifications.
+func (s *Server) Handle(line []byte) []byte {
+	var req rpcReq
+	if err := json.Unmarshal(line, &req); err != nil {
+		return mustJSON(rpcResp{JSONRPC: "2.0", ID: json.RawMessage("null"), Error: &rpcErr{-32700, "parse error"}})
+	}
+	if len(req.ID) == 0 { // notification
+		return nil
+	}
+	reply := func(result any) []byte { return mustJSON(rpcResp{JSONRPC: "2.0", ID: req.ID, Result: result}) }
+	fail := func(code int, msg string) []byte {
+		return mustJSON(rpcResp{JSONRPC: "2.0", ID: req.ID, Error: &rpcErr{code, msg}})
+	}
+	switch req.Method {
+	case "initialize":
+		return reply(map[string]any{"protocolVersion": protocolVersion,
+			"capabilities": map[string]any{"tools": map[string]any{}},
+			"serverInfo":   map[string]any{"name": "bektos", "version": "0.1.0"}})
+	case "ping":
+		return reply(map[string]any{})
+	case "tools/list":
+		return reply(map[string]any{"tools": tools})
+	case "tools/call":
+		var p struct {
+			Name      string         `json:"name"`
+			Arguments map[string]any `json:"arguments"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return fail(-32602, "invalid params")
+		}
+		for _, t := range tools {
+			if t.Name == p.Name {
+				if p.Arguments == nil {
+					p.Arguments = map[string]any{}
+				}
+				text, err := t.handler(s, p.Arguments)
+				if err != nil {
+					return reply(map[string]any{"isError": true, "content": []any{map[string]any{"type": "text", "text": "Hata: " + err.Error()}}})
+				}
+				return reply(map[string]any{"content": []any{map[string]any{"type": "text", "text": text}}})
+			}
+		}
+		return fail(-32602, "bilinmeyen araç: "+p.Name)
+	}
+	return fail(-32601, "method not found")
+}
+
+func mustJSON(v any) []byte { b, _ := json.Marshal(v); return b }
+
+// Serve runs the stdio loop (one JSON message per line).
+func (s *Server) Serve(in io.Reader, out io.Writer) error {
+	sc := bufio.NewScanner(in)
+	sc.Buffer(make([]byte, 1<<20), 8<<20)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		if resp := s.Handle(line); resp != nil {
+			if _, err := out.Write(append(resp, '\n')); err != nil {
+				return err
+			}
+		}
+	}
+	return sc.Err()
+}

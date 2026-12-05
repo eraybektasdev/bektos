@@ -54,6 +54,7 @@ func New(st *store.Store, prov sites.Provisioner) *Server {
 }
 
 type ctxKey struct{}
+type scopeKey struct{}
 
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.DefaultCost)
 
@@ -72,10 +73,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/deploy", s.auth(http.HandlerFunc(s.deploySite)))
 	mux.Handle("GET /api/v1/sites/{id}/logs", s.auth(http.HandlerFunc(s.siteLogs)))
 	mux.Handle("GET /api/v1/vuln", s.auth(http.HandlerFunc(s.vulnStatus)))
-	mux.Handle("PUT /api/v1/vuln/key", s.auth(http.HandlerFunc(s.vulnSetKey)))
+	mux.Handle("PUT /api/v1/vuln/key", s.auth(s.sessionOnly(http.HandlerFunc(s.vulnSetKey))))
 	mux.Handle("POST /api/v1/vuln/update", s.auth(http.HandlerFunc(s.vulnUpdate)))
 	mux.Handle("POST /api/v1/sites/{id}/scan", s.auth(http.HandlerFunc(s.scanSite)))
 	mux.Handle("GET /api/v1/sites/{id}/scan", s.auth(http.HandlerFunc(s.lastScan)))
+	mux.Handle("GET /api/v1/tokens", s.auth(s.sessionOnly(http.HandlerFunc(s.listTokens))))
+	mux.Handle("POST /api/v1/tokens", s.auth(s.sessionOnly(http.HandlerFunc(s.createToken))))
+	mux.Handle("DELETE /api/v1/tokens/{id}", s.auth(s.sessionOnly(http.HandlerFunc(s.deleteToken))))
 	mux.Handle("GET /api/v1/audit", s.auth(http.HandlerFunc(s.listAudit)))
 	return secureHeaders(mux)
 }
@@ -95,7 +99,8 @@ func secureHeaders(next http.Handler) http.Handler {
 			writeErr(w, 415, "Content-Type application/json gerekli")
 			return
 		}
-		if r.Method == http.MethodDelete && r.Header.Get("X-Requested-With") == "" {
+		bearer := strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if r.Method == http.MethodDelete && !bearer && r.Header.Get("X-Requested-With") == "" {
 			writeErr(w, 403, "X-Requested-With başlığı gerekli")
 			return
 		}
@@ -140,8 +145,31 @@ func clientIP(r *http.Request) string {
 	return h
 }
 
+// auth accepts a browser session cookie or an API token ("Authorization: Bearer bk_...").
+// Read-only tokens may only read (and run scans); tokens can never manage tokens.
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
+			ip := clientIP(r)
+			if s.rateLimited(ip) {
+				writeErr(w, 429, "çok fazla deneme")
+				return
+			}
+			t, err := s.st.TokenByHash(hashToken(strings.TrimPrefix(h, "Bearer ")))
+			if err != nil {
+				s.recordFail(ip)
+				writeErr(w, 401, "token geçersiz")
+				return
+			}
+			if t.Scope == "read" && !readOnlyOK(r) {
+				writeErr(w, 403, "bu token salt okunur")
+				return
+			}
+			u := &store.User{Username: "token:" + t.Name, Role: t.Scope}
+			ctx := context.WithValue(r.Context(), ctxKey{}, u)
+			next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, scopeKey{}, "token")))
+			return
+		}
 		c, err := r.Cookie(cookieName)
 		if err != nil {
 			writeErr(w, 401, "oturum gerekli")
@@ -153,6 +181,24 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+	})
+}
+
+func readOnlyOK(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return true
+	}
+	return r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/scan")
+}
+
+// sessionOnly rejects API tokens: used for token management, passwords and secrets.
+func (s *Server) sessionOnly(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Context().Value(scopeKey{}) != nil {
+			writeErr(w, 403, "bu işlem için tarayıcı oturumu gerekli (token yetmez)")
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
