@@ -162,6 +162,13 @@ function Dashboard({ user, onLogout }) {
   const mlAddAlias = () => mlCall("Takma ad ekleniyor…", "/mail/aliases", "POST", mlAl, "Takma ad eklendi.").then(() => setMlAl({ ...mlAl, local: "", dest: "" }));
   const mlDelAlias = (a) => { const [l, d] = a.split("@"); return mlCall("Siliniyor…", "/mail/aliases/" + d + "/" + l, "DELETE"); };
   const mlWeb = (on) => mlCall(on ? "Webmail kuruluyor… (paketler inebilir)" : "Webmail kapatılıyor…", "/mail/webmail", on ? "POST" : "DELETE", on ? {} : undefined);
+  // apps (Docker app store)
+  const [ap, setAp] = useState(null);
+  const [apDom, setApDom] = useState({});
+  useEffect(() => { if (page === "apps") api("/apps").then(setAp).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const apCall = (label, path, method, body) => run(label, async () => { const r = await api(path, method, body); setAp(r); setOkMsg((r.steps || []).join(" · ")); });
+  const apInstall = (a) => apCall(a.name + " kuruluyor… (görüntü inebilir, birkaç dakika sürebilir)", "/apps", "POST", { app: a.slug, domain: (apDom[a.slug] || "").trim() }).then(() => setApDom({ ...apDom, [a.slug]: "" }));
+  const apRemove = (i) => { const purge = confirm(i.domain + " kaldırılıyor. Uygulamanın VERİLERİ de silinsin mi?\nTamam: verileri de sil (geri alınamaz)\nİptal: veriler saklansın"); return confirm(i.domain + " uygulaması kaldırılsın mı?") && apCall("Kaldırılıyor…", "/apps/" + i.id + (purge ? "?purge=1" : ""), "DELETE"); };
   const mlDns = (d) => run("DNS kayıtları yazılıyor…", async () => { const r = await api("/mail/dns", "POST", { domain: d }); setOkMsg(r.steps.join(" · ")); });
 
   // dns
@@ -265,6 +272,7 @@ function Dashboard({ user, onLogout }) {
     { id: "security", label: "Güvenlik", icon: I.Shield, group: "Yönetim" },
     { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Yönetim" },
     { id: "mail", label: "E-posta", icon: I.FileShield, group: "Yönetim" },
+    { id: "apps", label: "Uygulamalar", icon: I.LayoutGrid, group: "Yönetim" },
     { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Yönetim" },
     { id: "firewall", label: "Güvenlik duvarı", icon: I.FileShield, group: "Yönetim" },
     { id: "monitor", label: "İzleme", icon: I.Gauge, group: "Yönetim" },
@@ -397,6 +405,22 @@ function Dashboard({ user, onLogout }) {
             <div style={{ display: "flex", gap: 8, alignItems: "center" }}><span className="ig-strong" style={{ flex: 1 }}>{u.username}</span><Pill tone={u.role === "admin" ? "pos" : "neutral"}>{u.role === "admin" ? "yönetici" : u.role === "viewer" ? "izleyici" : "müşteri"}</Pill>{u.totp_enabled && <Pill>2FA</Pill>}{u.id !== me.id && <Btn disabled={!!busyMsg} onClick={() => usDel(u)}>Sil</Btn>}</div>
             {u.role === "client" && <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>{sites.map((s) => <label key={s.id} style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" disabled={!!busyMsg} checked={(u.sites || []).includes(s.id)} onChange={(e) => usSites(u, s.id, e.target.checked)} />{s.domain}</label>)}{sites.length === 0 && <Note>Site yok.</Note>}</div>}
           </div>)}
+        </Card>
+      </>}
+
+      {page === "apps" && <>
+        <PageHeader title="Uygulamalar" sub="Hazır uygulamaları kendi alan adınızda tek tıkla kurun. Her biri kendi Docker konteynerinde çalışır; yalnızca Caddy üzerinden (SSL ile) erişilir." />
+        {ap && !ap.docker_installed && <div className="bk-banner" data-tone="warn"><span>Docker bu sunucuda kurulu değil; ilk kurulumda otomatik indirilir (docker.io paketi).</span></div>}
+        {ap && ap.installed.length > 0 && <Card title="Kurulu uygulamalar">
+          {ap.installed.map((i) => <div className="ig-list-row" key={i.id}><div style={{ flex: 1 }}><span className="ig-strong">{(ap.catalog.find((c) => c.slug === i.app) || {}).name || i.app}</span> <a href={"https://" + i.domain} target="_blank" rel="noreferrer">{i.domain}</a></div>
+            <Pill tone={i.running ? "pos" : "neutral"}>{i.running ? "çalışıyor" : "durdu"}</Pill>
+            <Btn disabled={!!busyMsg} onClick={() => apCall(i.running ? "Durduruluyor…" : "Başlatılıyor…", "/apps/" + i.id + (i.running ? "/stop" : "/start"), "POST", {})}>{i.running ? "Durdur" : "Başlat"}</Btn>
+            <Btn disabled={!!busyMsg} onClick={() => apRemove(i)}>Kaldır</Btn></div>)}
+        </Card>}
+        <Card title="Mağaza" sub="Alan adı bu sunucunun IP adresine yönlenmiş olmalı; kurulum sırasında Caddy sertifikayı kendisi alır.">
+          {(ap?.catalog || []).map((a) => <div className="ig-list-row" key={a.slug}><div style={{ flex: 1 }}><span className="ig-strong">{a.name}</span><Note>{a.description}</Note></div>
+            <Txt v={apDom[a.slug] || ""} set={(v) => setApDom({ ...apDom, [a.slug]: v })} placeholder="uygulama.alan.com" />
+            <Btn kind="primary" disabled={!!busyMsg || !(apDom[a.slug] || "").trim()} onClick={() => apInstall(a)}>Kur</Btn></div>)}
         </Card>
       </>}
 

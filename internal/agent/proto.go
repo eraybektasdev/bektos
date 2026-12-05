@@ -34,6 +34,7 @@ type Request struct {
 	SFTPOp   *sites.SFTPOp     `json:"sftp,omitempty"`
 	CacheOp  *sites.CacheOp    `json:"cache,omitempty"`
 	ImportOp *sites.ImportOp   `json:"import,omitempty"`
+	AppOp    *sites.AppOp      `json:"app,omitempty"`
 	Slug     string            `json:"slug,omitempty"`
 }
 
@@ -49,6 +50,7 @@ type Response struct {
 	PHPRes    *sites.PHPResult      `json:"php_result,omitempty"`
 	FWRes     *sites.FirewallResult `json:"firewall_result,omitempty"`
 	CacheRes  *sites.CacheResult    `json:"cache_result,omitempty"`
+	AppRes    *sites.AppResult      `json:"app_result,omitempty"`
 	SFTPRes   *sites.SFTPResult     `json:"sftp_result,omitempty"`
 	SecRes    *sites.SecurityResult `json:"security_result,omitempty"`
 	MailRes   *sites.MailResult     `json:"mail_result,omitempty"`
@@ -175,6 +177,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: ir})
+	case "apps":
+		if req.AppOp == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		ar, err := p.Apps(*req.AppOp)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, AppRes: &ar})
 	case "cache":
 		if req.CacheOp == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -398,6 +411,14 @@ func (c Client) Import(domain string, op sites.ImportOp) (sites.Result, error) {
 		return sites.Result{}, err
 	}
 	return resp.Result, nil
+}
+
+func (c Client) Apps(op sites.AppOp) (sites.AppResult, error) {
+	resp, err := c.call(Request{Op: "apps", AppOp: &op})
+	if err != nil || resp.AppRes == nil {
+		return sites.AppResult{}, err
+	}
+	return *resp.AppRes, nil
 }
 
 func (c Client) Cache(domain string, op sites.CacheOp) (sites.CacheResult, error) {

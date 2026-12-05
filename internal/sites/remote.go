@@ -89,3 +89,7 @@ func (DryRun) Cache(domain string, op CacheOp) (CacheResult, error) { return Cac
 func (DryRun) Import(domain string, op ImportOp) (Result, error) {
 	return Result{Steps: []string{"arşiv açılır", "veritabanı ve dosyalar içe aktarılır", "adresler yeni alan adına çevrilir"}}, nil
 }
+
+func (DryRun) Apps(op AppOp) (AppResult, error) {
+	return AppResult{Catalog: AppCatalog(), Installed: []AppInst{}}, nil
+}
