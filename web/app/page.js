@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
+import { LangSwitch } from "./i18n";
 import { AppShell, PageHeader, Card, DataTable, Pill, Modal, Drawer, FieldRow, Switch, Icons as I } from "../components/ingot/shell/kit";
 
 async function api(path, method = "GET", body) {
@@ -772,7 +773,6 @@ export default function Home() {
     catch { try { const s = await api("/setup"); setState({ needsSetup: s.needs_setup }); } catch { setState({ needsSetup: false, offline: true }); } }
   }, []);
   useEffect(() => { check(); }, [check]);
-  if (state.loading) return null;
-  if (state.user) return <Dashboard user={state.user} onLogout={check} />;
-  return <Auth needsSetup={state.needsSetup} onDone={check} />;
+  const body = state.loading ? null : state.user ? <Dashboard user={state.user} onLogout={check} /> : <Auth needsSetup={state.needsSetup} onDone={check} />;
+  return <>{body}<LangSwitch /></>;
 }
