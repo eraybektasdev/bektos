@@ -58,7 +58,7 @@ ${PANEL_DOMAIN} {
 }
 CADDY
 fi
-systemctl enable --now caddy mariadb
+systemctl enable --now caddy mariadb $(systemctl list-unit-files --no-legend "php*-fpm.service" | awk "{print \$1}")
 systemctl reload caddy || systemctl restart caddy
 
 id bektos >/dev/null 2>&1 || useradd --system --home /var/lib/bektos --shell /usr/sbin/nologin bektos
