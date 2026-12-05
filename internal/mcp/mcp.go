@@ -226,6 +226,24 @@ var tools = []tool{
 	{"get_remote_backup_status", "Uzak (sunucu dışı, S3 uyumlu) yedek ayarının durumunu verir: açık mı, hangi kova, şifreli mi. Gizli anahtarlar asla döndürülmez. Ayarı yalnızca panel yöneticisi arayüzden değiştirebilir; list_backups uzaktaki kopyaları da (remote:true) gösterir ve restore_backup yalnızca uzakta kalan bir yedeği de geri yükleyebilir.",
 		obj(map[string]any{}),
 		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/remote", nil) }},
+	{"list_cron_jobs", "Bir sitenin zamanlı görevlerini (cron) listeler. Görev eklemek/silmek komut çalıştırdığı için yalnızca panel yöneticisi arayüzden yapabilir.",
+		obj(map[string]any{"site_id": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("GET", fmt.Sprintf("/sites/%d/cron", id), nil)
+		}},
+	{"get_cron_log", "Sitenin zamanlı görev çıktısının (cron.log) son kısmını verir.",
+		obj(map[string]any{"site_id": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("GET", fmt.Sprintf("/sites/%d/cron/log", id), nil)
+		}},
 	{"create_backup", "Sitenin yedeğini hemen alır (WordPress: dosyalar + veritabanı; Next.js/Node: kod, sürümler, .env). Mevcut siteyi değiştirmez.",
 		obj(map[string]any{"site_id": intg}, "site_id"),
 		func(s *Server, a map[string]any) (string, error) {

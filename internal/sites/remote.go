@@ -48,3 +48,10 @@ func (DryRun) Remote(op RemoteOp) (RemoteResult, error) {
 	}
 	return RemoteResult{}, fmt.Errorf("dry-run modunda uzak yedek kullanılamaz (-agent-socket verin)")
 }
+
+func (DryRun) Cron(domain string, op CronOp) (CronResult, error) {
+	if op.Op == "list" || op.Op == "log" {
+		return CronResult{Jobs: []CronJob{}}, nil
+	}
+	return CronResult{}, fmt.Errorf("dry-run modunda zamanlı görev kullanılamaz (-agent-socket verin)")
+}

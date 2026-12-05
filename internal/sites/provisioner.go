@@ -139,6 +139,7 @@ type Provisioner interface {
 	Backups(domain string) ([]BackupInfo, error) // newest first
 	Restore(domain, name string) (Result, error)
 	DeleteBackup(domain, name string) error
+	Cron(domain string, op CronOp) (CronResult, error)           // scheduled commands run as the site user
 	Remote(op RemoteOp) (RemoteResult, error)                    // off-server (S3-compatible) backup copies
 	Push(src, dst, what string) (Result, error)                  // staging → live: code | db | all; backs up the target first, rolls back on failure
 	Clone(src, dst, backup string, staging bool) (Result, error) // WordPress copy to a new domain (from live or a backup)

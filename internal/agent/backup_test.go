@@ -13,6 +13,7 @@ type bkHost struct {
 	app      bool
 	archives string // output of `ls -1` for the backup dir
 	listing  string // output of `tar -tzf`
+	statOut  string // output of `stat` (default 1234)
 }
 
 func (b *bkHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
@@ -41,6 +42,9 @@ func (b *bkHost) Run(ctx context.Context, stdin, name string, args ...string) (s
 		return "bektos-ok", nil
 	case name == "stat":
 		b.rec(c)
+		if b.statOut != "" {
+			return b.statOut, nil
+		}
 		return "1234", nil
 	}
 	return b.fakeHost.Run(ctx, stdin, name, args...)

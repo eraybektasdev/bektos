@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState, useCallback } from "react";
-import { AppShell, PageHeader, Card, DataTable, Pill, Modal, Drawer, FieldRow, Icons as I } from "../components/ingot/shell/kit";
+import { AppShell, PageHeader, Card, DataTable, Pill, Modal, Drawer, FieldRow, Switch, Icons as I } from "../components/ingot/shell/kit";
 
 async function api(path, method = "GET", body) {
   const res = await fetch("/api/v1" + path, {
@@ -53,6 +53,7 @@ function Dashboard({ user, onLogout }) {
   const [mk, setMk] = useState(false); const [f, setF] = useState({ domain: "", kind: "wordpress", email: "", repo: "", branch: "main", env: "" });
   const [bk, setBk] = useState(null); const [cl, setCl] = useState(null); const [pu, setPu] = useState(null); const [dbi, setDbi] = useState(null); const [fm, setFm] = useState(null); const [edit, setEdit] = useState(null); const [logs, setLogs] = useState(null); const [report, setReport] = useState(null);
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
+  const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
   const [rmf, setRmf] = useState({ endpoint: "", region: "", bucket: "", prefix: "", access_key: "", secret_key: "", passphrase: "", keep: 14 });
   const [sec, setSec] = useState(null); const [secCode, setSecCode] = useState(""); const [secPw, setSecPw] = useState(""); const [pw1, setPw1] = useState(""); const [pw2, setPw2] = useState(""); const [recov, setRecov] = useState(null);
   const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null);
@@ -85,6 +86,13 @@ function Dashboard({ user, onLogout }) {
   const restoreBackup = (b) => { const typed = prompt("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:"); if (typed === null) return;
     run("Geri yükleniyor…", async () => { const r = await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed }); setRes({ title: "Geri yüklendi", steps: r.steps }); await openBackups(bk.site); }); };
   const delBackup = (b) => { if (!confirm("Bu yedek silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); }); };
+
+  // cron
+  const crOpen = (s) => run("Görevler okunuyor…", async () => { setCrLog(null); setCr({ site: s, ...(await api("/sites/" + s.id + "/cron")) }); });
+  const crAdd = () => run("Görev ekleniyor…", async () => { const sch = crf.preset === "custom" ? crf.schedule : crf.preset; const r = await api("/sites/" + cr.site.id + "/cron", "POST", { schedule: sch, command: crf.command, label: crf.label }); setCr({ site: cr.site, ...r }); setCrf({ ...crf, command: "", label: "" }); });
+  const crDel = (j) => { if (!confirm("Bu görev silinsin mi?")) return; run("Siliniyor…", async () => { const r = await api("/sites/" + cr.site.id + "/cron/" + j.id, "DELETE"); setCr({ site: cr.site, ...r }); }); };
+  const crWP = (on) => run("WordPress cron ayarı değişiyor…", async () => { const r = await api("/sites/" + cr.site.id + "/cron/wp", "POST", { enabled: on }); setCr({ site: cr.site, ...r }); });
+  const crShowLog = () => run("Günlük okunuyor…", async () => { const r = await api("/sites/" + cr.site.id + "/cron/log"); setCrLog(r.log || "(boş)"); });
 
   // remote storage
   const rmSave = () => run("Bağlantı deneniyor…", async () => { setRm(await api("/remote", "PUT", { ...rmf, keep: Number(rmf.keep) || 14 })); setRmf({ ...rmf, secret_key: "", passphrase: "" }); setOkMsg("Bağlantı denendi ve ayarlar kaydedildi."); });
@@ -151,6 +159,7 @@ function Dashboard({ user, onLogout }) {
     { label: "Güvenlik taraması", icon: I.Bug, onClick: () => scan(s), hidden: !wp(s) },
     { label: "Yeniden yayınla", icon: I.Play, onClick: () => deploy(s), hidden: wp(s) || s.kind === "static" },
     { label: "Günlük", icon: I.FileText, onClick: () => showLogs(s), hidden: wp(s) || s.kind === "static" },
+    { label: "Zamanlı görevler", icon: I.Clock, onClick: () => crOpen(s), hidden: s.kind === "static" },
     { label: "Sil", icon: I.Trash, onClick: () => del(s), danger: true },
   ];
 
@@ -310,6 +319,24 @@ function Dashboard({ user, onLogout }) {
         {bk.list.length === 0 && <Note>Henüz yedek yok.</Note>}
         {bk.list.map((b) => (<div className="ig-list-row" key={b.name} style={{ flexWrap: "wrap" }}><div style={{ flex: 1, minWidth: 180 }}><span className="ig-strong">{dt(b.created_at)}</span><div style={{ display: "flex", gap: 6, marginTop: 4 }}><Pill>{fmtSize(b.size)}</Pill>{b.local && <Pill tone="info">sunucuda</Pill>}{b.remote && <Pill tone="pos">uzakta</Pill>}</div></div>
           <Btn disabled={!!busyMsg} onClick={() => restoreBackup(b)}>{b.local ? "Geri yükle" : "Uzaktan geri yükle"}</Btn><Btn kind="danger" disabled={!!busyMsg} onClick={() => delBackup(b)}>Sil</Btn></div>))}
+      </Drawer>}
+
+      {cr && <Drawer title={"Zamanlı görevler: " + cr.site.domain} sub="Komutlar yalnızca bu sitenin kendi kullanıcısıyla, site klasöründe çalışır. Çıktı cron.log dosyasına yazılır." onClose={() => setCr(null)}
+        footer={<Btn onClick={crShowLog}>Çıktıyı göster</Btn>}>
+        {cr.site.kind === "wordpress" && <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">WordPress'in kendi zamanlayıcısı yerine gerçek cron</span>
+          <Note>WordPress görevleri normalde sayfa ziyaretiyle tetikler: trafik azsa gecikir, çoksa yük bindirir. Açınca 5 dakikada bir sunucu cron'u çalıştırır.</Note></div>
+          <Switch on={cr.wpcron} onChange={crWP} label="Gerçek cron" /></div>}
+        {cr.jobs.length === 0 && <Note>Henüz zamanlı görev yok.</Note>}
+        {cr.jobs.map((j) => (<div className="ig-list-row" key={j.id}><div style={{ flex: 1, minWidth: 0 }}>{j.label && <div className="ig-strong">{j.label}</div>}<Pill>{j.schedule}</Pill><div style={{ marginTop: 4 }}><code>{j.command}</code></div></div>
+          {j.id !== "wpcron" && <Btn kind="danger" disabled={!!busyMsg} onClick={() => crDel(j)}>Sil</Btn>}</div>))}
+        <div className="bk-stack" style={{ paddingTop: 6 }}><span className="ig-strong">Yeni görev</span>
+          <Field label="Ne zaman?"><select className="ig-field" value={crf.preset} onChange={(e) => setCrf({ ...crf, preset: e.target.value })}>
+            <option value="*/5 * * * *">Her 5 dakikada</option><option value="0 * * * *">Her saat başı</option><option value="0 3 * * *">Her gün 03:00</option><option value="0 3 * * 0">Her pazar 03:00</option><option value="custom">Özel…</option></select></Field>
+          {crf.preset === "custom" && <Field label="Zamanlama (dakika saat gün ay haftanın-günü)"><Txt v={crf.schedule} set={(v) => setCrf({ ...crf, schedule: v })} placeholder="*/10 * * * *" /></Field>}
+          <Field label="Komut"><Txt v={crf.command} set={(v) => setCrf({ ...crf, command: v })} placeholder={cr.site.kind === "wordpress" ? "wp post list --post_status=draft" : "node scripts/temizle.js"} /></Field>
+          <Field label="Etiket (isteğe bağlı)"><Txt v={crf.label} set={(v) => setCrf({ ...crf, label: v })} /></Field>
+          <div><Btn kind="primary" disabled={!!busyMsg || !crf.command || (crf.preset === "custom" && !crf.schedule)} onClick={crAdd}>Görevi ekle</Btn></div></div>
+        {crLog !== null && <pre className="bk-pre">{crLog}</pre>}
       </Drawer>}
 
       {dbi && <Drawer title={"Veritabanı: " + dbi.site.domain} sub={"Toplam " + fmtSize(dbi.info.size_kb * 1024) + " · " + dbi.info.tables.length + " tablo · " + dbi.info.name + ". Ham SQL çalıştırma bilerek yok."} onClose={() => setDbi(null)}

@@ -26,6 +26,7 @@ type Request struct {
 	Staging bool            `json:"staging,omitempty"` // clone: noindex + password
 	File    *sites.FileOp   `json:"file,omitempty"`
 	Remote  *sites.RemoteOp `json:"remote,omitempty"`
+	Cron    *sites.CronOp   `json:"cron,omitempty"`
 	Slug    string          `json:"slug,omitempty"`
 }
 
@@ -37,6 +38,7 @@ type Response struct {
 	Info      *sites.WPInfo       `json:"info,omitempty"`
 	DB        *sites.DBResult     `json:"db,omitempty"`
 	RemoteRes *sites.RemoteResult `json:"remote_result,omitempty"`
+	CronRes   *sites.CronResult   `json:"cron_result,omitempty"`
 	Files     *sites.FileResult   `json:"files,omitempty"`
 	Backup    *sites.BackupInfo   `json:"backup,omitempty"`
 	Backups   []sites.BackupInfo  `json:"backups,omitempty"`
@@ -137,6 +139,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: res})
+	case "cron":
+		if req.Cron == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		cr, err := p.Cron(req.Domain, *req.Cron)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, CronRes: &cr})
 	case "remote":
 		if req.Remote == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -271,6 +284,14 @@ func (c Client) Backups(domain string) ([]sites.BackupInfo, error) {
 func (c Client) Restore(domain, name string) (sites.Result, error) {
 	resp, err := c.call(Request{Op: "restore", Domain: domain, Name: name})
 	return resp.Result, err
+}
+
+func (c Client) Cron(domain string, op sites.CronOp) (sites.CronResult, error) {
+	resp, err := c.call(Request{Op: "cron", Domain: domain, Cron: &op})
+	if err != nil || resp.CronRes == nil {
+		return sites.CronResult{}, err
+	}
+	return *resp.CronRes, nil
 }
 
 func (c Client) Remote(op sites.RemoteOp) (sites.RemoteResult, error) {

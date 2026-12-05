@@ -18,7 +18,7 @@ for b in paneld panel-agent; do [ -x "$BINDIR/$b" ] || { echo "Bulunamadı: $BIN
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y curl acl mariadb-server php-cli php-fpm php-mysql php-curl php-gd php-mbstring php-xml php-zip php-intl php-imagick \
+apt-get install -y curl acl cron mariadb-server php-cli php-fpm php-mysql php-curl php-gd php-mbstring php-xml php-zip php-intl php-imagick \
   debian-keyring debian-archive-keyring apt-transport-https gpg
 if ! command -v caddy >/dev/null; then
   curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg

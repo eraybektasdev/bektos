@@ -222,6 +222,8 @@ func (l *Linux) Deprovision(domain string) error {
 	keep(l.H.Remove("/etc/systemd/system/" + unit))
 	_, _ = l.H.Run(ctx, "", "systemctl", "daemon-reload")
 	keep(l.H.Remove(caddyDir + "/" + domain + ".caddy"))
+	keep(l.H.Remove(cronDir + "/bektos-" + id))
+	keep(l.H.Remove(cronState + "/" + domain + ".json"))
 	_, _ = l.H.Run(ctx, "", "systemctl", "reload", "caddy")
 	if ver, e := l.H.Run(ctx, "", "php", "-r", `echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;`); e == nil && validPHPVer(ver) {
 		keep(l.H.Remove("/etc/php/" + ver + "/fpm/pool.d/" + id + ".conf"))
