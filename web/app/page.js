@@ -62,7 +62,7 @@ function Auth({ needsSetup, onDone }) {
 }
 
 function Dashboard({ user, onLogout }) {
-  const [page, setPage] = useState("sites");
+  const [page, setPage] = useState(user.role === "client" ? "sites" : "home");
   const [sites, setSites] = useState([]); const [vs, setVs] = useState(null); const [tokens, setTokens] = useState([]); const [rm, setRm] = useState(null); const [me, setMe] = useState(user);
   const [err, setErr] = useState(""); const [okMsg, setOkMsg] = useState(""); const [busyMsg, setBusyMsg] = useState("");
   const [res, setRes] = useState(null); // {title, steps, creds}
@@ -173,6 +173,9 @@ function Dashboard({ user, onLogout }) {
   const asClear = () => confirm("Asistan ayarları ve API anahtarı silinsin mi?") && run("Siliniyor…", async () => { await api("/assistant", "DELETE"); setAs({ configured: false }); setChat([]); });
   const asSend = () => { const q = chatIn.trim(); if (!q) return; const next = [...chat, { role: "user", content: q }]; setChat(next); setChatIn("");
     run("Asistan düşünüyor… (sunucuyu inceliyor olabilir)", async () => { try { const r = await api("/assistant/chat", "POST", { messages: next.map(({ role, content }) => ({ role, content })) }); setChat([...next, { role: "assistant", content: r.reply || "(boş yanıt)", tools: r.tools }]); } catch (e) { setChat([...next, { role: "assistant", content: "Hata: " + e.message, tools: [] }]); } }); };
+  // home overview + audit log
+  const [hm, setHm] = useState(null); const [auditQ, setAuditQ] = useState(""); const [auditFail, setAuditFail] = useState(false);
+  useEffect(() => { if (page === "home" || page === "audit") { const g = (p) => api(p).catch(() => null); Promise.all([g("/ssl"), g("/updates"), g("/audit")]).then(([ssl, upd, audit]) => setHm({ ssl, upd, audit })); } }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   // server: OS security updates + certificates
   const [su, setSu] = useState(null); const [ssl, setSsl] = useState(null);
   useEffect(() => { if (page === "server") { api("/updates").then(setSu).catch(() => {}); api("/ssl").then(setSsl).catch(() => {}); } }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -293,6 +296,7 @@ function Dashboard({ user, onLogout }) {
   const delToken = (t) => { if (!confirm(t.name + " token'ı iptal edilsin mi?")) return; run("İptal ediliyor…", async () => { await api("/tokens/" + t.id, "DELETE"); loadTokens(); }); };
 
   const nav0 = [
+    { id: "home", label: "Anasayfa", icon: I.LayoutGrid, group: "Yönetim" },
     { id: "sites", label: "Siteler", icon: I.Server, badge: sites.length, group: "Yönetim" },
     { id: "security", label: "Güvenlik", icon: I.Shield, group: "Yönetim" },
     { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Yönetim" },
@@ -303,6 +307,7 @@ function Dashboard({ user, onLogout }) {
     { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Yönetim" },
     { id: "firewall", label: "Güvenlik duvarı", icon: I.FileShield, group: "Yönetim" },
     { id: "monitor", label: "İzleme", icon: I.Gauge, group: "Yönetim" },
+    { id: "audit", label: "Denetim kaydı", icon: I.FileText, group: "Yönetim" },
     { id: "users", label: "Kullanıcılar", icon: I.Shield, group: "Yönetim" },
   ];
   // clients see only their sites; viewers everything but user management; admins everything
@@ -457,6 +462,47 @@ function Dashboard({ user, onLogout }) {
             <Note>Asistan yanılabilir; önemli bir işlem yapmadan önce söylediklerini panelde kontrol edin.</Note>
           </div>
         </Card>}
+      </>}
+
+      {page === "home" && (() => {
+        const L = mon?.latest; const mp = L ? pct(L.mem_used, L.mem_total) : 0; const dp = L ? pct(L.disk_used, L.disk_total) : 0;
+        const secN = hm?.upd ? hm.upd.pending.filter((p) => p.security).length : 0;
+        const certBad = (hm?.ssl || []).filter((c) => c.status === "expired" || c.status === "expiring" && !String(c.issuer || "").includes("Local"));
+        const checks = [
+          ...(L ? [{ ok: dp < 85, bad: dp >= 95, label: "Disk doluluğu %" + dp.toFixed(0), pen: dp >= 95 ? 30 : 10 }, { ok: mp < 85, bad: mp >= 92, label: "Bellek kullanımı %" + mp.toFixed(0), pen: mp >= 92 ? 25 : 10 }] : []),
+          ...(hm?.upd ? [{ ok: secN === 0, bad: secN > 10, label: secN === 0 ? "Bekleyen güvenlik güncellemesi yok" : secN + " güvenlik güncellemesi bekliyor", pen: secN > 10 ? 25 : 15 }] : []),
+          ...(hm?.ssl ? [{ ok: certBad.length === 0, bad: certBad.some((c) => c.status === "expired"), label: certBad.length === 0 ? "SSL sertifikaları geçerli" : certBad.length + " sertifika sorunlu", pen: certBad.some((c) => c.status === "expired") ? 25 : 10 }] : []),
+          ...((mon?.alerts || []).map((a) => ({ ok: false, bad: a.level === "crit", label: a.message, pen: 5 }))),
+        ];
+        const score = Math.max(0, 100 - checks.filter((c) => !c.ok).reduce((n, c) => n + c.pen, 0));
+        const kpi = (t, v, sub) => <Card title={t}><div style={{ fontSize: 28, fontWeight: 600 }}>{v}</div>{sub && <Note>{sub}</Note>}</Card>;
+        return <>
+          <PageHeader title={"İyi günler, " + me.username} sub="Sunucunuzun ve sitelerinizin genel durumu." />
+          <div className="bk-form">
+            {kpi("Siteler", sites.length, sites.filter((x) => x.status === "active").length + " etkin")}
+            {kpi("İşlemci", L ? "%" + L.cpu.toFixed(0) : "–", L ? "Yük " + L.load1.toFixed(2) : "ölçüm yok")}
+            {kpi("Bellek", L ? "%" + mp.toFixed(0) : "–", L ? gb(L.mem_used) + " / " + gb(L.mem_total) : "")}
+            {kpi("Disk", L ? "%" + dp.toFixed(0) : "–", L ? gb(L.disk_used) + " / " + gb(L.disk_total) : "")}
+          </div>
+          <Card title="Sağlık" sub="Panelin kendi kontrollerinden hesaplanır; bir güvenlik garantisi değildir." action={<Pill tone={score >= 85 ? "pos" : score >= 60 ? "warn" : "neg"}>{score}/100</Pill>}>
+            {checks.length === 0 && <Note>Veri toplanıyor…</Note>}
+            {checks.map((c, i) => <div className="ig-list-row" key={i}><span style={{ flex: 1 }}>{c.label}</span><Pill tone={c.ok ? "pos" : c.bad ? "neg" : "warn"}>{c.ok ? "iyi" : c.bad ? "kritik" : "dikkat"}</Pill></div>)}
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}><Btn onClick={() => setPage("server")}>Sunucu</Btn><Btn onClick={() => setPage("monitor")}>İzleme</Btn><Btn onClick={() => setPage("security")}>Güvenlik</Btn></div>
+          </Card>
+          {L && mon.samples.length > 1 && <Card title="Son kaynak kullanımı" sub="İşlemci %"><Chart points={mon.samples.map((x) => x.cpu)} max={100} label="İşlemci kullanımı" /></Card>}
+          <Card title="Son işlemler" action={<Btn onClick={() => setPage("audit")}>Tümü</Btn>}>
+            {(hm?.audit || []).slice(0, 6).map((a) => <div className="ig-list-row" key={a.id}><span style={{ flex: 1 }}><span className="ig-strong">{a.actor}</span> · {a.action} <Note>{a.detail}</Note></span><span>{new Date(a.at).toLocaleString()}</span></div>)}
+            {hm?.audit && hm.audit.length === 0 && <Note>Kayıt yok.</Note>}
+          </Card>
+        </>; })()}
+
+      {page === "audit" && <>
+        <PageHeader title="Denetim kaydı" sub="Kim, ne zaman, neyi değiştirdi. Son 100 kayıt." />
+        <Card title="Kayıtlar">
+          <div style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "center" }}><Txt v={auditQ} set={setAuditQ} placeholder="Ara: kullanıcı, işlem, alan adı…" /><label style={{ display: "flex", gap: 6, alignItems: "center", whiteSpace: "nowrap" }}><input type="checkbox" checked={auditFail} onChange={(e) => setAuditFail(e.target.checked)} />Yalnızca başarısızlar</label></div>
+          {(hm?.audit || []).filter((a) => (!auditFail || a.action.endsWith(".failed")) && (a.actor + " " + a.action + " " + a.detail).toLowerCase().includes(auditQ.toLowerCase())).map((a) => <div className="ig-list-row" key={a.id}><span style={{ flex: 1 }}><span className="ig-strong">{a.actor}</span> · <code>{a.action}</code> <Note>{a.detail}</Note></span><Pill tone={a.action.endsWith(".failed") ? "neg" : "pos"}>{a.action.endsWith(".failed") ? "başarısız" : "tamam"}</Pill><span>{new Date(a.at).toLocaleString()}</span></div>)}
+          {hm?.audit && hm.audit.length === 0 && <Note>Kayıt yok.</Note>}
+        </Card>
       </>}
 
       {page === "server" && <>
