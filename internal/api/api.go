@@ -137,6 +137,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/security/waf", s.auth(s.sessionOnly(http.HandlerFunc(s.secWAF))))
 	mux.Handle("POST /api/v1/sites/{id}/malware-scan", s.auth(http.HandlerFunc(s.malwareScan)))
 	mux.Handle("POST /api/v1/sites/{id}/quarantine", s.auth(s.sessionOnly(http.HandlerFunc(s.quarantineFile))))
+	mux.Handle("POST /api/v1/sites/{id}/core-repair", s.auth(s.sessionOnly(http.HandlerFunc(s.coreRepair))))
 	mux.Handle("GET /api/v1/users", s.auth(s.sessionOnly(http.HandlerFunc(s.listUsers))))
 	mux.Handle("POST /api/v1/users", s.auth(s.sessionOnly(http.HandlerFunc(s.createUser))))
 	mux.Handle("PUT /api/v1/users/{uid}/sites", s.auth(s.sessionOnly(http.HandlerFunc(s.setUserSites))))

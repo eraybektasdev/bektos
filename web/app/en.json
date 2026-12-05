@@ -565,5 +565,7 @@
  "Tüm servisler çalışıyor": "All services are running",
  "Bir sitenin sunucuyu tek başına tüketmesini önleyin. Boş bırakılan alan değişmez.": "Stop one site from consuming the whole server. Empty fields stay unchanged.",
  "Limitler uygulandı.": "Limits applied.",
- "Çok düşük bir değer siteyi yavaşlatır ya da hata verdirir. PHP ayarı doğrulanır, hata olursa geri alınır.": "A very low value slows the site or makes it fail. The PHP change is validated and rolled back on error."
+ "Çok düşük bir değer siteyi yavaşlatır ya da hata verdirir. PHP ayarı doğrulanır, hata olursa geri alınır.": "A very low value slows the site or makes it fail. The PHP change is validated and rolled back on error.",
+ "ad (info) ya da * = tümünü yakala": "name (info) or * = catch-all",
+ "Çekirdeği onar (yeniden indir)": "Repair core (re-download)"
 }

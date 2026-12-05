@@ -36,7 +36,7 @@ func resourceOf(path string) string {
 				return "database"
 			case "backups":
 				return "backups"
-			case "scan", "malware-scan", "quarantine":
+			case "scan", "malware-scan", "quarantine", "core-repair":
 				return "security"
 			}
 		}

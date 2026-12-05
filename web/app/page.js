@@ -117,6 +117,7 @@ function Dashboard({ user, onLogout }) {
   useEffect(() => { if (page === "security") api("/security").then(setWaf).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   const wafSet = (on) => run("İstek filtresi ayarlanıyor…", async () => { const r = await api("/security/waf", "POST", { enabled: on }); setWaf(r); setOkMsg(r.steps.join(" · ")); });
   const malScan = (s) => run(s.domain + " taranıyor… (büyük sitelerde birkaç dakika sürebilir)", async () => { const r = await api("/sites/" + s.id + "/malware-scan", "POST", {}); setMal({ ...r, domain: s.domain, id: s.id }); });
+  const coreFix = () => confirm("WordPress çekirdek dosyaları resmi sürümle yeniden indirilsin mi?\n\nwp-content ve wp-config.php'ye dokunulmaz. Çekirdekte olmaması gereken dosyalar silinmez, karantinaya alınır. Önce yedek almanız önerilir.") && run("Çekirdek onarılıyor…", async () => { const r = await api("/sites/" + mal.id + "/core-repair", "POST", {}); setOkMsg((r.steps || []).join(" · ")); setMal({ ...mal, core_modified: r.core_modified || [], core_checked: r.core_checked }); });
   const quar = (f) => confirm(f + " dosyası karantinaya alınsın mı?\n\nDosya siteden kaldırılır ve sunucuda yalnızca yönetici erişimli bir klasöre taşınır. WordPress çekirdek dosyası ise site bozulabilir; önce yedek almanız önerilir.") && run("Karantinaya alınıyor…", async () => { const r = await api("/sites/" + mal.id + "/quarantine", "POST", { path: f }); setOkMsg(r.steps.join(" · ")); setMal({ ...mal, findings: mal.findings.filter((x) => x.file !== f), core_modified: mal.core_modified.filter((x) => x !== f) }); });
 
   // import (cPanel / generic archive)
@@ -390,6 +391,7 @@ function Dashboard({ user, onLogout }) {
           {mal.truncated && <Note>Çok fazla bulgu var; ilk 200'ü gösteriliyor.</Note>}
           {mal.findings.map((f, i) => <div className="ig-list-row" key={"f" + i} style={{ alignItems: "flex-start" }}><div style={{ flex: 1, minWidth: 0 }}><code style={{ wordBreak: "break-all" }}>{f.file}{f.line ? ":" + f.line : ""}</code> <Pill tone={f.severity === "medium" ? "warn" : "neg"}>{f.rule}</Pill>{f.snippet && <Note>{f.snippet}</Note>}</div><Btn disabled={!!busyMsg} onClick={() => quar(f.file)}>Karantinaya al</Btn></div>)}
           {mal.core_modified.map((f) => <div className="ig-list-row" key={"c" + f}><div style={{ flex: 1 }}><code>{f}</code> <Pill tone="neg">çekirdek dosyası değişmiş ya da fazladan</Pill></div><Btn disabled={!!busyMsg} onClick={() => quar(f)}>Karantinaya al</Btn></div>)}
+          {mal.core_modified.length > 0 && <div style={{ marginTop: 8 }}><Btn kind="primary" disabled={!!busyMsg} onClick={coreFix}>Çekirdeği onar (yeniden indir)</Btn></div>}
         </Card>}
         <Card title="Site taraması" sub="WordPress sitelerinin çekirdek, eklenti ve temalarını zafiyet veritabanıyla karşılaştırır.">
           {sites.filter(wp).length === 0 && <Note>Taranacak WordPress sitesi yok.</Note>}
@@ -595,7 +597,7 @@ function Dashboard({ user, onLogout }) {
             <Card title="Takma ad ekle" sub="info@alan.com gibi bir adrese gelen postayı başka bir adrese yönlendirir.">
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <select className="ig-field" style={{ width: 200 }} value={mlAl.domain || ml.domains[0].name} onChange={(e) => setMlAl({ ...mlAl, domain: e.target.value })}>{ml.domains.map((d) => <option key={d.name}>{d.name}</option>)}</select>
-                <div style={{ flex: "1 1 140px" }}><Txt v={mlAl.local} set={(v) => setMlAl({ ...mlAl, local: v })} placeholder="ad (info)" /></div>
+                <div style={{ flex: "1 1 140px" }}><Txt v={mlAl.local} set={(v) => setMlAl({ ...mlAl, local: v })} placeholder="ad (info) ya da * = tümünü yakala" /></div>
                 <div style={{ flex: "1 1 200px" }}><Txt v={mlAl.dest} set={(v) => setMlAl({ ...mlAl, dest: v })} placeholder="hedef adres" /></div>
                 <Btn kind="primary" disabled={!!busyMsg || !mlAl.local.trim() || !mlAl.dest.trim()} onClick={() => { if (!mlAl.domain) mlAl.domain = ml.domains[0].name; mlAddAlias(); }}>Ekle</Btn></div>
             </Card>

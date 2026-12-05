@@ -170,7 +170,7 @@ func (l *Linux) Security(domain string, op sites.SecurityOp) (res sites.Security
 		return res, nil
 	case "waf":
 		return res, l.setWAF(ctx, op.Enabled, add)
-	case "scan", "quarantine":
+	case "scan", "quarantine", "core_repair":
 	default:
 		return res, fmt.Errorf("bilinmeyen işlem")
 	}
@@ -191,6 +191,12 @@ func (l *Linux) Security(domain string, op sites.SecurityOp) (res sites.Security
 	}
 	if op.Op == "quarantine" {
 		return res, l.quarantine(ctx, domain, root, op.Path, add)
+	}
+	if op.Op == "core_repair" {
+		if kind != "wordpress" {
+			return res, fmt.Errorf("çekirdek onarımı yalnızca WordPress siteleri için")
+		}
+		return res, l.repairWPCore(ctx, domain, root, &res, add)
 	}
 	l.scanFiles(ctx, root, &res)
 	if kind == "wordpress" {
@@ -258,6 +264,67 @@ func (l *Linux) scanWPCore(ctx context.Context, id, root string, res *sites.Secu
 			}
 		}
 	}
+}
+
+var (
+	wpVersionRe = regexp.MustCompile(`^[0-9]+(\.[0-9]+){1,3}$`)
+	wpLocaleRe  = regexp.MustCompile(`^[a-z]{2,3}(_[A-Z]{2})?(_[a-z0-9]+)?$`)
+)
+
+// repairWPCore re-downloads the installed WordPress release over the core files (wp-content and
+// wp-config.php are never touched) and moves stray files out of core folders into quarantine.
+func (l *Linux) repairWPCore(ctx context.Context, domain, root string, res *sites.SecurityResult, add func(string)) error {
+	id := ident(domain)
+	wp := func(args ...string) (string, error) {
+		a := append([]string{"-u", id, "--", "wp", "--path=" + root, "--skip-plugins", "--skip-themes"}, args...)
+		return l.H.Run(ctx, "", "runuser", a...)
+	}
+	ver, err := wp("core", "version")
+	ver = strings.TrimSpace(ver)
+	if err != nil || !wpVersionRe.MatchString(ver) {
+		return fmt.Errorf("WordPress sürümü okunamadı")
+	}
+	loc, _ := wp("eval", "echo get_locale();")
+	loc = strings.TrimSpace(loc)
+	if !wpLocaleRe.MatchString(loc) {
+		loc = "en_US"
+	}
+	l.scanWPCore(ctx, id, root, res)
+	before := append([]string(nil), res.CoreModified...)
+	if !res.CoreChecked {
+		return fmt.Errorf("sağlama toplamları alınamadı (sunucunun internet erişimi var mı?)")
+	}
+	if len(before) == 0 {
+		add("çekirdek dosyaları zaten resmi sürümle aynı")
+		return nil
+	}
+	if _, err = wp("core", "download", "--force", "--skip-content", "--version="+ver, "--locale="+loc); err != nil {
+		return fmt.Errorf("çekirdek indirilemedi: %v", err)
+	}
+	add("WordPress " + ver + " çekirdek dosyaları yeniden indirildi (wp-content ve wp-config.php'ye dokunulmadı)")
+	// files that do not belong to the release: quarantine (reversible) instead of deleting
+	moved := 0
+	res.CoreModified = nil
+	l.scanWPCore(ctx, id, root, res)
+	for _, f := range res.CoreModified {
+		if strings.HasPrefix(f, "wp-content/") {
+			continue
+		}
+		if l.quarantine(ctx, domain, root, f, func(string) {}) == nil {
+			moved++
+		}
+	}
+	if moved > 0 {
+		add(fmt.Sprintf("%d yabancı dosya karantinaya alındı", moved))
+	}
+	res.CoreModified = nil
+	l.scanWPCore(ctx, id, root, res)
+	if len(res.CoreModified) > 0 {
+		add(fmt.Sprintf("uyarı: %d dosya hâlâ resmi sürümle uyuşmuyor", len(res.CoreModified)))
+	} else {
+		add("doğrulama temiz")
+	}
+	return nil
 }
 
 func (l *Linux) scanClam(ctx context.Context, root string, res *sites.SecurityResult) {

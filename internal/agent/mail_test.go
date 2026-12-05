@@ -136,6 +136,20 @@ func TestMailSetupAndBoxes(t *testing.T) {
 	if !strings.Contains(h.files["/etc/postfix/bektos_valias"], "info@ornek.com ali@ornek.com") {
 		t.Fatal("alias haritası")
 	}
+	// catch-all: written as @domain, and existing mailboxes are pinned to themselves so they keep their mail
+	if _, err = l.Mail(sites.MailOp{Op: "alias_add", Domain: "ornek.com", Local: "*", Dest: "ali@ornek.com"}); err != nil {
+		t.Fatal(err)
+	}
+	va := h.files["/etc/postfix/bektos_valias"]
+	if !strings.Contains(va, "ali@ornek.com ali@ornek.com\n") || !strings.Contains(va, "@ornek.com ali@ornek.com\n") {
+		t.Fatalf("catch-all haritası:\n%s", va)
+	}
+	if strings.Index(va, "ali@ornek.com ali@ornek.com") > strings.Index(va, "\n@ornek.com") {
+		t.Fatal("kutu satırı catch-all'dan önce olmalı")
+	}
+	if _, err = l.Mail(sites.MailOp{Op: "alias_del", Domain: "ornek.com", Local: "*"}); err != nil || strings.Contains(h.files["/etc/postfix/bektos_valias"], "@ornek.com ali@ornek.com\n@") {
+		t.Fatal(err)
+	}
 	// password change, delete (state is re-read from disk each time)
 	if _, err := l.Mail(sites.MailOp{Op: "box_pass", Domain: "ornek.com", Local: "ali", Password: "baska-bir-parola-456"}); err != nil {
 		t.Fatal(err)

@@ -209,7 +209,10 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 		if d == nil {
 			return res, fmt.Errorf("alan adı bulunamadı")
 		}
-		if err = sites.ValidMailLocal(op.Local); err != nil {
+		if op.Local != "*" { // "*" = catch-all: mail to any address without a mailbox or alias
+			err = sites.ValidMailLocal(op.Local)
+		}
+		if err != nil {
 			return res, err
 		}
 		if err = sites.ValidMailDest(op.Dest); err != nil {
@@ -340,7 +343,22 @@ func (l *Linux) mailRender(ctx context.Context, st mState) error {
 			fmt.Fprintf(&vm, "%s@%s %s/%s/\n", b.Local, d.Name, d.Name, b.Local)
 			fmt.Fprintf(&users, "%s@%s:{BLF-CRYPT}%s\n", b.Local, d.Name, b.Hash)
 		}
+		catchAll := false
 		for _, a := range d.Aliases {
+			if a.Local == "*" {
+				catchAll = true
+			}
+		}
+		if catchAll { // a domain-wide alias would otherwise swallow real mailboxes: pin each to itself first
+			for _, bx := range d.Boxes {
+				fmt.Fprintf(&va, "%[1]s@%[2]s %[1]s@%[2]s\n", bx.Local, d.Name)
+			}
+		}
+		for _, a := range d.Aliases {
+			if a.Local == "*" {
+				fmt.Fprintf(&va, "@%s %s\n", d.Name, a.Dest)
+				continue
+			}
 			fmt.Fprintf(&va, "%s@%s %s\n", a.Local, d.Name, a.Dest)
 		}
 		fmt.Fprintf(&kt, "%[2]s._domainkey.%[1]s %[1]s:%[2]s:%[3]s/keys/%[1]s/%[2]s.private\n", d.Name, dkimSelector, dkimDir)
