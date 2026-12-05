@@ -540,5 +540,19 @@
  "başarısız": "failed",
  "tamam": "ok",
  "etkin": "active",
- "Yük": "Load"
+ "Yük": "Load",
+ "Özel (ayrıntılı izinler)": "Custom (detailed permissions)",
+ "Her kaynak için izin seçin. Kullanıcılar, token'lar, parola ve 2FA hiçbir özel token'la erişilemez.": "Choose a permission for each resource. Users, tokens, password and 2FA can never be reached with a custom token.",
+ "Siteler (oluşturma, yayın, PHP, cron, önbellek…)": "Sites (create, deploy, PHP, cron, cache…)",
+ "Dosyalar": "Files",
+ "Veritabanı": "Database",
+ "Yedekler": "Backups",
+ "Güvenlik taramaları": "Security scans",
+ "Sunucu (izleme, güncellemeler, SSL, denetim kaydı)": "Server (monitoring, updates, SSL, audit log)",
+ "Yok": "None",
+ "Okuma": "Read",
+ "Okuma + yazma": "Read + write",
+ "özel": "custom",
+ "okuma": "read",
+ "yazma": "write"
 }

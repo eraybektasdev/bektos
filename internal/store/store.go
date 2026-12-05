@@ -3,6 +3,7 @@ package store
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"github.com/bektos/bektos/internal/system"
 	"strings"
@@ -89,6 +90,9 @@ CREATE TABLE IF NOT EXISTS metrics(
 		if _, err := s.db.Exec("ALTER TABLE users ADD COLUMN " + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return err
 		}
+	}
+	if _, err := s.db.Exec("ALTER TABLE tokens ADD COLUMN perms TEXT NOT NULL DEFAULT ''"); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
 	}
 	for _, col := range []string{"port INTEGER NOT NULL DEFAULT 0", "repo_url TEXT NOT NULL DEFAULT ''", "branch TEXT NOT NULL DEFAULT ''"} {
 		if _, err := s.db.Exec("ALTER TABLE sites ADD COLUMN " + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
@@ -442,11 +446,12 @@ func (s *Store) LastScan(siteID int64) (string, error) {
 // ---- API tokens ----
 
 type Token struct {
-	ID       int64     `json:"id"`
-	Name     string    `json:"name"`
-	Scope    string    `json:"scope"` // read | full
-	Created  time.Time `json:"created_at"`
-	LastUsed time.Time `json:"last_used,omitempty"`
+	ID       int64             `json:"id"`
+	Name     string            `json:"name"`
+	Scope    string            `json:"scope"`           // read | full | custom
+	Perms    map[string]string `json:"perms,omitempty"` // custom: resource -> none | read | write
+	Created  time.Time         `json:"created_at"`
+	LastUsed time.Time         `json:"last_used,omitempty"`
 }
 
 func (s *Store) CreateToken(name, hash, scope string) (*Token, error) {
@@ -459,8 +464,24 @@ func (s *Store) CreateToken(name, hash, scope string) (*Token, error) {
 	return &Token{ID: id, Name: name, Scope: scope, Created: now}, nil
 }
 
+// SetTokenPerms stores the per-resource permissions of a custom token.
+func (s *Store) SetTokenPerms(id int64, perms map[string]string) error {
+	b, _ := json.Marshal(perms)
+	_, err := s.db.Exec(`UPDATE tokens SET perms=? WHERE id=?`, string(b), id)
+	return err
+}
+
+func parsePerms(raw string) map[string]string {
+	if raw == "" {
+		return nil
+	}
+	var m map[string]string
+	_ = json.Unmarshal([]byte(raw), &m)
+	return m
+}
+
 func (s *Store) ListTokens() ([]Token, error) {
-	rows, err := s.db.Query(`SELECT id,name,scope,created_at,last_used FROM tokens ORDER BY id DESC`)
+	rows, err := s.db.Query(`SELECT id,name,scope,created_at,last_used,perms FROM tokens ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -469,9 +490,11 @@ func (s *Store) ListTokens() ([]Token, error) {
 	for rows.Next() {
 		var t Token
 		var c, l int64
-		if err := rows.Scan(&t.ID, &t.Name, &t.Scope, &c, &l); err != nil {
+		var raw string
+		if err := rows.Scan(&t.ID, &t.Name, &t.Scope, &c, &l, &raw); err != nil {
 			return nil, err
 		}
+		t.Perms = parsePerms(raw)
 		t.Created = time.Unix(c, 0)
 		if l > 0 {
 			t.LastUsed = time.Unix(l, 0)
@@ -490,7 +513,9 @@ func (s *Store) DeleteToken(id int64) error {
 func (s *Store) TokenByHash(hash string) (*Token, error) {
 	var t Token
 	var c int64
-	err := s.db.QueryRow(`SELECT id,name,scope,created_at FROM tokens WHERE hash=?`, hash).Scan(&t.ID, &t.Name, &t.Scope, &c)
+	var raw string
+	err := s.db.QueryRow(`SELECT id,name,scope,created_at,perms FROM tokens WHERE hash=?`, hash).Scan(&t.ID, &t.Name, &t.Scope, &c, &raw)
+	t.Perms = parsePerms(raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}

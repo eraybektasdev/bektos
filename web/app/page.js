@@ -82,7 +82,7 @@ function Dashboard({ user, onLogout }) {
   const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
   const [rmf, setRmf] = useState({ endpoint: "", region: "", bucket: "", prefix: "", access_key: "", secret_key: "", passphrase: "", keep: 14 });
   const [sec, setSec] = useState(null); const [secCode, setSecCode] = useState(""); const [secPw, setSecPw] = useState(""); const [pw1, setPw1] = useState(""); const [pw2, setPw2] = useState(""); const [recov, setRecov] = useState(null);
-  const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null);
+  const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [tperms, setTperms] = useState({}); const [newTok, setNewTok] = useState(null);
 
   const load = useCallback(() => api("/sites").then(setSites).catch((x) => setErr(x.message)), []);
   const loadVuln = useCallback(() => api("/vuln").then(setVs).catch(() => {}), []);
@@ -292,7 +292,7 @@ function Dashboard({ user, onLogout }) {
   const disable2fa = () => run("Kapatılıyor…", async () => { await api("/2fa/disable", "POST", { password: secPw, code: secCode }); setSecPw(""); setSecCode(""); setOkMsg("2FA kapatıldı."); refreshMe(); });
   const changePw = () => { if (pw1 !== pw2) { setErr("Yeni parolalar aynı değil."); return; }
     run("Parola değişiyor…", async () => { await api("/password", "POST", { current: secPw, new: pw1, ...(me.totp_enabled ? { code: secCode } : {}) }); setPw1(""); setPw2(""); setSecPw(""); setSecCode(""); setOkMsg("Parola değişti; diğer tüm oturumlar kapatıldı."); }); };
-  const addToken = () => run("Token oluşturuluyor…", async () => { const r = await api("/tokens", "POST", { name: tname, scope: tscope }); setNewTok(r.token); setTname(""); loadTokens(); });
+  const addToken = () => run("Token oluşturuluyor…", async () => { const r = await api("/tokens", "POST", { name: tname, scope: tscope, ...(tscope === "custom" ? { perms: tperms } : {}) }); setNewTok(r.token); setTname(""); setTperms({}); loadTokens(); });
   const delToken = (t) => { if (!confirm(t.name + " token'ı iptal edilsin mi?")) return; run("İptal ediliyor…", async () => { await api("/tokens/" + t.id, "DELETE"); loadTokens(); }); };
 
   const nav0 = [
@@ -718,11 +718,16 @@ function Dashboard({ user, onLogout }) {
           <div className="bk-stack">
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <div style={{ flex: "1 1 200px" }}><Txt v={tname} set={setTname} placeholder="Token adı (ör. claude)" /></div>
-              <select className="ig-field" style={{ width: 160 }} value={tscope} onChange={(e) => setTscope(e.target.value)}><option value="read">Salt okunur</option><option value="full">Tam yetki</option></select>
-              <Btn kind="primary" disabled={!tname} onClick={addToken}>Oluştur</Btn></div>
+              <select className="ig-field" style={{ width: 160 }} value={tscope} onChange={(e) => setTscope(e.target.value)}><option value="read">Salt okunur</option><option value="full">Tam yetki</option><option value="custom">Özel (ayrıntılı izinler)</option></select>
+              <Btn kind="primary" disabled={!tname || (tscope === "custom" && !Object.values(tperms).some((v) => v === "read" || v === "write"))} onClick={addToken}>Oluştur</Btn></div>
+            {tscope === "custom" && <div className="bk-stack" style={{ borderTop: "1px solid var(--ig-border, #e5e5e5)", paddingTop: 8 }}>
+              <Note>Her kaynak için izin seçin. Kullanıcılar, token'lar, parola ve 2FA hiçbir özel token'la erişilemez.</Note>
+              {[["sites", "Siteler (oluşturma, yayın, PHP, cron, önbellek…)"], ["files", "Dosyalar"], ["database", "Veritabanı"], ["backups", "Yedekler"], ["security", "Güvenlik taramaları"], ["firewall", "Güvenlik duvarı"], ["mail", "E-posta"], ["dns", "Alan adı / DNS"], ["apps", "Uygulamalar"], ["server", "Sunucu (izleme, güncellemeler, SSL, denetim kaydı)"]].map(([k, label]) => <div className="ig-list-row" key={k}><span style={{ flex: 1 }}>{label}</span>
+                {[["none", "Yok"], ["read", "Okuma"], ["write", "Okuma + yazma"]].map(([v, l]) => <label key={v} style={{ display: "flex", gap: 4, alignItems: "center", whiteSpace: "nowrap" }}><input type="radio" name={"perm-" + k} checked={(tperms[k] || "none") === v} onChange={() => setTperms({ ...tperms, [k]: v })} />{l}</label>)}</div>)}
+            </div>}
             {newTok && <div className="bk-stack"><span className="ig-strong">Yeni token (şimdi kopyalayın):</span><code>{newTok}</code>
               <Note>MCP için: <code>BEKTOS_URL=http://127.0.0.1:8443 BEKTOS_TOKEN=… bektos-mcp</code></Note><div><Btn onClick={() => setNewTok(null)}>Kapat</Btn></div></div>}
-            <div>{tokens.map((t) => (<div className="ig-list-row" key={t.id}><div style={{ flex: 1 }}><span className="ig-strong">{t.name}</span> <Pill tone={t.scope === "full" ? "warn" : "neutral"}>{t.scope === "full" ? "tam yetki" : "salt okunur"}</Pill>
+            <div>{tokens.map((t) => (<div className="ig-list-row" key={t.id}><div style={{ flex: 1 }}><span className="ig-strong">{t.name}</span> <Pill tone={t.scope === "full" ? "warn" : "neutral"}>{t.scope === "full" ? "tam yetki" : t.scope === "custom" ? "özel" : "salt okunur"}</Pill>{t.scope === "custom" && <Note>{Object.entries(t.perms || {}).filter(([, v]) => v !== "none").map(([k, v]) => k + ": " + (v === "write" ? "yazma" : "okuma")).join(" · ")}</Note>}
               <Note>{t.last_used ? "son kullanım " + dt(t.last_used) : "hiç kullanılmadı"}</Note></div><Btn kind="danger" onClick={() => delToken(t)}>İptal et</Btn></div>))}</div>
           </div>
         </Card>}

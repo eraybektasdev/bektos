@@ -288,6 +288,10 @@ func (s *Server) auth(next http.Handler) http.Handler {
 				writeErr(w, 403, "bu token salt okunur")
 				return
 			}
+			if t.Scope == "custom" && !permAllows(t.Perms, r) {
+				writeErr(w, 403, "bu token bu kaynak veya işlem için yetkili değil")
+				return
+			}
 			u := &store.User{Username: "token:" + t.Name, Role: t.Scope}
 			ctx := context.WithValue(r.Context(), ctxKey{}, u)
 			next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, scopeKey{}, "token")))
