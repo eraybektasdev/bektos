@@ -138,6 +138,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/malware-scan", s.auth(http.HandlerFunc(s.malwareScan)))
 	mux.Handle("POST /api/v1/sites/{id}/quarantine", s.auth(s.sessionOnly(http.HandlerFunc(s.quarantineFile))))
 	mux.Handle("POST /api/v1/sites/{id}/core-repair", s.auth(s.sessionOnly(http.HandlerFunc(s.coreRepair))))
+	mux.Handle("GET /api/v1/packages", s.auth(http.HandlerFunc(s.packagesList)))
+	mux.Handle("POST /api/v1/packages", s.auth(s.sessionOnly(s.adminOnly(s.packagesCreate))))
+	mux.Handle("DELETE /api/v1/packages/{pid}", s.auth(s.sessionOnly(s.adminOnly(s.packagesDelete))))
+	mux.Handle("PUT /api/v1/users/{uid}/package", s.auth(s.sessionOnly(s.adminOnly(s.userPackage))))
+	mux.Handle("POST /api/v1/users/{uid}/impersonate", s.auth(s.sessionOnly(http.HandlerFunc(s.impersonate))))
+	mux.Handle("POST /api/v1/impersonate/stop", s.auth(s.sessionOnly(http.HandlerFunc(s.impersonateStop))))
 	mux.Handle("GET /api/v1/users", s.auth(s.sessionOnly(http.HandlerFunc(s.listUsers))))
 	mux.Handle("POST /api/v1/users", s.auth(s.sessionOnly(http.HandlerFunc(s.createUser))))
 	mux.Handle("PUT /api/v1/users/{uid}/sites", s.auth(s.sessionOnly(http.HandlerFunc(s.setUserSites))))
@@ -470,6 +476,9 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 	u := userOf(r)
 	if u.Role == "client" {
 		u.Sites, _ = s.st.UserSites(u.ID)
+		if _, err := r.Cookie(adminBackCookie); err == nil {
+			u.Impersonated = true
+		}
 	}
 	writeJSON(w, 200, u)
 }

@@ -41,6 +41,16 @@ func (s *Server) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// adminOnly wraps a handler so only an admin session reaches it.
+func (s *Server) adminOnly(h http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.requireAdmin(w, r) {
+			return
+		}
+		h(w, r)
+	})
+}
+
 func (s *Server) assistantCfg() (assistant.Config, bool) {
 	p, _ := s.st.GetSetting(asProvKey)
 	m, _ := s.st.GetSetting(asModelKey)

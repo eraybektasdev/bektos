@@ -1,6 +1,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -16,7 +17,7 @@ func validRole(r string) bool { return r == "admin" || r == "viewer" || r == "cl
 
 var ownAccountPaths = map[string]bool{
 	"/api/v1/logout": true, "/api/v1/me": true, "/api/v1/password": true,
-	"/api/v1/2fa/setup": true, "/api/v1/2fa/enable": true, "/api/v1/2fa/disable": true,
+	"/api/v1/impersonate/stop": true, "/api/v1/2fa/setup": true, "/api/v1/2fa/enable": true, "/api/v1/2fa/disable": true,
 }
 
 // roleAllows is the single gate for browser sessions; handlers behind it can assume the caller may act on
@@ -58,7 +59,9 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "liste alınamadı")
 		return
 	}
+	pk, _ := s.st.UserPackages()
 	for i := range l {
+		l[i].PackageID = pk[l[i].ID]
 		if l[i].Role == "client" {
 			l[i].Sites, _ = s.st.UserSites(l[i].ID)
 		}
@@ -140,11 +143,20 @@ func (s *Server) setUserSites(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "müşteri kullanıcısı bulunamadı")
 		return
 	}
+	var pkg *store.Package
+	if pid := s.st.UserPackageID(id); pid != 0 {
+		pkg, _ = s.st.PackageByID(pid)
+	}
+	if pkg != nil && pkg.MaxSites > 0 && len(b.Sites) > pkg.MaxSites {
+		writeErr(w, 400, fmt.Sprintf("“%s” paketi en fazla %d siteye izin veriyor", pkg.Name, pkg.MaxSites))
+		return
+	}
 	if err := s.st.SetUserSites(id, b.Sites); err != nil {
 		writeErr(w, 500, "kaydedilemedi")
 		return
 	}
 	s.st.Audit(userOf(r).Username, "user.sites", u.Username)
+	s.applyPackage(id, pkg)
 	u.Sites, _ = s.st.UserSites(id)
 	writeJSON(w, 200, u)
 }

@@ -23,6 +23,8 @@ type User struct {
 	Role         string  `json:"role"`
 	TOTPEnabled  bool    `json:"totp_enabled"`
 	Sites        []int64 `json:"sites,omitempty"` // client users: the site ids they manage
+	PackageID    int64   `json:"package_id,omitempty"`
+	Impersonated bool    `json:"impersonating,omitempty"` // an admin is signed in as this user
 }
 
 type Site struct {
@@ -81,7 +83,11 @@ CREATE TABLE IF NOT EXISTS audit(
   detail TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS metrics(
   ts INTEGER PRIMARY KEY, cpu REAL NOT NULL, load1 REAL NOT NULL, mem_used INTEGER NOT NULL, mem_total INTEGER NOT NULL,
-  disk_used INTEGER NOT NULL, disk_total INTEGER NOT NULL);`)
+  disk_used INTEGER NOT NULL, disk_total INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS packages(
+  id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, max_sites INTEGER NOT NULL DEFAULT 0,
+  php_workers INTEGER NOT NULL DEFAULT 0, db_connections INTEGER NOT NULL DEFAULT 0,
+  memory_mb INTEGER NOT NULL DEFAULT 0, cpu_percent INTEGER NOT NULL DEFAULT 0);`)
 	if err != nil {
 		return err
 	}
@@ -90,6 +96,9 @@ CREATE TABLE IF NOT EXISTS metrics(
 		if _, err := s.db.Exec("ALTER TABLE users ADD COLUMN " + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			return err
 		}
+	}
+	if _, err := s.db.Exec("ALTER TABLE users ADD COLUMN package_id INTEGER NOT NULL DEFAULT 0"); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
 	}
 	if _, err := s.db.Exec("ALTER TABLE tokens ADD COLUMN perms TEXT NOT NULL DEFAULT ''"); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return err

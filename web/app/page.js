@@ -150,6 +150,13 @@ function Dashboard({ user, onLogout }) {
   useEffect(() => { if (page === "users" && me.role === "admin") usLoad(); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   const usAdd = () => run("Kullanıcı oluşturuluyor…", async () => { await api("/users", "POST", nu); setNu({ username: "", password: "", role: nu.role, sites: [] }); await usLoad(); setOkMsg("Kullanıcı oluşturuldu."); });
   const usDel = (u) => confirm(u.username + " silinsin mi? Oturumları hemen kapanır.") && run("Siliniyor…", async () => { await api("/users/" + u.id, "DELETE"); await usLoad(); });
+  const [pk, setPk] = useState([]); const [pkF, setPkF] = useState({ name: "", max_sites: "", php_workers: "", db_connections: "", memory_mb: "", cpu_percent: "" });
+  useEffect(() => { if (page === "users" && me.role === "admin") api("/packages").then(setPk).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pkAdd = () => run("Paket kaydediliyor…", async () => { const b = { name: pkF.name }; for (const k of ["max_sites", "php_workers", "db_connections", "memory_mb", "cpu_percent"]) b[k] = Number(pkF[k] || 0); await api("/packages", "POST", b); setPk(await api("/packages")); setPkF({ name: "", max_sites: "", php_workers: "", db_connections: "", memory_mb: "", cpu_percent: "" }); setOkMsg("Paket oluşturuldu."); });
+  const pkDel = (p) => confirm(p.name + " paketi silinsin mi?") && run("Siliniyor…", async () => { await api("/packages/" + p.id, "DELETE"); setPk(await api("/packages")); });
+  const usPkg = (u, id) => run("Paket uygulanıyor…", async () => { const r = await api("/users/" + u.id + "/package", "PUT", { package_id: Number(id) }); await usLoad(); setOkMsg(r.notes && r.notes.length ? "Uygulandı, ama: " + r.notes.join(" · ") : "Paket atandı, limitler sitelere uygulandı."); });
+  const usImp = (u) => confirm(u.username + " adına oturum açılsın mı? Panel o müşterinin göreceği şekilde açılır; işlem denetim kaydına yazılır.") && run("Geçiliyor…", async () => { await api("/users/" + u.id + "/impersonate", "POST", {}); location.reload(); });
+  const impStop = () => run("Dönülüyor…", async () => { await api("/impersonate/stop", "POST", {}); location.reload(); });
   const usSites = (u, id, on) => run("Kaydediliyor…", async () => { const next = on ? [...(u.sites || []), id] : (u.sites || []).filter((x) => x !== id); await api("/users/" + u.id + "/sites", "PUT", { sites: next }); await usLoad(); });
 
   // e-posta
@@ -350,6 +357,7 @@ function Dashboard({ user, onLogout }) {
       {(mon?.alerts || []).map((a) => <div key={a.kind} className="bk-banner" data-tone={a.level === "crit" ? "neg" : "warn"}><span>⚠ {a.message}</span><button className="ig-ghost" onClick={() => setPage("monitor")}>İzleme</button></div>)}
       {busyMsg && <div className="bk-banner" data-tone="info"><span>⏳ {busyMsg}</span></div>}
       {err && <div className="bk-banner" data-tone="neg"><span>{err}</span><button className="ig-ghost" onClick={() => setErr("")}>Kapat</button></div>}
+      {me.impersonating && <div className="bk-banner" data-tone="warn"><span>{me.username} hesabını yönetici olarak görüntülüyorsunuz.</span><button className="ig-ghost" onClick={impStop}>Yönetici hesabıma dön</button></div>}
       {okMsg && <div className="bk-banner" data-tone="pos"><span>{okMsg}</span><button className="ig-ghost" onClick={() => setOkMsg("")}>Kapat</button></div>}
 
       {page === "sites" && <>
@@ -443,9 +451,18 @@ function Dashboard({ user, onLogout }) {
             <div><Btn kind="primary" disabled={!!busyMsg || nu.username.trim().length < 3 || nu.password.length < 10} onClick={usAdd}>Oluştur</Btn></div>
           </div>
         </Card>
+        <Card title="Paketler" sub="Müşterilere atanan hosting planları: izin verilen site sayısı ve her siteye uygulanan kaynak limitleri. 0 ya da boş = sınırsız / değiştirme.">
+          {pk.length === 0 && <Note>Paket yok.</Note>}
+          {pk.map((p) => <div className="ig-list-row" key={p.id}><span className="ig-strong" style={{ flex: 1 }}>{p.name}</span><span>{p.max_sites || "∞"} site · {p.php_workers || "–"} PHP işçisi · {p.db_connections || "–"} DB bağlantısı · {p.memory_mb || "–"} MB · %{p.cpu_percent || "–"} işlemci</span><Btn disabled={!!busyMsg} onClick={() => pkDel(p)}>Sil</Btn></div>)}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+            {[["name", "paket adı", "1 1 140px"], ["max_sites", "site sayısı", "0 1 100px"], ["php_workers", "PHP işçisi", "0 1 100px"], ["db_connections", "DB bağlantısı", "0 1 110px"], ["memory_mb", "bellek MB", "0 1 100px"], ["cpu_percent", "işlemci %", "0 1 100px"]].map(([k, ph, fl]) => <div key={k} style={{ flex: fl }}><Txt v={pkF[k]} set={(v) => setPkF({ ...pkF, [k]: v })} placeholder={ph} /></div>)}
+            <Btn kind="primary" disabled={!!busyMsg || pkF.name.trim().length < 2} onClick={pkAdd}>Paket ekle</Btn>
+          </div>
+        </Card>
         <Card title="Hesaplar">
           {us.map((u) => <div key={u.id} className="bk-stack" style={{ borderTop: "1px solid var(--ig-border, #e5e5e5)", padding: "10px 0" }}>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}><span className="ig-strong" style={{ flex: 1 }}>{u.username}</span><Pill tone={u.role === "admin" ? "pos" : "neutral"}>{u.role === "admin" ? "yönetici" : u.role === "viewer" ? "izleyici" : "müşteri"}</Pill>{u.totp_enabled && <Pill>2FA</Pill>}{u.id !== me.id && <Btn disabled={!!busyMsg} onClick={() => usDel(u)}>Sil</Btn>}</div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}><span className="ig-strong" style={{ flex: 1 }}>{u.username}</span><Pill tone={u.role === "admin" ? "pos" : "neutral"}>{u.role === "admin" ? "yönetici" : u.role === "viewer" ? "izleyici" : "müşteri"}</Pill>{u.totp_enabled && <Pill>2FA</Pill>}{u.role === "client" && <Btn disabled={!!busyMsg} onClick={() => usImp(u)}>Müşteri olarak gir</Btn>}{u.id !== me.id && <Btn disabled={!!busyMsg} onClick={() => usDel(u)}>Sil</Btn>}</div>
+            {u.role === "client" && pk.length > 0 && <div style={{ display: "flex", gap: 8, alignItems: "center" }}><Note>Paket:</Note><select className="ig-field" style={{ width: 220 }} value={u.package_id || 0} disabled={!!busyMsg} onChange={(e) => usPkg(u, e.target.value)}><option value={0}>Paket yok</option>{pk.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
             {u.role === "client" && <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>{sites.map((s) => <label key={s.id} style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" disabled={!!busyMsg} checked={(u.sites || []).includes(s.id)} onChange={(e) => usSites(u, s.id, e.target.checked)} />{s.domain}</label>)}{sites.length === 0 && <Note>Site yok.</Note>}</div>}
           </div>)}
         </Card>
