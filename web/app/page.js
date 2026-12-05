@@ -152,6 +152,7 @@ function Dashboard({ user, onLogout }) {
   const mlPass = (a) => { const [l, d] = a.split("@"); const p = prompt(a + " için yeni parola (en az 10 karakter):"); return p && mlCall("Parola değiştiriliyor…", "/mail/boxes", "PUT", { domain: d, local: l, password: p }); };
   const mlAddAlias = () => mlCall("Takma ad ekleniyor…", "/mail/aliases", "POST", mlAl, "Takma ad eklendi.").then(() => setMlAl({ ...mlAl, local: "", dest: "" }));
   const mlDelAlias = (a) => { const [l, d] = a.split("@"); return mlCall("Siliniyor…", "/mail/aliases/" + d + "/" + l, "DELETE"); };
+  const mlWeb = (on) => mlCall(on ? "Webmail kuruluyor… (paketler inebilir)" : "Webmail kapatılıyor…", "/mail/webmail", on ? "POST" : "DELETE", on ? {} : undefined);
   const mlDns = (d) => run("DNS kayıtları yazılıyor…", async () => { const r = await api("/mail/dns", "POST", { domain: d }); setOkMsg(r.steps.join(" · ")); });
 
   // dns
@@ -398,6 +399,10 @@ function Dashboard({ user, onLogout }) {
         {ml?.ready && <>
           {ml.tls === "selfsigned" && <div className="bk-banner" data-tone="warn"><span>Geçici (kendinden imzalı) sertifika kullanılıyor; e-posta istemcileri uyarı verir. {ml.hostname} adı bu sunucuya yönlendikten sonra kurulumu yeniden çalıştırın.</span></div>}
           <div className="bk-banner" data-tone="warn"><span>Sunucuda sıkı güvenlik duvarı modu açıksa <b>{ml.ports.join(", ")}</b> portlarını Güvenlik duvarı sayfasından açın. Birçok bulut sağlayıcı 25. portu varsayılan olarak kapatır ve ters DNS (PTR) kaydını sizden ister; aksi hâlde giden postalar spam'e düşer.</span></div>
+          <Card title="Webmail" sub="Tarayıcıdan e-posta okuyup gönderin (Roundcube). Posta sunucusunun kendi adresinde yayınlanır.">
+            <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">Roundcube webmail</span>{ml.webmail && <Note>Adres: <a href={"https://" + ml.hostname} target="_blank" rel="noreferrer">https://{ml.hostname}</a>. Kullanıcı adı olarak tam e-posta adresini yazın.</Note>}</div>
+              <Switch on={!!ml.webmail} onChange={mlWeb} label="Webmail" /></div>
+          </Card>
           <Card title="Alan adları" sub="Gelen posta için DNS'e MX, SPF, DKIM ve DMARC kayıtları gerekir. Cloudflare bağlıysa tek tıkla yazılır.">
             <div className="bk-stack">
               <div style={{ display: "flex", gap: 8 }}><Txt v={mlDom} set={setMlDom} placeholder="alan.com" /><Btn kind="primary" disabled={!!busyMsg || !mlDom.trim()} onClick={mlAddDom}>Alan adı ekle</Btn></div>

@@ -27,3 +27,12 @@ func TestRedisACLScopesSites(t *testing.T) {
 		t.Fatal(txt)
 	}
 }
+
+func TestWebmailVhostBlocksInternals(t *testing.T) {
+	v := wmVhost("mail.example.com")
+	for _, want := range []string{"mail.example.com {", wmMarker, "/config/*", "/logs/*", "respond @blocked 404", "php_fastcgi unix/" + wmSock} {
+		if !strings.Contains(v, want) {
+			t.Errorf("eksik: %s", want)
+		}
+	}
+}

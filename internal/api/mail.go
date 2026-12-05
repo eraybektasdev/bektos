@@ -185,3 +185,13 @@ func (s *Server) mailDNS(w http.ResponseWriter, r *http.Request) {
 	s.st.Audit(userOf(r).Username, "mail.dns", dom.Name)
 	writeJSON(w, 200, map[string]any{"steps": steps})
 }
+
+func (s *Server) mailWebmail(on bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if on {
+			s.mailDo(w, r, sites.MailOp{Op: "webmail_enable"}, "mail.webmail.enable")
+			return
+		}
+		s.mailDo(w, r, sites.MailOp{Op: "webmail_disable"}, "mail.webmail.disable")
+	}
+}

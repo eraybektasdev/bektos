@@ -48,7 +48,8 @@ type MailResult struct {
 	Hostname  string       `json:"hostname"`
 	TLS       string       `json:"tls"` // "caddy" (real certificate) | "selfsigned"
 	Domains   []MailDomain `json:"domains"`
-	Ports     []int        `json:"ports"` // to open in strict firewall mode
+	Webmail   bool         `json:"webmail"` // Roundcube is served on the mail host name
+	Ports     []int        `json:"ports"`   // to open in strict firewall mode
 	Steps     []string     `json:"steps,omitempty"`
 }
 

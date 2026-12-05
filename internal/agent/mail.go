@@ -105,6 +105,13 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 
 	switch op.Op {
 	case "status":
+	case "webmail_enable", "webmail_disable":
+		if err = needReady(); err != nil {
+			return res, err
+		}
+		if err = l.webmail(ctx, st, op.Op == "webmail_enable", add); err != nil {
+			return res, err
+		}
 	case "setup":
 		if err = l.mailSetup(ctx, &st, op.Hostname, add); err != nil {
 			return res, err
@@ -265,6 +272,7 @@ func ValidLocalIdx(d *mDom, local string) int {
 
 func (l *Linux) mailResult(ctx context.Context, st mState, steps []string) sites.MailResult {
 	res := sites.MailResult{Installed: l.mailInstalled(ctx), Ready: st.Hostname != "", Hostname: st.Hostname, TLS: st.TLS, Ports: mailPorts, Steps: steps, Domains: []sites.MailDomain{}}
+	res.Webmail = l.webmailOn(ctx, st.Hostname)
 	for _, d := range st.Domains {
 		md := sites.MailDomain{Name: d.Name, Boxes: []sites.MailBox{}, Aliases: []sites.MailAlias{}}
 		for _, b := range d.Boxes {

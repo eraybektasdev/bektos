@@ -128,6 +128,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/mail/boxes/{domain}/{local}", s.auth(s.sessionOnly(http.HandlerFunc(s.mailBoxDel))))
 	mux.Handle("POST /api/v1/mail/aliases", s.auth(s.sessionOnly(http.HandlerFunc(s.mailAliasAdd))))
 	mux.Handle("DELETE /api/v1/mail/aliases/{domain}/{local}", s.auth(s.sessionOnly(http.HandlerFunc(s.mailAliasDel))))
+	mux.Handle("POST /api/v1/mail/webmail", s.auth(s.sessionOnly(s.mailWebmail(true))))
+	mux.Handle("DELETE /api/v1/mail/webmail", s.auth(s.sessionOnly(s.mailWebmail(false))))
 	mux.Handle("POST /api/v1/mail/dns", s.auth(s.sessionOnly(http.HandlerFunc(s.mailDNS))))
 	mux.Handle("GET /api/v1/security", s.auth(http.HandlerFunc(s.secStatus)))
 	mux.Handle("POST /api/v1/security/waf", s.auth(s.sessionOnly(http.HandlerFunc(s.secWAF))))
