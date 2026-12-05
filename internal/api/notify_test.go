@@ -81,3 +81,32 @@ func TestNotifyBlocksInternalAddresses(t *testing.T) {
 		t.Fatal("http reddedilmeli")
 	}
 }
+
+type failBackup struct{ sites.DryRun }
+
+func (failBackup) Backup(string) (sites.BackupInfo, error) {
+	return sites.BackupInfo{}, errString("disk dolu")
+}
+
+func TestBackupFailureNotifies(t *testing.T) {
+	var got atomic.Value
+	rx := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got.Store(string(b))
+	}))
+	defer rx.Close()
+	st, _ := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	srv := New(st, failBackup{})
+	srv.notifyAllowLocal = true
+	_ = st.SetSetting(notifyKey, rx.URL+"/x")
+	if _, err := st.CreateSite("a.example.com", "wordpress", "active", 0, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	srv.backupAll()
+	for i := 0; i < 50 && got.Load() == nil; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got.Load() == nil || !strings.Contains(got.Load().(string), "a.example.com") {
+		t.Fatalf("yedek hatası bildirilmedi: %v", got.Load())
+	}
+}

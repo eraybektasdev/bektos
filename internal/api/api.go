@@ -40,7 +40,7 @@ type Server struct {
 	TrustProxy bool
 	// PanelPort: TCP port the panel itself listens on when it is reachable from outside (0 = loopback only).
 	notifyAllowLocal bool // tests only
-	PanelPort int
+	PanelPort        int
 	// Vulnerability feed (WordPress security scans)
 	Vuln     *vuln.Holder
 	FeedPath string

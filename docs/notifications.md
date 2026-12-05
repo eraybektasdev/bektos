@@ -7,4 +7,4 @@
 - Adresin yolu genelde gizli anahtardır: panel yalnızca alan adını gösterir, tamamını bir daha göstermez ve token'la (AI ajan) değiştirilemez.
 - Gönderim başarısız olursa audit günlüğüne `notify.failed` yazılır.
 
-Sınırlar: yalnızca sunucu kaynak uyarıları gönderilir (yedek hatası, giriş denemesi gibi olaylar sonraki sürümlerde eklenebilir); e-posta (SMTP) yok.
+Ayrıca otomatik yedek ya da uzak yedek yüklemesi başarısız olursa bildirilir. Sınırlar: giriş denemesi gibi olaylar gönderilmez; e-posta (SMTP) yok.

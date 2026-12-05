@@ -201,12 +201,14 @@ func (s *Server) backupAll() {
 		if err != nil {
 			log.Printf("zamanlı yedek %s: %v", site.Domain, err)
 			s.st.Audit("zamanlayıcı", "backup.failed", site.Domain)
+			s.notify("Otomatik yedek başarısız: " + site.Domain)
 			continue
 		}
 		s.st.Audit("zamanlayıcı", "backup.create", site.Domain+" "+b.Name)
 		if _, uerr := s.uploadRemote(site.Domain, b.Name); uerr != "" {
 			log.Printf("uzak yedek %s: %v", site.Domain, uerr)
 			s.st.Audit("zamanlayıcı", "backup.remote.failed", site.Domain+" "+b.Name)
+			s.notify("Uzak yedek yüklenemedi: " + site.Domain)
 		}
 	}
 }
