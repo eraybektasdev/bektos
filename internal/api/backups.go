@@ -269,3 +269,50 @@ func (s *Server) cloneSite(w http.ResponseWriter, r *http.Request) {
 	s.st.Audit(userOf(r).Username, "site.clone", src.Domain+" → "+dst)
 	writeJSON(w, 201, map[string]any{"site": site, "steps": res.Steps, "credentials": res.Credentials})
 }
+
+type pushReq struct {
+	TargetID      int64  `json:"target_id"`      // the live site that will be overwritten
+	What          string `json:"what"`           // code | db | all
+	ConfirmDomain string `json:"confirm_domain"` // must be the live site's domain
+}
+
+// pushSite publishes a staging site onto a live site. It overwrites the live site, so the caller
+// must repeat the live domain; the live site is backed up first and rolled back on failure.
+func (s *Server) pushSite(w http.ResponseWriter, r *http.Request) {
+	src := s.wpSite(w, r)
+	if src == nil {
+		return
+	}
+	var b pushReq
+	if err := decode(r, &b); err != nil {
+		writeErr(w, 400, "geçersiz istek")
+		return
+	}
+	if b.What != "code" && b.What != "db" && b.What != "all" {
+		writeErr(w, 400, "what: code, db veya all olmalı")
+		return
+	}
+	dst, err := s.st.SiteByID(b.TargetID)
+	if err != nil || dst.Kind != "wordpress" {
+		writeErr(w, 400, "hedef site bulunamadı veya WordPress değil")
+		return
+	}
+	if dst.ID == src.ID {
+		writeErr(w, 400, "kaynak ve hedef aynı site")
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(b.ConfirmDomain), dst.Domain) {
+		writeErr(w, 400, "bu işlem CANLI siteyi değiştirir: confirm_domain alanına hedef alan adını ("+dst.Domain+") yazın")
+		return
+	}
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	res, err := s.prov.Push(src.Domain, dst.Domain, b.What)
+	if err != nil {
+		s.st.Audit(userOf(r).Username, "site.push.failed", src.Domain+" → "+dst.Domain+" "+b.What)
+		writeJSON(w, 500, map[string]any{"error": "aktarım başarısız: " + err.Error(), "steps": res.Steps})
+		return
+	}
+	s.st.Audit(userOf(r).Username, "site.push", src.Domain+" → "+dst.Domain+" "+b.What)
+	writeJSON(w, 200, map[string]any{"steps": res.Steps})
+}

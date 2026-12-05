@@ -157,6 +157,22 @@ var tools = []tool{
 			}
 			return s.api("POST", fmt.Sprintf("/sites/%d/clone", id), body)
 		}},
+	{"push_to_live", "Staging (test) WordPress sitesini CANLI siteye aktarır; canlı siteyi DEĞİŞTİRİR. what: code (tema/eklenti/mu-plugin dosyaları) | db (veritabanı: canlıdaki yeni sipariş/yorumların üzerine yazar!) | all. Canlı sitenin yedeği otomatik alınır, aktarım sonrası site yüklenmezse geri yüklenir. Yüklemeler (uploads), wp-config.php ve WordPress çekirdeği aktarılmaz. confirm_domain alanına CANLI sitenin alan adını aynen yazın; kullanıcıdan açık onay almadan çağırmayın. Önce list_sites ile doğru site_id'leri doğrulayın.",
+		obj(map[string]any{"site_id": intg, "target_id": intg, "what": str, "confirm_domain": str}, "site_id", "target_id", "what", "confirm_domain"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			tid, err := intArg(a, "target_id")
+			if err != nil {
+				return "", err
+			}
+			if strArg(a, "confirm_domain") == "" {
+				return "", fmt.Errorf("confirm_domain gerekli: CANLI sitenin alan adını aynen yazın")
+			}
+			return s.api("POST", fmt.Sprintf("/sites/%d/push", id), map[string]any{"target_id": tid, "what": strArg(a, "what"), "confirm_domain": strArg(a, "confirm_domain")})
+		}},
 	{"list_files", "WordPress sitesinin klasörünü listeler (path: site kökünden yol, ör. / veya /wp-content/themes). wp-config.php görünmez.",
 		obj(map[string]any{"site_id": intg, "path": str}, "site_id"),
 		func(s *Server, a map[string]any) (string, error) {

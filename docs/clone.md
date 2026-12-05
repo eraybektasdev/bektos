@@ -20,3 +20,27 @@ Panel → WordPress sitesi → *Klonla* (API: `POST /sites/{id}/clone`, MCP: `cl
 - Staging parolası koruma içindir, yedek/sır saklama yerine kullanılmamalı.
 - Yalnızca WordPress; Next.js/Node siteleri klonlanmaz.
 - Büyük sitelerde kopya, kaynağın boyutu kadar ek disk ve süre gerektirir; boş yer denetlenmez.
+
+# Test sitesinden canlıya aktarma (push)
+
+Panel → test sitesi → *Canlıya aktar* (API: `POST /sites/{id}/push`, MCP: `push_to_live`). Hedef canlı siteyi seçer, ne aktarılacağını belirler ve **canlı sitenin alan adını yazarak** onaylarsınız (kaynağın adı sayılmaz).
+
+| Seçim | Ne olur |
+|---|---|
+| `code` | `wp-content/themes`, `plugins`, `mu-plugins` klasörleri test sitesindekiyle değiştirilir |
+| `db` | canlı veritabanı tabloları test sitesininkiyle değiştirilir, adresler (`test → canlı`) düzeltilir |
+| `all` | ikisi birden |
+
+## Güvenlik ağı
+1. **Önce canlı sitenin tam yedeği alınır**; alınamazsa hiçbir şey değişmez.
+2. Aktarım sonrası WordPress eklenti/temalarla birlikte yüklenmeyi dener; **yüklenemezse canlı site otomatik olarak aktarım öncesi yedeğe geri yüklenir** (testle doğrulandı: siteyi bozan eklenti canlıya girmedi).
+3. **Hiçbir zaman aktarılmayanlar:** canlı sitenin `wp-config.php`'si (veritabanı bilgileri), `uploads` (canlıda yüklenen görseller), WordPress çekirdeği.
+4. Canlının arama motoru görünürlüğü korunur (test sitesindeki `blog_public=0` canlıya geçmez). Test sitesinin parolası/`noindex` başlığı Caddy ayarında olduğu için canlıya taşınmaz.
+5. Tablo önekleri farklıysa veritabanı aktarımı reddedilir.
+
+## Sınırlar (dürüst liste)
+- **Veritabanı aktarımı canlıdaki yeni içeriğin üzerine yazar:** kopyadan sonra canlıda gelen siparişler, yorumlar, form kayıtları, yeni yazılar kaybolur (yedekte durur). Sık güncellenen/e-ticaret sitelerinde yalnızca `code` kullanın.
+- Tablo bazında/seçmeli veritabanı birleştirme yok. Canlıda olup test sitesinde olmayan tablolar silinmez, aynı adlı tablolar değiştirilir.
+- Kod aktarımı **klasörü tümüyle değiştirir**: canlıda olup test sitesinde olmayan eklenti/temalar silinir.
+- Sağlık kontrolü wp-cli yüklemesidir; ön yüzde görsel bozulmayı yakalamaz. Aktarımdan sonra siteye bakın, gerekirse *Yedekler*'den geri dönün.
+- Kaynak ve hedefin ilişkisi izlenmez; panel herhangi iki WordPress sitesi arasında aktarmaya izin verir (yön yanlışsa canlıyı test sitesiyle ezersiniz: onay alanındaki alan adına dikkat).

@@ -100,6 +100,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/sites/{id}/db", s.auth(http.HandlerFunc(s.dbInfo)))
 	mux.Handle("POST /api/v1/sites/{id}/db/clean", s.auth(http.HandlerFunc(s.dbClean)))
 	mux.Handle("POST /api/v1/sites/{id}/clone", s.auth(http.HandlerFunc(s.cloneSite)))
+	mux.Handle("POST /api/v1/sites/{id}/push", s.auth(http.HandlerFunc(s.pushSite)))
 	mux.Handle("GET /api/v1/audit", s.auth(http.HandlerFunc(s.listAudit)))
 	return secureHeaders(mux)
 }

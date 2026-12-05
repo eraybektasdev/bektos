@@ -19,6 +19,7 @@ type fakeBackupProv struct {
 	fileOps                 []sites.FileOp
 	dbOps                   []string
 	clones                  []string
+	pushes                  []string
 }
 
 func (f *fakeBackupProv) Backup(d string) (sites.BackupInfo, error) {
@@ -301,5 +302,55 @@ func TestCloneEndpoint(t *testing.T) {
 	}
 	if rr := do(t, h, "GET", "/api/v1/sites", "", ck); strings.Contains(rr.Body.String(), "z.example.com") {
 		t.Fatal("failed clone must not be registered")
+	}
+}
+
+func (f *fakeBackupProv) Push(src, dst, what string) (sites.Result, error) {
+	f.pushes = append(f.pushes, src+">"+dst+"|"+what)
+	if f.fail {
+		return sites.Result{Steps: []string{"güvenlik yedeği alındı"}}, fmt.Errorf("site yüklenemedi, geri yüklendi")
+	}
+	return sites.Result{Steps: []string{"aktarıldı"}}, nil
+}
+
+func TestPushEndpoint(t *testing.T) {
+	st, _ := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	prov := &fakeBackupProv{}
+	h := New(st, prov).Handler()
+	ck := do(t, h, "POST", "/api/v1/setup", `{"username":"admin","password":"correct-horse-battery"}`, nil).Result().Cookies()
+	do(t, h, "POST", "/api/v1/sites", `{"domain":"live.example.com","kind":"wordpress","admin_email":"a@b.com"}`, ck)
+	do(t, h, "POST", "/api/v1/sites", `{"domain":"stg.live2.example.com","kind":"wordpress","admin_email":"a@b.com"}`, ck)
+	do(t, h, "POST", "/api/v1/sites", `{"domain":"app.example.com","kind":"nextjs","repo_url":"https://github.com/a/b"}`, ck)
+	push := func(body string) (int, string) {
+		rr := do(t, h, "POST", "/api/v1/sites/2/push", body, ck)
+		return rr.Code, rr.Body.String()
+	}
+	if c, b := push(`{"target_id":1,"what":"code"}`); c != 400 || len(prov.pushes) != 0 || !strings.Contains(b, "live.example.com") {
+		t.Fatalf("without confirmation must be refused: %d %s", c, b)
+	}
+	if c, _ := push(`{"target_id":1,"what":"code","confirm_domain":"stg.live2.example.com"}`); c != 400 || len(prov.pushes) != 0 {
+		t.Fatalf("confirming the SOURCE domain must not work: %d", c)
+	}
+	for _, bad := range []string{`{"target_id":1,"what":"uploads","confirm_domain":"live.example.com"}`, `{"target_id":3,"what":"all","confirm_domain":"app.example.com"}`,
+		`{"target_id":2,"what":"all","confirm_domain":"stg.live2.example.com"}`, `{"target_id":99,"what":"all","confirm_domain":"x.com"}`} {
+		if c, _ := push(bad); c != 400 || len(prov.pushes) != 0 {
+			t.Fatalf("%s: %d", bad, c)
+		}
+	}
+	if c, b := push(`{"target_id":1,"what":"all","confirm_domain":"Live.Example.com"}`); c != 200 || len(prov.pushes) != 1 || prov.pushes[0] != "stg.live2.example.com>live.example.com|all" {
+		t.Fatalf("push: %d %s %v", c, b, prov.pushes)
+	}
+	tok := func() string {
+		rr := do(t, h, "POST", "/api/v1/tokens", `{"name":"okur","scope":"read"}`, ck)
+		var out struct{ Token string }
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+		return out.Token
+	}()
+	if rr := bearer(h, "POST", "/api/v1/sites/2/push", `{"target_id":1,"what":"all","confirm_domain":"live.example.com"}`, tok); rr.Code != 403 || len(prov.pushes) != 1 {
+		t.Fatalf("read token: %d", rr.Code)
+	}
+	prov.fail = true
+	if c, b := push(`{"target_id":1,"what":"db","confirm_domain":"live.example.com"}`); c != 500 || !strings.Contains(b, "geri yüklendi") || !strings.Contains(b, "güvenlik yedeği alındı") {
+		t.Fatalf("failure: %d %s", c, b)
 	}
 }
