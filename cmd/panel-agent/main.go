@@ -1,0 +1,25 @@
+// panel-agent: root helper. Listens on a unix socket; performs only typed operations.
+package main
+
+import (
+	"flag"
+	"log"
+	"os"
+	"runtime"
+
+	"github.com/bektos/bektos/internal/agent"
+)
+
+func main() {
+	sock := flag.String("socket", agent.DefaultSocket, "unix socket yolu")
+	group := flag.String("group", "bektos", "sokete erişebilecek grup")
+	flag.Parse()
+	if runtime.GOOS != "linux" {
+		log.Fatal("panel-agent yalnızca Linux'ta çalışır")
+	}
+	if os.Geteuid() != 0 {
+		log.Fatal("panel-agent root olarak çalışmalıdır")
+	}
+	log.Printf("panel-agent %s üzerinde dinliyor", *sock)
+	log.Fatal(agent.Serve(*sock, *group, &agent.Linux{H: agent.OSHost{}}))
+}

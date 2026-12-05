@@ -1,0 +1,88 @@
+"use client";
+import { useEffect, useState, useCallback } from "react";
+
+async function api(path, method = "GET", body) {
+  const res = await fetch("/api/v1" + path, {
+    method, credentials: "same-origin",
+    headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(method === "DELETE" ? { "X-Requested-With": "bektos" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Hata");
+  return data;
+}
+
+function parseEnv(t) {
+  const o = {};
+  for (const line of t.split("\n")) { const l = line.trim(); if (!l || l.startsWith("#")) continue; const i = l.indexOf("="); if (i > 0) o[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }
+  return o;
+}
+
+const KINDS = { wordpress: "WordPress", nextjs: "Next.js", node: "Node.js", static: "Statik site" };
+
+function Auth({ needsSetup, onDone }) {
+  const [u, setU] = useState(""); const [p, setP] = useState(""); const [err, setErr] = useState("");
+  const submit = async (e) => { e.preventDefault(); setErr("");
+    try { await api(needsSetup ? "/setup" : "/login", "POST", { username: u, password: p }); onDone(); } catch (x) { setErr(x.message); } };
+  return (<div className="wrap" style={{ maxWidth: 420 }}><div className="card">
+    <h1>bektOS</h1><p className="mut">{needsSetup ? "İlk yönetici hesabını oluşturun." : "Panele giriş yapın."}</p>
+    <form onSubmit={submit} className="row" style={{ flexDirection: "column" }}>
+      <input placeholder="Kullanıcı adı" value={u} onChange={(e) => setU(e.target.value)} autoComplete="username" />
+      <input type="password" placeholder={needsSetup ? "Parola (en az 10 karakter)" : "Parola"} value={p} onChange={(e) => setP(e.target.value)} autoComplete={needsSetup ? "new-password" : "current-password"} />
+      {err && <div className="err">{err}</div>}
+      <button>{needsSetup ? "Hesabı oluştur" : "Giriş yap"}</button>
+    </form></div></div>);
+}
+
+function Dashboard({ user, onLogout }) {
+  const [sites, setSites] = useState([]); const [domain, setDomain] = useState(""); const [kind, setKind] = useState("wordpress");
+  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0);
+  const load = useCallback(() => api("/sites").then(setSites).catch((x) => setErr(x.message)), []);
+  useEffect(() => { load(); }, [load]);
+  const isApp = kind === "nextjs" || kind === "node";
+  const deploy = async (s) => { setErr(""); setSteps(null); setDeploying(s.id);
+    try { const r = await api("/sites/" + s.id + "/deploy", "POST", {}); setSteps(r.steps); load(); } catch (x) { setErr(x.message); } setDeploying(0); };
+  const showLogs = async (s) => { try { const r = await api("/sites/" + s.id + "/logs"); setLogs({ domain: s.domain, text: r.logs }); } catch (x) { setErr(x.message); } };
+  const add = async (e) => { e.preventDefault(); setErr(""); setSteps(null); setCreds(null); setBusy(true);
+    try { const r = await api("/sites", "POST", { domain, kind, admin_email: email, ...(isApp ? { repo_url: repo, branch, env: parseEnv(envText) } : {}) }); setSteps(r.steps); setCreds(r.credentials || null); setDomain(""); load(); } catch (x) { setErr(x.message); } setBusy(false); };
+  const del = async (s) => { if (!confirm(s.domain + " silinsin mi?")) return; try { await api("/sites/" + s.id, "DELETE"); load(); } catch (x) { setErr(x.message); } };
+  return (<div className="wrap">
+    <div className="top"><h1>bektOS</h1><div className="row"><span className="mut" style={{ alignSelf: "center" }}>{user.username}</span>
+      <button className="ghost" onClick={async () => { await api("/logout", "POST", {}); onLogout(); }}>Çıkış</button></div></div>
+    <div className="card"><h2>Yeni site ekle</h2>
+      <form onSubmit={add} className="row">
+        <input placeholder="ornek.com" value={domain} onChange={(e) => setDomain(e.target.value)} />
+        <select value={kind} onChange={(e) => setKind(e.target.value)}>{Object.entries(KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+        {isApp && <><input placeholder="https://github.com/kullanici/proje" value={repo} onChange={(e) => setRepo(e.target.value)} style={{ flexBasis: "100%" }} />
+          <input placeholder="dal (main)" value={branch} onChange={(e) => setBranch(e.target.value)} style={{ flex: "0 1 160px" }} />
+          <textarea placeholder={"Ortam değişkenleri (isteğe bağlı)\nANAHTAR=değer"} value={envText} onChange={(e) => setEnvText(e.target.value)} rows={3} style={{ flexBasis: "100%", font: "inherit", padding: 9, borderRadius: 8, border: "1px solid var(--line)", background: "var(--card)", color: "var(--fg)" }} /></>}
+        {kind === "wordpress" && <input type="email" placeholder="Yönetici e-postası" value={email} onChange={(e) => setEmail(e.target.value)} />}
+        <button disabled={busy}>{busy ? "Kuruluyor… (1-5 dk)" : "Ekle"}</button></form>
+      {err && <div className="err">{err}</div>}
+      {creds && <div className="card" style={{ background: "var(--bg)" }}><b>WordPress giriş bilgileri</b> <span className="mut">(yalnızca bir kez gösterilir, şimdi kaydedin)</span>
+        <p><a href={creds.login_url} target="_blank" rel="noreferrer">{creds.login_url}</a><br />Kullanıcı: <code>{creds.username}</code><br />Parola: <code>{creds.password}</code></p></div>}
+      {steps && <ul className="steps">{steps.map((s, i) => <li key={i}>{s}</li>)}</ul>}
+      <p className="mut">Alan adınızın A kaydı bu sunucunun IP\u2019sine yönlenmiş olmalı (SSL için).</p></div>
+    <div className="card"><h2>Siteleriniz</h2>
+      {sites.length === 0 && <p className="mut">Henüz site yok.</p>}
+      {sites.map((s) => (<div className="site" key={s.id}><div><b>{s.domain}</b><span className="badge">{KINDS[s.kind]}</span><span className="badge">{s.status}</span></div>
+        <div className="row">{(s.kind === "nextjs" || s.kind === "node") && <>
+          <button className="ghost" disabled={deploying === s.id} onClick={() => deploy(s)}>{deploying === s.id ? "Yayınlanıyor…" : "Yeniden yayınla"}</button>
+          <button className="ghost" onClick={() => showLogs(s)}>Günlük</button></>}
+          <button className="danger" onClick={() => del(s)}>Sil</button></div></div>))}</div>
+    {logs && <div className="card"><div className="top" style={{ marginBottom: 8 }}><h2 style={{ margin: 0 }}>Günlük: {logs.domain}</h2><button className="ghost" onClick={() => setLogs(null)}>Kapat</button></div>
+      <pre style={{ margin: 0, maxHeight: 320, overflow: "auto", fontSize: 12, whiteSpace: "pre-wrap" }}>{logs.text || "(boş)"}</pre></div>}
+  </div>);
+}
+
+export default function Home() {
+  const [state, setState] = useState({ loading: true });
+  const check = useCallback(async () => {
+    try { const user = await api("/me"); setState({ user }); }
+    catch { try { const s = await api("/setup"); setState({ needsSetup: s.needs_setup }); } catch { setState({ needsSetup: false, offline: true }); } }
+  }, []);
+  useEffect(() => { check(); }, [check]);
+  if (state.loading) return null;
+  if (state.user) return <Dashboard user={state.user} onLogout={check} />;
+  return <Auth needsSetup={state.needsSetup} onDone={check} />;
+}

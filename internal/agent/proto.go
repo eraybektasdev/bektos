@@ -1,0 +1,187 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/user"
+	"strconv"
+	"time"
+
+	"github.com/bektos/bektos/internal/sites"
+)
+
+// DefaultSocket is where panel-agent listens.
+const DefaultSocket = "/run/bektos/agent.sock"
+
+type Request struct {
+	Op     string        `json:"op"` // provision | deploy | logs | deprovision
+	Site   sites.Request `json:"site"`
+	Domain string        `json:"domain,omitempty"`
+}
+
+type Response struct {
+	OK     bool         `json:"ok"`
+	Error  string       `json:"error,omitempty"`
+	Result sites.Result `json:"result,omitempty"`
+	Text   string       `json:"text,omitempty"`
+}
+
+// Serve accepts one JSON request per connection. The socket is only reachable by
+// root and the panel's group, and the peer's group is not otherwise trusted.
+func Serve(sock, group string, p sites.Provisioner) error {
+	if err := os.MkdirAll(dirOf(sock), 0o750); err != nil {
+		return err
+	}
+	_ = os.Remove(sock)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		return err
+	}
+	gid, err := lookupGID(group)
+	if err != nil {
+		return err
+	}
+	// the socket's directory must be traversable by the panel group too
+	if err := os.Chown(dirOf(sock), 0, gid); err != nil {
+		return err
+	}
+	if err := os.Chown(sock, 0, gid); err != nil {
+		return err
+	}
+	if err := os.Chmod(sock, 0o660); err != nil {
+		return err
+	}
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			return err
+		}
+		go handle(c, p)
+	}
+}
+
+func handle(c net.Conn, p sites.Provisioner) {
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(15 * time.Minute))
+	var req Request
+	dec := json.NewDecoder(limitReader(c))
+	dec.DisallowUnknownFields()
+	enc := json.NewEncoder(c)
+	if err := dec.Decode(&req); err != nil {
+		_ = enc.Encode(Response{Error: "geçersiz istek"})
+		return
+	}
+	switch req.Op {
+	case "provision":
+		res, err := p.Provision(req.Site)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Result: res})
+	case "deploy":
+		res, err := p.Deploy(req.Site)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Result: res})
+	case "logs":
+		txt, err := p.Logs(req.Domain)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Text: txt})
+	case "deprovision":
+		if err := p.Deprovision(req.Domain); err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true})
+	default:
+		_ = enc.Encode(Response{Error: "bilinmeyen işlem"})
+	}
+}
+
+// Client implements sites.Provisioner by talking to panel-agent.
+type Client struct{ Socket string }
+
+func (c Client) call(req Request) (Response, error) {
+	conn, err := net.DialTimeout("unix", c.Socket, 5*time.Second)
+	if err != nil {
+		return Response{}, fmt.Errorf("panel-agent'a bağlanılamadı: %w", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Minute))
+	if err := json.NewEncoder(conn).Encode(req); err != nil {
+		return Response{}, err
+	}
+	var resp Response
+	if err := json.NewDecoder(conn).Decode(&resp); err != nil {
+		return Response{}, err
+	}
+	if !resp.OK {
+		return resp, errors.New(resp.Error)
+	}
+	return resp, nil
+}
+
+func (c Client) Provision(r sites.Request) (sites.Result, error) {
+	resp, err := c.call(Request{Op: "provision", Site: r})
+	return resp.Result, err
+}
+
+func (c Client) Deploy(r sites.Request) (sites.Result, error) {
+	resp, err := c.call(Request{Op: "deploy", Site: r})
+	return resp.Result, err
+}
+
+func (c Client) Logs(domain string) (string, error) {
+	resp, err := c.call(Request{Op: "logs", Domain: domain})
+	return resp.Text, err
+}
+
+func (c Client) Deprovision(domain string) error {
+	_, err := c.call(Request{Op: "deprovision", Domain: domain})
+	return err
+}
+
+func lookupGID(name string) (int, error) {
+	g, err := user.LookupGroup(name)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(g.Gid)
+}
+
+func dirOf(p string) string {
+	for i := len(p) - 1; i >= 0; i-- {
+		if p[i] == '/' {
+			return p[:i]
+		}
+	}
+	return "."
+}
+
+func limitReader(c net.Conn) *limited { return &limited{c: c, n: 1 << 16} }
+
+type limited struct {
+	c net.Conn
+	n int
+}
+
+func (l *limited) Read(p []byte) (int, error) {
+	if l.n <= 0 {
+		return 0, errors.New("istek çok büyük")
+	}
+	if len(p) > l.n {
+		p = p[:l.n]
+	}
+	n, err := l.c.Read(p)
+	l.n -= n
+	return n, err
+}

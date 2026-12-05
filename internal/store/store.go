@@ -1,0 +1,235 @@
+// Package store persists panel state in SQLite.
+package store
+
+import (
+	"database/sql"
+	"errors"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type Store struct{ db *sql.DB }
+
+type User struct {
+	ID           int64  `json:"id"`
+	Username     string `json:"username"`
+	PasswordHash string `json:"-"`
+	Role         string `json:"role"`
+}
+
+type Site struct {
+	ID        int64     `json:"id"`
+	Domain    string    `json:"domain"`
+	Kind      string    `json:"kind"` // wordpress | nextjs | node | static
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
+	Port      int       `json:"port,omitempty"`
+	RepoURL   string    `json:"repo_url,omitempty"`
+	Branch    string    `json:"branch,omitempty"`
+}
+
+type AuditEntry struct {
+	ID     int64     `json:"id"`
+	Actor  string    `json:"actor"`
+	Action string    `json:"action"`
+	Detail string    `json:"detail"`
+	At     time.Time `json:"at"`
+}
+
+func Open(path string) (*Store, error) {
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db}
+	return s, s.migrate()
+}
+
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) migrate() error {
+	_, err := s.db.Exec(`
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL,
+  password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'admin');
+CREATE TABLE IF NOT EXISTS sessions(
+  token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sites(
+  id INTEGER PRIMARY KEY, domain TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
+  status TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS audit(
+  id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
+  detail TEXT NOT NULL, at INTEGER NOT NULL);`)
+	if err != nil {
+		return err
+	}
+	for _, col := range []string{"port INTEGER NOT NULL DEFAULT 0", "repo_url TEXT NOT NULL DEFAULT ''", "branch TEXT NOT NULL DEFAULT ''"} {
+		if _, err := s.db.Exec("ALTER TABLE sites ADD COLUMN " + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	return nil
+}
+
+// NextPort returns the lowest free loopback port in [min,max].
+func (s *Store) NextPort(min, max int) (int, error) {
+	var cur int
+	if err := s.db.QueryRow(`SELECT COALESCE(MAX(port),0) FROM sites`).Scan(&cur); err != nil {
+		return 0, err
+	}
+	if cur < min {
+		return min, nil
+	}
+	if cur+1 <= max {
+		return cur + 1, nil
+	}
+	// wrap: find a gap
+	rows, err := s.db.Query(`SELECT port FROM sites WHERE port>0`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	used := map[int]bool{}
+	for rows.Next() {
+		var p int
+		_ = rows.Scan(&p)
+		used[p] = true
+	}
+	for p := min; p <= max; p++ {
+		if !used[p] {
+			return p, nil
+		}
+	}
+	return 0, errors.New("boş port kalmadı")
+}
+
+// ---- users / sessions ----
+
+func (s *Store) UserCount() (n int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	return
+}
+
+func (s *Store) CreateUser(username, hash, role string) (*User, error) {
+	r, err := s.db.Exec(`INSERT INTO users(username,password_hash,role) VALUES(?,?,?)`, username, hash, role)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := r.LastInsertId()
+	return &User{ID: id, Username: username, Role: role}, nil
+}
+
+func (s *Store) UserByName(name string) (*User, error) {
+	u := &User{}
+	err := s.db.QueryRow(`SELECT id,username,password_hash,role FROM users WHERE username=?`, name).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return u, err
+}
+
+func (s *Store) CreateSession(tokenHash string, userID int64, ttl time.Duration) error {
+	_, err := s.db.Exec(`INSERT INTO sessions VALUES(?,?,?)`, tokenHash, userID, time.Now().Add(ttl).Unix())
+	return err
+}
+
+func (s *Store) UserBySession(tokenHash string) (*User, error) {
+	u := &User{}
+	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role FROM sessions s
+JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, time.Now().Unix()).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return u, err
+}
+
+func (s *Store) DeleteSession(tokenHash string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash=?`, tokenHash)
+	return err
+}
+
+// ---- sites ----
+
+func (s *Store) CreateSite(domain, kind, status string, port int, repo, branch string) (*Site, error) {
+	now := time.Now()
+	r, err := s.db.Exec(`INSERT INTO sites(domain,kind,status,created_at,port,repo_url,branch) VALUES(?,?,?,?,?,?,?)`, domain, kind, status, now.Unix(), port, repo, branch)
+	if err != nil {
+		return nil, err
+	}
+	id, _ := r.LastInsertId()
+	return &Site{ID: id, Domain: domain, Kind: kind, Status: status, CreatedAt: now, Port: port, RepoURL: repo, Branch: branch}, nil
+}
+
+func (s *Store) ListSites() ([]Site, error) {
+	rows, err := s.db.Query(`SELECT id,domain,kind,status,created_at,port,repo_url,branch FROM sites ORDER BY id DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Site{}
+	for rows.Next() {
+		var x Site
+		var ts int64
+		if err := rows.Scan(&x.ID, &x.Domain, &x.Kind, &x.Status, &ts, &x.Port, &x.RepoURL, &x.Branch); err != nil {
+			return nil, err
+		}
+		x.CreatedAt = time.Unix(ts, 0)
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) SiteByID(id int64) (*Site, error) {
+	var x Site
+	var ts int64
+	err := s.db.QueryRow(`SELECT id,domain,kind,status,created_at,port,repo_url,branch FROM sites WHERE id=?`, id).
+		Scan(&x.ID, &x.Domain, &x.Kind, &x.Status, &ts, &x.Port, &x.RepoURL, &x.Branch)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	x.CreatedAt = time.Unix(ts, 0)
+	return &x, err
+}
+
+func (s *Store) SetSiteStatus(id int64, status string) error {
+	_, err := s.db.Exec(`UPDATE sites SET status=? WHERE id=?`, status, id)
+	return err
+}
+
+func (s *Store) DeleteSite(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM sites WHERE id=?`, id)
+	return err
+}
+
+// ---- audit ----
+
+func (s *Store) Audit(actor, action, detail string) {
+	_, _ = s.db.Exec(`INSERT INTO audit(actor,action,detail,at) VALUES(?,?,?,?)`, actor, action, detail, time.Now().Unix())
+}
+
+func (s *Store) ListAudit(limit int) ([]AuditEntry, error) {
+	rows, err := s.db.Query(`SELECT id,actor,action,detail,at FROM audit ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AuditEntry{}
+	for rows.Next() {
+		var e AuditEntry
+		var ts int64
+		if err := rows.Scan(&e.ID, &e.Actor, &e.Action, &e.Detail, &ts); err != nil {
+			return nil, err
+		}
+		e.At = time.Unix(ts, 0)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}

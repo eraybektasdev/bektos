@@ -1,0 +1,454 @@
+// Package api exposes the panel's REST API (the single source of truth for UI and agents).
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/bektos/bektos/internal/sites"
+	"github.com/bektos/bektos/internal/store"
+	"github.com/bektos/bektos/internal/system"
+)
+
+const (
+	cookieName = "bektos_session"
+	sessionTTL = 24 * time.Hour
+)
+
+type Server struct {
+	st       *store.Store
+	prov     sites.Provisioner
+	mu       sync.Mutex
+	createMu sync.Mutex
+	fails    map[string][]time.Time // login rate limiting by IP
+	// Secure cookie flag; true when served over HTTPS.
+	SecureCookies bool
+}
+
+func New(st *store.Store, prov sites.Provisioner) *Server {
+	return &Server{st: st, prov: prov, fails: map[string][]time.Time{}}
+}
+
+type ctxKey struct{}
+
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.DefaultCost)
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	mux.HandleFunc("GET /api/v1/setup", s.setupStatus)
+	mux.HandleFunc("POST /api/v1/setup", s.setup)
+	mux.HandleFunc("POST /api/v1/login", s.login)
+	mux.Handle("POST /api/v1/logout", s.auth(http.HandlerFunc(s.logout)))
+	mux.Handle("GET /api/v1/me", s.auth(http.HandlerFunc(s.me)))
+	mux.Handle("GET /api/v1/system", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, system.Get()) })))
+	mux.Handle("GET /api/v1/sites", s.auth(http.HandlerFunc(s.listSites)))
+	mux.Handle("POST /api/v1/sites", s.auth(http.HandlerFunc(s.createSite)))
+	mux.Handle("DELETE /api/v1/sites/{id}", s.auth(http.HandlerFunc(s.deleteSite)))
+	mux.Handle("POST /api/v1/sites/{id}/deploy", s.auth(http.HandlerFunc(s.deploySite)))
+	mux.Handle("GET /api/v1/sites/{id}/logs", s.auth(http.HandlerFunc(s.siteLogs)))
+	mux.Handle("GET /api/v1/audit", s.auth(http.HandlerFunc(s.listAudit)))
+	return secureHeaders(mux)
+}
+
+// ---- helpers ----
+
+func secureHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("Cache-Control", "no-store")
+		// Mutating requests must be JSON: blocks classic cross-site form posts.
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && r.Method != http.MethodDelete &&
+			!strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			writeErr(w, 415, "Content-Type application/json gerekli")
+			return
+		}
+		if r.Method == http.MethodDelete && r.Header.Get("X-Requested-With") == "" {
+			writeErr(w, 403, "X-Requested-With başlığı gerekli")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+func decode(r *http.Request, v any) error {
+	r.Body = http.MaxBytesReader(nil, r.Body, 1<<20)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	return dec.Decode(v)
+}
+
+func hashToken(t string) string {
+	h := sha256.Sum256([]byte(t))
+	return hex.EncodeToString(h[:])
+}
+
+func newToken() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func clientIP(r *http.Request) string {
+	// Behind Caddy on the same host we trust no forwarded headers by default.
+	h := r.RemoteAddr
+	if i := strings.LastIndex(h, ":"); i > 0 {
+		return h[:i]
+	}
+	return h
+}
+
+func (s *Server) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(cookieName)
+		if err != nil {
+			writeErr(w, 401, "oturum gerekli")
+			return
+		}
+		u, err := s.st.UserBySession(hashToken(c.Value))
+		if err != nil {
+			writeErr(w, 401, "oturum geçersiz")
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, u)))
+	})
+}
+
+func userOf(r *http.Request) *store.User { return r.Context().Value(ctxKey{}).(*store.User) }
+
+func (s *Server) startSession(w http.ResponseWriter, u *store.User) error {
+	tok := newToken()
+	if err := s.st.CreateSession(hashToken(tok), u.ID, sessionTTL); err != nil {
+		return err
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true,
+		Secure: s.SecureCookies, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	return nil
+}
+
+// ---- auth handlers ----
+
+type creds struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
+	n, _ := s.st.UserCount()
+	writeJSON(w, 200, map[string]bool{"needs_setup": n == 0})
+}
+
+func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
+	var c creds
+	if err := decode(r, &c); err != nil {
+		writeErr(w, 400, "geçersiz istek")
+		return
+	}
+	c.Username = strings.TrimSpace(c.Username)
+	if len(c.Username) < 3 || len(c.Password) < 10 {
+		writeErr(w, 400, "kullanıcı adı en az 3, parola en az 10 karakter olmalı")
+		return
+	}
+	s.mu.Lock() // serialize so only one first admin can ever be created
+	defer s.mu.Unlock()
+	if n, _ := s.st.UserCount(); n > 0 {
+		writeErr(w, 409, "kurulum zaten yapılmış")
+		return
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(c.Password), bcrypt.DefaultCost)
+	if err != nil {
+		writeErr(w, 500, "hata")
+		return
+	}
+	u, err := s.st.CreateUser(c.Username, string(hash), "admin")
+	if err != nil {
+		writeErr(w, 500, "kullanıcı oluşturulamadı")
+		return
+	}
+	s.st.Audit(u.Username, "setup", "ilk yönetici oluşturuldu")
+	if err := s.startSession(w, u); err != nil {
+		writeErr(w, 500, "oturum açılamadı")
+		return
+	}
+	writeJSON(w, 201, u)
+}
+
+func (s *Server) rateLimited(ip string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cut := time.Now().Add(-10 * time.Minute)
+	kept := s.fails[ip][:0]
+	for _, t := range s.fails[ip] {
+		if t.After(cut) {
+			kept = append(kept, t)
+		}
+	}
+	s.fails[ip] = kept
+	return len(kept) >= 10
+}
+
+func (s *Server) recordFail(ip string) {
+	s.mu.Lock()
+	s.fails[ip] = append(s.fails[ip], time.Now())
+	s.mu.Unlock()
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	ip := clientIP(r)
+	if s.rateLimited(ip) {
+		writeErr(w, 429, "çok fazla deneme, 10 dakika sonra tekrar deneyin")
+		return
+	}
+	var c creds
+	if err := decode(r, &c); err != nil {
+		writeErr(w, 400, "geçersiz istek")
+		return
+	}
+	u, err := s.st.UserByName(strings.TrimSpace(c.Username))
+	hash := string(dummyHash) // equalize timing when the user does not exist
+	if err == nil {
+		hash = u.PasswordHash
+	}
+	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(c.Password)) != nil || err != nil {
+		s.recordFail(ip)
+		writeErr(w, 401, "kullanıcı adı veya parola hatalı")
+		return
+	}
+	if err := s.startSession(w, u); err != nil {
+		writeErr(w, 500, "oturum açılamadı")
+		return
+	}
+	s.st.Audit(u.Username, "login", ip)
+	writeJSON(w, 200, u)
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if c, err := r.Cookie(cookieName); err == nil {
+		_ = s.st.DeleteSession(hashToken(c.Value))
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", MaxAge: -1, HttpOnly: true})
+	writeJSON(w, 200, map[string]string{"status": "ok"})
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, userOf(r)) }
+
+// ---- sites ----
+
+func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
+	l, err := s.st.ListSites()
+	if err != nil {
+		writeErr(w, 500, "liste alınamadı")
+		return
+	}
+	writeJSON(w, 200, l)
+}
+
+type createSiteReq struct {
+	RepoURL    string            `json:"repo_url"`
+	Branch     string            `json:"branch"`
+	Env        map[string]string `json:"env"`
+	Domain     string            `json:"domain"`
+	Kind       string            `json:"kind"`
+	AdminEmail string            `json:"admin_email"`
+	DryRun     bool              `json:"dry_run"` // agents can preview without side effects
+}
+
+func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
+	var req createSiteReq
+	if err := decode(r, &req); err != nil {
+		writeErr(w, 400, "geçersiz istek")
+		return
+	}
+	domain, err := sites.ValidateDomain(req.Domain)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if !sites.Kinds[req.Kind] {
+		writeErr(w, 400, "tür wordpress, nextjs, node veya static olmalı")
+		return
+	}
+	if req.Kind == "wordpress" {
+		if err := sites.ValidateEmail(req.AdminEmail); err != nil {
+			writeErr(w, 400, "WordPress için geçerli bir yönetici e-postası gerekli")
+			return
+		}
+	}
+	preq := sites.Request{Domain: domain, Kind: req.Kind, AdminEmail: strings.TrimSpace(req.AdminEmail)}
+	isApp := req.Kind == "nextjs" || req.Kind == "node"
+	if isApp {
+		if req.Branch == "" {
+			req.Branch = "main"
+		}
+		for _, e := range []error{sites.ValidateRepoURL(req.RepoURL), sites.ValidateBranch(req.Branch), sites.ValidateEnv(req.Env)} {
+			if e != nil {
+				writeErr(w, 400, e.Error())
+				return
+			}
+		}
+		preq.RepoURL, preq.Branch, preq.Env = strings.TrimSpace(req.RepoURL), req.Branch, req.Env
+	}
+	if req.DryRun {
+		res, _ := sites.DryRun{}.Provision(preq)
+		writeJSON(w, 200, map[string]any{"dry_run": true, "steps": res.Steps})
+		return
+	}
+	if existing, _ := s.st.ListSites(); existing != nil {
+		for _, e := range existing {
+			if e.Domain == domain {
+				writeErr(w, 409, "bu alan adı zaten ekli")
+				return
+			}
+		}
+	}
+	s.createMu.Lock() // serialize creates so port allocation and provisioning cannot race
+	defer s.createMu.Unlock()
+	if isApp {
+		port, err := s.st.NextPort(sites.PortMin, sites.PortMax)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		preq.Port = port
+	}
+	res, err := s.prov.Provision(preq)
+	if err != nil {
+		writeErr(w, 500, "kurulum başarısız: "+err.Error())
+		return
+	}
+	steps := res.Steps
+	site, err := s.st.CreateSite(domain, req.Kind, "active", preq.Port, preq.RepoURL, preq.Branch)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE") {
+			writeErr(w, 409, "bu alan adı zaten ekli")
+			return
+		}
+		writeErr(w, 500, "site kaydedilemedi")
+		return
+	}
+	s.st.Audit(userOf(r).Username, "site.create", domain+" ("+req.Kind+")")
+	writeJSON(w, 201, map[string]any{"site": site, "steps": steps, "credentials": res.Credentials})
+}
+
+func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "geçersiz id")
+		return
+	}
+	site, err := s.st.SiteByID(id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, 404, "site bulunamadı")
+		return
+	} else if err != nil {
+		writeErr(w, 500, "hata")
+		return
+	}
+	if err := s.prov.Deprovision(site.Domain); err != nil {
+		writeErr(w, 500, "silinemedi: "+err.Error())
+		return
+	}
+	_ = s.st.DeleteSite(id)
+	s.st.Audit(userOf(r).Username, "site.delete", site.Domain)
+	writeJSON(w, 200, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
+	l, err := s.st.ListAudit(100)
+	if err != nil {
+		writeErr(w, 500, "hata")
+		return
+	}
+	writeJSON(w, 200, l)
+}
+
+type deployReq struct {
+	Env map[string]string `json:"env"` // optional: replaces the app's environment
+}
+
+func (s *Server) appSite(w http.ResponseWriter, r *http.Request) *store.Site {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeErr(w, 400, "geçersiz id")
+		return nil
+	}
+	site, err := s.st.SiteByID(id)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, 404, "site bulunamadı")
+		return nil
+	} else if err != nil {
+		writeErr(w, 500, "hata")
+		return nil
+	}
+	if site.Kind != "nextjs" && site.Kind != "node" {
+		writeErr(w, 400, "bu işlem yalnızca Next.js/Node siteleri için")
+		return nil
+	}
+	return site
+}
+
+func (s *Server) deploySite(w http.ResponseWriter, r *http.Request) {
+	site := s.appSite(w, r)
+	if site == nil {
+		return
+	}
+	var body deployReq
+	if r.ContentLength != 0 {
+		if err := decode(r, &body); err != nil {
+			writeErr(w, 400, "geçersiz istek")
+			return
+		}
+	}
+	if err := sites.ValidateEnv(body.Env); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	res, err := s.prov.Deploy(sites.Request{Domain: site.Domain, Kind: site.Kind, Port: site.Port,
+		RepoURL: site.RepoURL, Branch: site.Branch, Env: body.Env})
+	if err != nil {
+		s.st.Audit(userOf(r).Username, "site.deploy.failed", site.Domain)
+		writeErr(w, 500, "yayın başarısız: "+err.Error())
+		return
+	}
+	s.st.Audit(userOf(r).Username, "site.deploy", site.Domain)
+	writeJSON(w, 200, map[string]any{"steps": res.Steps})
+}
+
+func (s *Server) siteLogs(w http.ResponseWriter, r *http.Request) {
+	site := s.appSite(w, r)
+	if site == nil {
+		return
+	}
+	txt, err := s.prov.Logs(site.Domain)
+	if err != nil {
+		writeErr(w, 500, "günlük alınamadı")
+		return
+	}
+	writeJSON(w, 200, map[string]string{"logs": txt})
+}

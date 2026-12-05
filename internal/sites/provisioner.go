@@ -1,0 +1,129 @@
+// Package sites provisions hosted sites. Real provisioning is performed by the
+// privileged panel-agent (later milestone); DryRun records intended steps only.
+package sites
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+var Kinds = map[string]bool{"wordpress": true, "nextjs": true, "node": true, "static": true}
+
+var domainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+
+// ValidateDomain normalizes and validates a hostname. It rejects anything that
+// could be abused in file paths or web-server config.
+func ValidateDomain(d string) (string, error) {
+	d = strings.ToLower(strings.TrimSpace(d))
+	if len(d) > 253 || !domainRe.MatchString(d) {
+		return "", fmt.Errorf("geçersiz alan adı")
+	}
+	return d, nil
+}
+
+// Request describes a site to create.
+type Request struct {
+	Domain     string            `json:"domain"`
+	Kind       string            `json:"kind"`
+	AdminEmail string            `json:"admin_email,omitempty"`
+	Port       int               `json:"port,omitempty"`     // node/nextjs: loopback port assigned by the panel
+	RepoURL    string            `json:"repo_url,omitempty"` // node/nextjs: https git URL
+	Branch     string            `json:"branch,omitempty"`
+	Env        map[string]string `json:"env,omitempty"` // nil on redeploy = keep existing
+}
+
+const (
+	PortMin = 20000
+	PortMax = 29999
+)
+
+var (
+	repoRe   = regexp.MustCompile(`^https://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?/[A-Za-z0-9._~/-]{1,200}$`)
+	branchRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$`)
+	envKeyRe = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,63}$`)
+)
+
+// ValidateRepoURL accepts only plain https URLs without credentials, query or fragment.
+func ValidateRepoURL(u string) error {
+	u = strings.TrimSpace(u)
+	if !repoRe.MatchString(u) || strings.Contains(u, "..") {
+		return fmt.Errorf("geçersiz depo adresi (https://... olmalı, kullanıcı adı/parola içermemeli)")
+	}
+	return nil
+}
+
+func ValidateBranch(b string) error {
+	if !branchRe.MatchString(b) || strings.Contains(b, "..") {
+		return fmt.Errorf("geçersiz dal adı")
+	}
+	return nil
+}
+
+// ValidateEnv checks environment variable names/values for a node app.
+func ValidateEnv(env map[string]string) error {
+	if len(env) > 100 {
+		return fmt.Errorf("en fazla 100 ortam değişkeni")
+	}
+	for k, v := range env {
+		if !envKeyRe.MatchString(k) {
+			return fmt.Errorf("geçersiz değişken adı: %s", k)
+		}
+		if k == "PORT" || k == "NODE_ENV" || k == "HOME" || k == "PATH" {
+			return fmt.Errorf("%s panel tarafından yönetilir", k)
+		}
+		if len(v) > 4096 || strings.ContainsAny(v, "\n\r\x00") {
+			return fmt.Errorf("%s değeri geçersiz (satır sonu içeremez)", k)
+		}
+	}
+	return nil
+}
+
+// Result is what provisioning produced. Credentials are shown once and never stored.
+type Result struct {
+	Steps       []string          `json:"steps"`
+	Credentials map[string]string `json:"credentials,omitempty"`
+}
+
+var emailRe = regexp.MustCompile(`^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,63}$`)
+
+func ValidateEmail(e string) error {
+	if !emailRe.MatchString(strings.TrimSpace(e)) {
+		return fmt.Errorf("geçersiz e-posta")
+	}
+	return nil
+}
+
+// Provisioner creates and removes the on-server resources of a site.
+type Provisioner interface {
+	Provision(Request) (Result, error)
+	Deploy(Request) (Result, error) // node/nextjs: build a new release and switch to it
+	Logs(domain string) (string, error)
+	Deprovision(domain string) error
+}
+
+// DryRun only describes what would be done.
+type DryRun struct{}
+
+func (DryRun) Provision(r Request) (Result, error) {
+	steps := []string{
+		"sistem kullanıcısı oluştur",
+		"/srv/sites/" + r.Domain + " dizinini hazırla",
+		"Caddy sanal host'u yaz ve otomatik SSL iste",
+	}
+	switch r.Kind {
+	case "wordpress":
+		steps = append(steps, "PHP-FPM havuzu oluştur", "veritabanı + kullanıcı oluştur", "WordPress indir ve wp-cli ile kur")
+	case "nextjs", "node":
+		steps = append(steps, "systemd servisi oluştur", "Git deploy anahtarı üret")
+	}
+	return Result{Steps: steps}, nil
+}
+
+func (d DryRun) Deploy(r Request) (Result, error) {
+	return Result{Steps: []string{"git clone " + r.RepoURL, "npm ci && npm run build", "yeni sürüme geç ve servisi yeniden başlat"}}, nil
+}
+
+func (DryRun) Logs(string) (string, error) { return "(dry-run: günlük yok)", nil }
+
+func (DryRun) Deprovision(string) error { return nil }
