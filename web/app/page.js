@@ -54,6 +54,7 @@ function Dashboard({ user, onLogout }) {
   const [bk, setBk] = useState(null); const [cl, setCl] = useState(null); const [pu, setPu] = useState(null); const [dbi, setDbi] = useState(null); const [fm, setFm] = useState(null); const [edit, setEdit] = useState(null); const [logs, setLogs] = useState(null); const [report, setReport] = useState(null);
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
   const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
+  const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
   const [rmf, setRmf] = useState({ endpoint: "", region: "", bucket: "", prefix: "", access_key: "", secret_key: "", passphrase: "", keep: 14 });
   const [sec, setSec] = useState(null); const [secCode, setSecCode] = useState(""); const [secPw, setSecPw] = useState(""); const [pw1, setPw1] = useState(""); const [pw2, setPw2] = useState(""); const [recov, setRecov] = useState(null);
   const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null);
@@ -86,6 +87,12 @@ function Dashboard({ user, onLogout }) {
   const restoreBackup = (b) => { const typed = prompt("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:"); if (typed === null) return;
     run("Geri yükleniyor…", async () => { const r = await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed }); setRes({ title: "Geri yüklendi", steps: r.steps }); await openBackups(bk.site); }); };
   const delBackup = (b) => { if (!confirm("Bu yedek silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); }); };
+
+  // php
+  const phSync = (r, site) => { setPh({ site, ...r }); setPhf({ version: r.version, memory_limit: r.settings.memory_limit || "", upload_max_filesize: r.settings.upload_max_filesize || "", post_max_size: r.settings.post_max_size || "", max_execution_time: r.settings.max_execution_time || "", max_input_vars: r.settings.max_input_vars || "" }); };
+  const phOpen = (s) => run("PHP ayarları okunuyor…", async () => phSync(await api("/sites/" + s.id + "/php"), s));
+  const phSave = () => { if (phf.version !== ph.version && !confirm("PHP " + ph.version + " → " + phf.version + " sürümüne geçilsin mi?\nÖnce yapılandırma denenir; site yanıt vermezse kendiliğinden eski sürüme dönülür. Eklentiniz yeni sürümle uyumlu olmayabilir.")) return;
+    run("PHP ayarları uygulanıyor…", async () => { const n = (v) => Number(v) || 0; const r = await api("/sites/" + ph.site.id + "/php", "PUT", { version: phf.version, settings: { memory_limit: phf.memory_limit, upload_max_filesize: phf.upload_max_filesize, post_max_size: phf.post_max_size, max_execution_time: n(phf.max_execution_time), max_input_vars: n(phf.max_input_vars) } }); phSync(r, ph.site); setOkMsg(r.steps.join(" · ")); }); };
 
   // cron
   const crOpen = (s) => run("Görevler okunuyor…", async () => { setCrLog(null); setCr({ site: s, ...(await api("/sites/" + s.id + "/cron")) }); });
@@ -159,6 +166,7 @@ function Dashboard({ user, onLogout }) {
     { label: "Güvenlik taraması", icon: I.Bug, onClick: () => scan(s), hidden: !wp(s) },
     { label: "Yeniden yayınla", icon: I.Play, onClick: () => deploy(s), hidden: wp(s) || s.kind === "static" },
     { label: "Günlük", icon: I.FileText, onClick: () => showLogs(s), hidden: wp(s) || s.kind === "static" },
+    { label: "PHP ayarları", icon: I.Gauge, onClick: () => phOpen(s), hidden: !wp(s) },
     { label: "Zamanlı görevler", icon: I.Clock, onClick: () => crOpen(s), hidden: s.kind === "static" },
     { label: "Sil", icon: I.Trash, onClick: () => del(s), danger: true },
   ];
@@ -319,6 +327,20 @@ function Dashboard({ user, onLogout }) {
         {bk.list.length === 0 && <Note>Henüz yedek yok.</Note>}
         {bk.list.map((b) => (<div className="ig-list-row" key={b.name} style={{ flexWrap: "wrap" }}><div style={{ flex: 1, minWidth: 180 }}><span className="ig-strong">{dt(b.created_at)}</span><div style={{ display: "flex", gap: 6, marginTop: 4 }}><Pill>{fmtSize(b.size)}</Pill>{b.local && <Pill tone="info">sunucuda</Pill>}{b.remote && <Pill tone="pos">uzakta</Pill>}</div></div>
           <Btn disabled={!!busyMsg} onClick={() => restoreBackup(b)}>{b.local ? "Geri yükle" : "Uzaktan geri yükle"}</Btn><Btn kind="danger" disabled={!!busyMsg} onClick={() => delBackup(b)}>Sil</Btn></div>))}
+      </Drawer>}
+
+      {ph && <Drawer title={"PHP ayarları: " + ph.site.domain} sub={"Şu an PHP " + ph.version + ". Boş bırakılan alan PHP varsayılanını kullanır."} onClose={() => setPh(null)}
+        footer={<Btn kind="primary" disabled={!!busyMsg} onClick={phSave}>Uygula</Btn>}>
+        <Field label="PHP sürümü"><select className="ig-field" value={phf.version} onChange={(e) => setPhf({ ...phf, version: e.target.value })}>{ph.installed.map((v) => <option key={v} value={v}>PHP {v}{v === ph.version ? " (şu an)" : ""}</option>)}</select></Field>
+        {ph.installed.length < 2 && <Note>Sunucuda yalnızca PHP {ph.installed[0]} kurulu. Başka sürüm için önce sunucuya kurulması gerekir (docs/php.md).</Note>}
+        <div className="bk-form">
+          <Field label={"Bellek sınırı (varsayılan " + ph.defaults.memory_limit + ")"}><Txt v={phf.memory_limit} set={(v) => setPhf({ ...phf, memory_limit: v })} placeholder="256M" /></Field>
+          <Field label={"En büyük yükleme (varsayılan " + ph.defaults.upload_max_filesize + ")"}><Txt v={phf.upload_max_filesize} set={(v) => setPhf({ ...phf, upload_max_filesize: v })} placeholder="64M" /></Field>
+          <Field label={"En büyük POST (varsayılan " + ph.defaults.post_max_size + ")"}><Txt v={phf.post_max_size} set={(v) => setPhf({ ...phf, post_max_size: v })} placeholder="64M" /></Field>
+          <Field label={"Çalışma süresi sn (varsayılan " + ph.defaults.max_execution_time + ")"}><Txt v={phf.max_execution_time} set={(v) => setPhf({ ...phf, max_execution_time: v })} placeholder="120" /></Field>
+          <Field label={"max_input_vars (varsayılan " + ph.defaults.max_input_vars + ")"}><Txt v={phf.max_input_vars} set={(v) => setPhf({ ...phf, max_input_vars: v })} placeholder="3000" /></Field>
+        </div>
+        <Note>POST sınırı, yükleme sınırından küçük olamaz. Değişiklik sonrası site yanıt vermezse otomatik eski hâline döner.</Note>
       </Drawer>}
 
       {cr && <Drawer title={"Zamanlı görevler: " + cr.site.domain} sub="Komutlar yalnızca bu sitenin kendi kullanıcısıyla, site klasöründe çalışır. Çıktı cron.log dosyasına yazılır." onClose={() => setCr(null)}

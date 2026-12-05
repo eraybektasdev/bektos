@@ -86,6 +86,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/backups", s.auth(http.HandlerFunc(s.createBackup)))
 	mux.Handle("POST /api/v1/sites/{id}/backups/{name}/restore", s.auth(http.HandlerFunc(s.restoreBackup)))
 	mux.Handle("DELETE /api/v1/sites/{id}/backups/{name}", s.auth(http.HandlerFunc(s.deleteBackup)))
+	mux.Handle("GET /api/v1/sites/{id}/php", s.auth(http.HandlerFunc(s.phpInfo)))
+	mux.Handle("PUT /api/v1/sites/{id}/php", s.auth(http.HandlerFunc(s.phpSet)))
 	mux.Handle("GET /api/v1/sites/{id}/cron", s.auth(http.HandlerFunc(s.cronList)))
 	mux.Handle("GET /api/v1/sites/{id}/cron/log", s.auth(http.HandlerFunc(s.cronLog)))
 	mux.Handle("POST /api/v1/sites/{id}/cron", s.auth(s.sessionOnly(http.HandlerFunc(s.cronAdd))))

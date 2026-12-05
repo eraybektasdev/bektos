@@ -27,6 +27,7 @@ type Request struct {
 	File    *sites.FileOp   `json:"file,omitempty"`
 	Remote  *sites.RemoteOp `json:"remote,omitempty"`
 	Cron    *sites.CronOp   `json:"cron,omitempty"`
+	PHP     *sites.PHPOp    `json:"php,omitempty"`
 	Slug    string          `json:"slug,omitempty"`
 }
 
@@ -39,6 +40,7 @@ type Response struct {
 	DB        *sites.DBResult     `json:"db,omitempty"`
 	RemoteRes *sites.RemoteResult `json:"remote_result,omitempty"`
 	CronRes   *sites.CronResult   `json:"cron_result,omitempty"`
+	PHPRes    *sites.PHPResult    `json:"php_result,omitempty"`
 	Files     *sites.FileResult   `json:"files,omitempty"`
 	Backup    *sites.BackupInfo   `json:"backup,omitempty"`
 	Backups   []sites.BackupInfo  `json:"backups,omitempty"`
@@ -139,6 +141,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: res})
+	case "php":
+		if req.PHP == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		pr, err := p.PHP(req.Domain, *req.PHP)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, PHPRes: &pr})
 	case "cron":
 		if req.Cron == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -284,6 +297,14 @@ func (c Client) Backups(domain string) ([]sites.BackupInfo, error) {
 func (c Client) Restore(domain, name string) (sites.Result, error) {
 	resp, err := c.call(Request{Op: "restore", Domain: domain, Name: name})
 	return resp.Result, err
+}
+
+func (c Client) PHP(domain string, op sites.PHPOp) (sites.PHPResult, error) {
+	resp, err := c.call(Request{Op: "php", Domain: domain, PHP: &op})
+	if err != nil || resp.PHPRes == nil {
+		return sites.PHPResult{}, err
+	}
+	return *resp.PHPRes, nil
 }
 
 func (c Client) Cron(domain string, op sites.CronOp) (sites.CronResult, error) {

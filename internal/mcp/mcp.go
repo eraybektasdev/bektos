@@ -226,6 +226,27 @@ var tools = []tool{
 	{"get_remote_backup_status", "Uzak (sunucu dışı, S3 uyumlu) yedek ayarının durumunu verir: açık mı, hangi kova, şifreli mi. Gizli anahtarlar asla döndürülmez. Ayarı yalnızca panel yöneticisi arayüzden değiştirebilir; list_backups uzaktaki kopyaları da (remote:true) gösterir ve restore_backup yalnızca uzakta kalan bir yedeği de geri yükleyebilir.",
 		obj(map[string]any{}),
 		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/remote", nil) }},
+	{"get_php_settings", "WordPress sitesinin PHP sürümünü, sunucuda kurulu sürümleri ve bellek/yükleme sınırlarını verir.",
+		obj(map[string]any{"site_id": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("GET", fmt.Sprintf("/sites/%d/php", id), nil)
+		}},
+	{"set_php_settings", "WordPress sitesinin PHP sınırlarını (memory_limit, upload_max_filesize, post_max_size, max_execution_time, max_input_vars) ve/veya PHP sürümünü değiştirir. Boş/0 değer = PHP varsayılanı; verilmeyen alanlar da varsayılana döner, bu yüzden önce get_php_settings ile mevcut değerleri alın. Sürüm değişimi sonrası site yanıt vermezse otomatik geri alınır.",
+		obj(map[string]any{"site_id": intg, "version": str, "memory_limit": str, "upload_max_filesize": str, "post_max_size": str, "max_execution_time": intg, "max_input_vars": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			num := func(k string) int { n, _ := intArg(a, k); return int(n) }
+			return s.api("PUT", fmt.Sprintf("/sites/%d/php", id), map[string]any{"version": strArg(a, "version"), "settings": map[string]any{
+				"memory_limit": strArg(a, "memory_limit"), "upload_max_filesize": strArg(a, "upload_max_filesize"), "post_max_size": strArg(a, "post_max_size"),
+				"max_execution_time": num("max_execution_time"), "max_input_vars": num("max_input_vars")}})
+		}},
 	{"list_cron_jobs", "Bir sitenin zamanlı görevlerini (cron) listeler. Görev eklemek/silmek komut çalıştırdığı için yalnızca panel yöneticisi arayüzden yapabilir.",
 		obj(map[string]any{"site_id": intg}, "site_id"),
 		func(s *Server, a map[string]any) (string, error) {

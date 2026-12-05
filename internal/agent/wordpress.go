@@ -225,7 +225,7 @@ func (l *Linux) Deprovision(domain string) error {
 	keep(l.H.Remove(cronDir + "/bektos-" + id))
 	keep(l.H.Remove(cronState + "/" + domain + ".json"))
 	_, _ = l.H.Run(ctx, "", "systemctl", "reload", "caddy")
-	if ver, e := l.H.Run(ctx, "", "php", "-r", `echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;`); e == nil && validPHPVer(ver) {
+	if ver := l.poolVersion(ctx, id); ver != "" { // the pool may have moved to another PHP version
 		keep(l.H.Remove("/etc/php/" + ver + "/fpm/pool.d/" + id + ".conf"))
 		_ = l.reloadPHP(ctx, ver)
 	}

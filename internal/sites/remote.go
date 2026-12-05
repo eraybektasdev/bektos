@@ -55,3 +55,10 @@ func (DryRun) Cron(domain string, op CronOp) (CronResult, error) {
 	}
 	return CronResult{}, fmt.Errorf("dry-run modunda zamanlı görev kullanılamaz (-agent-socket verin)")
 }
+
+func (DryRun) PHP(domain string, op PHPOp) (PHPResult, error) {
+	if op.Op == "info" {
+		return PHPResult{Version: "dry-run", Installed: []string{}, Defaults: PHPDefaults}, nil
+	}
+	return PHPResult{}, fmt.Errorf("dry-run modunda PHP ayarı kullanılamaz (-agent-socket verin)")
+}
