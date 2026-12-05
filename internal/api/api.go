@@ -91,6 +91,12 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/2fa/disable", s.auth(s.sessionOnly(http.HandlerFunc(s.twoFADisable))))
 	mux.Handle("POST /api/v1/password", s.auth(s.sessionOnly(http.HandlerFunc(s.changePassword))))
 	mux.Handle("POST /api/v1/sites/{id}/update", s.auth(http.HandlerFunc(s.updateWP)))
+	mux.Handle("GET /api/v1/sites/{id}/files", s.auth(http.HandlerFunc(s.filesList)))
+	mux.Handle("GET /api/v1/sites/{id}/files/content", s.auth(http.HandlerFunc(s.filesDownload)))
+	mux.Handle("PUT /api/v1/sites/{id}/files/content", s.auth(http.HandlerFunc(s.filesWrite)))
+	mux.Handle("POST /api/v1/sites/{id}/files/mkdir", s.auth(http.HandlerFunc(s.filesMkdir)))
+	mux.Handle("POST /api/v1/sites/{id}/files/rename", s.auth(http.HandlerFunc(s.filesRename)))
+	mux.Handle("DELETE /api/v1/sites/{id}/files", s.auth(http.HandlerFunc(s.filesDelete)))
 	mux.Handle("GET /api/v1/audit", s.auth(http.HandlerFunc(s.listAudit)))
 	return secureHeaders(mux)
 }

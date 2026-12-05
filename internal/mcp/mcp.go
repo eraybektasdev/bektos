@@ -7,6 +7,7 @@ package mcp
 import (
 	"bufio"
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const protocolVersion = "2024-11-05"
@@ -120,6 +122,47 @@ var tools = []tool{
 			}
 			return s.api("POST", fmt.Sprintf("/sites/%d/update", id), body)
 		}},
+	{"list_files", "WordPress sitesinin klasörünü listeler (path: site kökünden yol, ör. / veya /wp-content/themes). wp-config.php görünmez.",
+		obj(map[string]any{"site_id": intg, "path": str}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			p := strArg(a, "path")
+			if p == "" {
+				p = "/"
+			}
+			return s.api("GET", fmt.Sprintf("/sites/%d/files?path=%s", id, url.QueryEscape(p)), nil)
+		}},
+	{"read_file", "WordPress sitesindeki bir metin dosyasının içeriğini okur (en fazla 100 KB gösterilir). wp-config.php okunamaz.",
+		obj(map[string]any{"site_id": intg, "path": str}, "site_id", "path"),
+		toolReadFile},
+	{"write_file", "WordPress sitesinde dosya oluşturur ya da içeriğini DEĞİŞTİRİR (en fazla 1 MB metin). Eski içerik geri alınamaz: önce create_backup düşünün; kullanıcı onayı olmadan kod dosyalarını değiştirmeyin.",
+		obj(map[string]any{"site_id": intg, "path": str, "content": str}, "site_id", "path", "content"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			c, _ := a["content"].(string)
+			if len(c) > 1<<20 {
+				return "", fmt.Errorf("içerik 1 MB'tan büyük")
+			}
+			return s.api("PUT", fmt.Sprintf("/sites/%d/files/content", id), map[string]any{"path": strArg(a, "path"), "data": base64.StdEncoding.EncodeToString([]byte(c))})
+		}},
+	{"delete_file", "WordPress sitesinden dosya veya klasörü (içindekilerle) KALICI siler. confirm_path alanına silinecek yolu aynen yazın; kullanıcıdan onay almadan çağırmayın.",
+		obj(map[string]any{"site_id": intg, "path": str, "confirm_path": str}, "site_id", "path", "confirm_path"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			if strArg(a, "path") == "" || strArg(a, "path") != strArg(a, "confirm_path") {
+				return "", fmt.Errorf("confirm_path, path ile aynı olmalı")
+			}
+			return s.api("DELETE", fmt.Sprintf("/sites/%d/files?path=%s", id, url.QueryEscape(strArg(a, "path"))), nil)
+		}},
 	{"list_backups", "Bir sitenin yedeklerini listeler (en yeni önce). Son 7 yedek saklanır; paneller günde bir otomatik yedek alır.",
 		obj(map[string]any{"site_id": intg}, "site_id"),
 		func(s *Server, a map[string]any) (string, error) {
@@ -199,6 +242,38 @@ func toolDeploy(s *Server, a map[string]any) (string, error) {
 		body["env"] = env
 	}
 	return s.api("POST", fmt.Sprintf("/sites/%d/deploy", id), body)
+}
+
+func toolReadFile(s *Server, a map[string]any) (string, error) {
+	id, err := intArg(a, "site_id")
+	if err != nil {
+		return "", err
+	}
+	req, _ := http.NewRequest("GET", strings.TrimRight(s.BaseURL, "/")+fmt.Sprintf("/api/v1/sites/%d/files/content?path=%s", id, url.QueryEscape(strArg(a, "path"))), nil)
+	req.Header.Set("Authorization", "Bearer "+s.Token)
+	c := s.Client
+	if c == nil {
+		c = &http.Client{Timeout: 2 * time.Minute}
+	}
+	resp, err := c.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("panele ulaşılamadı: %w", err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 6<<20))
+	if resp.StatusCode >= 400 {
+		var e struct{ Error string }
+		_ = json.Unmarshal(b, &e)
+		return "", fmt.Errorf("panel HTTP %d: %s", resp.StatusCode, e.Error)
+	}
+	if bytes.IndexByte(b, 0) >= 0 || !utf8.Valid(b) {
+		return "", fmt.Errorf("bu bir ikili dosya (%d bayt), metin olarak gösterilemez", len(b))
+	}
+	out := string(b)
+	if len(out) > 100<<10 {
+		out = out[:100<<10] + fmt.Sprintf("\n… (kesildi, toplam %d bayt)", len(b))
+	}
+	return out, nil
 }
 
 func toolRestore(s *Server, a map[string]any) (string, error) {

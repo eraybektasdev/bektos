@@ -16,6 +16,7 @@ type fakeBackupProv struct {
 	made, restored, deleted []string
 	fail                    bool
 	updates                 []string
+	fileOps                 []sites.FileOp
 }
 
 func (f *fakeBackupProv) Backup(d string) (sites.BackupInfo, error) {
@@ -127,5 +128,68 @@ func TestUpdateEndpoint(t *testing.T) {
 	rr := do(t, h, "POST", "/api/v1/sites/1/update", `{"target":"all"}`, ck)
 	if rr.Code != 500 || !strings.Contains(rr.Body.String(), "geri yüklendi") || !strings.Contains(rr.Body.String(), "yedek alındı") {
 		t.Fatalf("failure must report rollback and steps: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func (f *fakeBackupProv) Files(d string, op sites.FileOp) (sites.FileResult, error) {
+	f.fileOps = append(f.fileOps, op)
+	if op.Path == "/nope" {
+		return sites.FileResult{}, fmt.Errorf("bulunamadı: /nope")
+	}
+	if op.Op == "list" {
+		return sites.FileResult{Entries: []sites.FileEntry{{Name: "wp-content", Type: "dir"}}}, nil
+	}
+	return sites.FileResult{Data: []byte("<script>alert(1)</script>")}, nil
+}
+
+func TestFileManagerEndpoints(t *testing.T) {
+	st, _ := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	prov := &fakeBackupProv{}
+	h := New(st, prov).Handler()
+	ck := do(t, h, "POST", "/api/v1/setup", `{"username":"admin","password":"correct-horse-battery"}`, nil).Result().Cookies()
+	do(t, h, "POST", "/api/v1/sites", `{"domain":"wp.example.com","kind":"wordpress","admin_email":"a@b.com"}`, ck)
+	do(t, h, "POST", "/api/v1/sites", `{"domain":"app.example.com","kind":"nextjs","repo_url":"https://github.com/a/b"}`, ck)
+	b := "/api/v1/sites/1/files"
+
+	if rr := do(t, h, "GET", b+"?path=/", "", ck); rr.Code != 200 || !strings.Contains(rr.Body.String(), "wp-content") {
+		t.Fatalf("list: %d %s", rr.Code, rr.Body)
+	}
+	rr := do(t, h, "GET", b+"/content?path=/x.html", "", ck)
+	if rr.Code != 200 || rr.Header().Get("Content-Type") != "application/octet-stream" ||
+		!strings.HasPrefix(rr.Header().Get("Content-Disposition"), "attachment") || rr.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("download must be an opaque attachment: %d %v", rr.Code, rr.Header())
+	}
+	if rr := do(t, h, "GET", b+"/content?path=/nope", "", ck); rr.Code != 400 || !strings.Contains(rr.Body.String(), "bulunamadı") {
+		t.Fatalf("error passthrough: %d %s", rr.Code, rr.Body)
+	}
+	if rr := do(t, h, "PUT", b+"/content", `{"path":"/a.txt","data":"aGVsbG8="}`, ck); rr.Code != 200 || string(prov.fileOps[len(prov.fileOps)-1].Data) != "hello" {
+		t.Fatalf("write: %d %s", rr.Code, rr.Body)
+	}
+	for _, c := range [][3]string{{"POST", "/mkdir", `{"path":"/d"}`}, {"POST", "/rename", `{"path":"/a","to":"/b"}`}} {
+		if rr := do(t, h, c[0], b+c[1], c[2], ck); rr.Code != 200 {
+			t.Fatalf("%s: %d %s", c[1], rr.Code, rr.Body)
+		}
+	}
+	if rr := do(t, h, "DELETE", b+"?path=/d", "", ck); rr.Code != 200 {
+		t.Fatalf("delete: %d", rr.Code)
+	}
+	if rr := do(t, h, "GET", "/api/v1/sites/2/files?path=/", "", ck); rr.Code != 400 {
+		t.Fatalf("app site: %d", rr.Code)
+	}
+	tok := func() string {
+		rr := do(t, h, "POST", "/api/v1/tokens", `{"name":"okur","scope":"read"}`, ck)
+		var out struct{ Token string }
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+		return out.Token
+	}()
+	n := len(prov.fileOps)
+	if rr := bearer(h, "PUT", b+"/content", `{"path":"/a","data":"eA=="}`, tok); rr.Code != 403 {
+		t.Fatalf("read token must not write: %d", rr.Code)
+	}
+	if rr := bearer(h, "DELETE", b+"?path=/a", "", tok); rr.Code != 403 {
+		t.Fatalf("read token must not delete: %d", rr.Code)
+	}
+	if len(prov.fileOps) != n {
+		t.Fatal("read token reached the provisioner")
 	}
 }

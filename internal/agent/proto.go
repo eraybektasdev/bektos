@@ -17,11 +17,12 @@ import (
 const DefaultSocket = "/run/bektos/agent.sock"
 
 type Request struct {
-	Op     string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate
+	Op     string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files
 	Site   sites.Request `json:"site"`
 	Domain string        `json:"domain,omitempty"`
 	Name   string        `json:"name,omitempty"` // backup archive name
 	Target string        `json:"target,omitempty"`
+	File   *sites.FileOp `json:"file,omitempty"`
 	Slug   string        `json:"slug,omitempty"`
 }
 
@@ -31,6 +32,7 @@ type Response struct {
 	Result  sites.Result       `json:"result,omitempty"`
 	Text    string             `json:"text,omitempty"`
 	Info    *sites.WPInfo      `json:"info,omitempty"`
+	Files   *sites.FileResult  `json:"files,omitempty"`
 	Backup  *sites.BackupInfo  `json:"backup,omitempty"`
 	Backups []sites.BackupInfo `json:"backups,omitempty"`
 }
@@ -130,6 +132,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: res})
+	case "files":
+		if req.File == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		fr, err := p.Files(req.Domain, *req.File)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Files: &fr})
 	case "wpupdate":
 		res, err := p.WPUpdate(req.Domain, req.Target, req.Slug)
 		if err != nil {
@@ -223,6 +236,14 @@ func (c Client) Restore(domain, name string) (sites.Result, error) {
 	return resp.Result, err
 }
 
+func (c Client) Files(domain string, op sites.FileOp) (sites.FileResult, error) {
+	resp, err := c.call(Request{Op: "files", Domain: domain, File: &op})
+	if err != nil || resp.Files == nil {
+		return sites.FileResult{}, err
+	}
+	return *resp.Files, nil
+}
+
 func (c Client) WPUpdate(domain, target, slug string) (sites.Result, error) {
 	resp, err := c.call(Request{Op: "wpupdate", Domain: domain, Target: target, Slug: slug})
 	return resp.Result, err
@@ -250,7 +271,7 @@ func dirOf(p string) string {
 	return "."
 }
 
-func limitReader(c net.Conn) *limited { return &limited{c: c, n: 1 << 16} }
+func limitReader(c net.Conn) *limited { return &limited{c: c, n: 8 << 20} }
 
 type limited struct {
 	c net.Conn

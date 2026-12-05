@@ -37,7 +37,7 @@ function Auth({ needsSetup, onDone }) {
 
 function Dashboard({ user, onLogout }) {
   const [sites, setSites] = useState([]); const [domain, setDomain] = useState(""); const [kind, setKind] = useState("wordpress");
-  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0); const [report, setReport] = useState(null); const [scanning, setScanning] = useState(0); const [vs, setVs] = useState(null); const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState(""); const [tokens, setTokens] = useState([]); const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null); const [sec, setSec] = useState(null); const [secCode, setSecCode] = useState(""); const [secPw, setSecPw] = useState(""); const [pw1, setPw1] = useState(""); const [pw2, setPw2] = useState(""); const [recov, setRecov] = useState(null); const [smsg, setSmsg] = useState(""); const [me, setMe] = useState(user); const [updating, setUpdating] = useState(0); const [bk, setBk] = useState(null); const [bkBusy, setBkBusy] = useState(false);
+  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0); const [report, setReport] = useState(null); const [scanning, setScanning] = useState(0); const [vs, setVs] = useState(null); const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState(""); const [tokens, setTokens] = useState([]); const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null); const [sec, setSec] = useState(null); const [secCode, setSecCode] = useState(""); const [secPw, setSecPw] = useState(""); const [pw1, setPw1] = useState(""); const [pw2, setPw2] = useState(""); const [recov, setRecov] = useState(null); const [smsg, setSmsg] = useState(""); const [me, setMe] = useState(user); const [fm, setFm] = useState(null); const [edit, setEdit] = useState(null); const [updating, setUpdating] = useState(0); const [bk, setBk] = useState(null); const [bkBusy, setBkBusy] = useState(false);
   const load = useCallback(() => api("/sites").then(setSites).catch((x) => setErr(x.message)), []);
   const loadVuln = useCallback(() => api("/vuln").then(setVs).catch(() => {}), []);
   useEffect(() => { load(); loadVuln(); }, [load, loadVuln]);
@@ -64,6 +64,25 @@ function Dashboard({ user, onLogout }) {
     if (!confirm(s.domain + ": WordPress çekirdeği, tüm eklentiler ve temalar güncellensin mi?\nÖnce otomatik yedek alınır; site güncelleme sonrası açılmazsa kendiliğinden eski haline döner. 1-5 dk sürebilir.")) return;
     setErr(""); setSteps(null); setUpdating(s.id);
     try { const r = await api("/sites/" + s.id + "/update", "POST", { target: "all" }); setSteps(r.steps); } catch (x) { setErr(x.message); } setUpdating(0); };
+  const joinP = (a, b) => (a === "/" ? "" : a) + "/" + b;
+  const fmLoad = async (site, path) => { setErr(""); try { const r = await api("/sites/" + site.id + "/files?path=" + encodeURIComponent(path)); setFm({ site, path: r.path, entries: r.entries }); } catch (x) { setErr(x.message); } };
+  const fmUrl = (p) => "/api/v1/sites/" + fm.site.id + "/files/content?path=" + encodeURIComponent(p);
+  const b64 = (buf) => { let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
+  const fmEdit = async (e) => { setErr(""); const p = joinP(fm.path, e.name);
+    if (e.size > 1048576) { setErr("Düzenleyici en fazla 1 MB'lık dosyaları açar; büyük dosyayı indirin."); return; }
+    try { const res = await fetch(fmUrl(p), { credentials: "same-origin" }); if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Hata");
+      const buf = await res.arrayBuffer(); if (new Uint8Array(buf).includes(0)) throw new Error("Bu bir ikili dosya, düzenlenemez; indirebilirsiniz.");
+      setEdit({ path: p, text: new TextDecoder("utf-8", { fatal: true }).decode(buf) }); } catch (x) { setErr(x.name === "TypeError" ? "Dosya UTF-8 metin değil, düzenlenemez." : x.message); } };
+  const fmSave = async () => { setErr(""); try { await api("/sites/" + fm.site.id + "/files/content", "PUT", { path: edit.path, data: b64(new TextEncoder().encode(edit.text)) }); setEdit(null); fmLoad(fm.site, fm.path); } catch (x) { setErr(x.message); } };
+  const fmUpload = async (ev) => { const f = ev.target.files[0]; ev.target.value = ""; if (!f) return; setErr("");
+    if (f.size > 5242880) { setErr("Dosya 5 MB'tan büyük; büyük dosyalar için SFTP kullanın."); return; }
+    const p = joinP(fm.path, f.name);
+    if (fm.entries.some((e) => e.name === f.name) && !confirm(f.name + " zaten var, üzerine yazılsın mı?")) return;
+    try { await api("/sites/" + fm.site.id + "/files/content", "PUT", { path: p, data: b64(await f.arrayBuffer()) }); fmLoad(fm.site, fm.path); } catch (x) { setErr(x.message); } };
+  const fmMkdir = async () => { const n = prompt("Yeni klasör adı:"); if (!n) return; try { await api("/sites/" + fm.site.id + "/files/mkdir", "POST", { path: joinP(fm.path, n) }); fmLoad(fm.site, fm.path); } catch (x) { setErr(x.message); } };
+  const fmRename = async (e) => { const n = prompt("Yeni ad:", e.name); if (!n || n === e.name) return; try { await api("/sites/" + fm.site.id + "/files/rename", "POST", { path: joinP(fm.path, e.name), to: joinP(fm.path, n) }); fmLoad(fm.site, fm.path); } catch (x) { setErr(x.message); } };
+  const fmDelete = async (e) => { if (!confirm(e.name + (e.type === "dir" ? " klasörü ve içindekilerin tümü" : "") + " kalıcı olarak silinsin mi? Geri alınamaz.")) return; try { await api("/sites/" + fm.site.id + "/files?path=" + encodeURIComponent(joinP(fm.path, e.name)), "DELETE"); fmLoad(fm.site, fm.path); } catch (x) { setErr(x.message); } };
+  const fmSize = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : n > 1024 ? Math.round(n / 1024) + " KB" : n + " B";
   const scan = async (s) => { setErr(""); setScanning(s.id);
     try { setReport(await api("/sites/" + s.id + "/scan", "POST", {})); } catch (x) { setErr(x.message); } setScanning(0); };
   const saveKey = async () => { setVmsg(""); try { await api("/vuln/key", "PUT", { key }); setKey(""); setVmsg("Anahtar kaydedildi."); loadVuln(); } catch (x) { setVmsg(x.message); } };
@@ -138,11 +157,24 @@ function Dashboard({ user, onLogout }) {
     <div className="card"><h2>Siteleriniz</h2>
       {sites.length === 0 && <p className="mut">Henüz site yok.</p>}
       {sites.map((s) => (<div className="site" key={s.id}><div><b>{s.domain}</b><span className="badge">{KINDS[s.kind]}</span><span className="badge">{s.status}</span></div>
-        <div className="row"><button className="ghost" onClick={() => openBackups(s)}>Yedekler</button>{s.kind === "wordpress" && <button className="ghost" disabled={updating === s.id} onClick={() => updateWP(s)}>{updating === s.id ? "Güncelleniyor…" : "Güncelle"}</button>}{s.kind === "wordpress" && <button className="ghost" disabled={scanning === s.id} onClick={() => scan(s)}>{scanning === s.id ? "Taranıyor…" : "Güvenlik taraması"}</button>}
+        <div className="row"><button className="ghost" onClick={() => openBackups(s)}>Yedekler</button>{s.kind === "wordpress" && <button className="ghost" onClick={() => { setEdit(null); fmLoad(s, "/"); }}>Dosyalar</button>}{s.kind === "wordpress" && <button className="ghost" disabled={updating === s.id} onClick={() => updateWP(s)}>{updating === s.id ? "Güncelleniyor…" : "Güncelle"}</button>}{s.kind === "wordpress" && <button className="ghost" disabled={scanning === s.id} onClick={() => scan(s)}>{scanning === s.id ? "Taranıyor…" : "Güvenlik taraması"}</button>}
           {(s.kind === "nextjs" || s.kind === "node") && <>
           <button className="ghost" disabled={deploying === s.id} onClick={() => deploy(s)}>{deploying === s.id ? "Yayınlanıyor…" : "Yeniden yayınla"}</button>
           <button className="ghost" onClick={() => showLogs(s)}>Günlük</button></>}
           <button className="danger" onClick={() => del(s)}>Sil</button></div></div>))}</div>
+    {fm && <div className="card"><div className="top" style={{ marginBottom: 8 }}><h2 style={{ margin: 0 }}>Dosyalar: {fm.site.domain}</h2><button className="ghost" onClick={() => { setFm(null); setEdit(null); }}>Kapat</button></div>
+      <p className="mut" style={{ wordBreak: "break-all" }}><a href="#" onClick={(e) => { e.preventDefault(); fmLoad(fm.site, "/"); }}>site kökü</a>{fm.path.split("/").filter(Boolean).map((seg, i, a) => <span key={i}> / <a href="#" onClick={(e) => { e.preventDefault(); fmLoad(fm.site, "/" + a.slice(0, i + 1).join("/")); }}>{seg}</a></span>)}</p>
+      <div className="row"><button className="ghost" onClick={fmMkdir}>Yeni klasör</button><label className="ghost" style={{ cursor: "pointer", padding: "9px 14px", borderRadius: 8, border: "1px solid var(--line)" }}>Dosya yükle<input type="file" onChange={fmUpload} style={{ display: "none" }} /></label></div>
+      {edit ? <div style={{ marginTop: 12 }}><b>{edit.path}</b>
+        <textarea value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} rows={18} spellCheck={false} style={{ width: "100%", boxSizing: "border-box", font: "13px ui-monospace,monospace", padding: 9, borderRadius: 8, border: "1px solid var(--line)", background: "var(--card)", color: "var(--fg)", marginTop: 6 }} />
+        <p className="mut">Kod dosyalarını değiştirmeden önce yedek almanız önerilir; kayıt eski içeriğin üzerine yazar.</p>
+        <div className="row"><button onClick={fmSave}>Kaydet</button><button className="ghost" onClick={() => setEdit(null)}>Vazgeç</button></div></div> :
+        <div style={{ marginTop: 8 }}>{fm.path !== "/" && <div className="site"><a href="#" onClick={(e) => { e.preventDefault(); fmLoad(fm.site, fm.path.replace(/\/[^/]*$/, "") || "/"); }}>⬆ üst klasör</a></div>}
+          {fm.entries.length === 0 && <p className="mut">Klasör boş.</p>}
+          {fm.entries.map((e) => (<div className="site" key={e.name}><div>{e.type === "dir" ? <a href="#" onClick={(ev) => { ev.preventDefault(); fmLoad(fm.site, joinP(fm.path, e.name)); }}>📁 {e.name}</a> : <span>{e.type === "link" ? "🔗 " : "📄 "}{e.name}</span>}
+            <span className="mut"> {e.type === "dir" ? "" : fmSize(e.size)} · {new Date(e.mod_time * 1000).toLocaleString("tr-TR")}</span></div>
+            <div className="row">{e.type === "file" && <><button className="ghost" onClick={() => fmEdit(e)}>Düzenle</button><a className="ghost" style={{ padding: "9px 14px", borderRadius: 8, border: "1px solid var(--line)" }} href={fmUrl(joinP(fm.path, e.name))}>İndir</a></>}
+              <button className="ghost" onClick={() => fmRename(e)}>Ad değiştir</button><button className="danger" onClick={() => fmDelete(e)}>Sil</button></div></div>))}</div>}</div>}
     {bk && <div className="card"><div className="top" style={{ marginBottom: 8 }}><h2 style={{ margin: 0 }}>Yedekler: {bk.site.domain}</h2><button className="ghost" onClick={() => setBk(null)}>Kapat</button></div>
       <p className="mut">Her gün otomatik yedek alınır, son 7 yedek saklanır. Yedekler sunucuda <code>/var/backups/bektos</code> altındadır; sunucu diski bozulursa onlar da gider, önemli siteler için kopyayı başka yere de alın.</p>
       <div className="row"><button disabled={bkBusy} onClick={makeBackup}>{bkBusy ? "Çalışıyor…" : "Şimdi yedekle"}</button></div>
