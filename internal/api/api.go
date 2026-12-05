@@ -99,6 +99,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/sites/{id}/files", s.auth(http.HandlerFunc(s.filesDelete)))
 	mux.Handle("GET /api/v1/sites/{id}/db", s.auth(http.HandlerFunc(s.dbInfo)))
 	mux.Handle("POST /api/v1/sites/{id}/db/clean", s.auth(http.HandlerFunc(s.dbClean)))
+	mux.Handle("POST /api/v1/sites/{id}/clone", s.auth(http.HandlerFunc(s.cloneSite)))
 	mux.Handle("GET /api/v1/audit", s.auth(http.HandlerFunc(s.listAudit)))
 	return secureHeaders(mux)
 }

@@ -17,13 +17,15 @@ import (
 const DefaultSocket = "/run/bektos/agent.sock"
 
 type Request struct {
-	Op     string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files | db
-	Site   sites.Request `json:"site"`
-	Domain string        `json:"domain,omitempty"`
-	Name   string        `json:"name,omitempty"` // backup archive name
-	Target string        `json:"target,omitempty"`
-	File   *sites.FileOp `json:"file,omitempty"`
-	Slug   string        `json:"slug,omitempty"`
+	Op      string        `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files | db | clone
+	Site    sites.Request `json:"site"`
+	Domain  string        `json:"domain,omitempty"`
+	Name    string        `json:"name,omitempty"` // backup archive name
+	Target  string        `json:"target,omitempty"`
+	Dest    string        `json:"dest,omitempty"`    // clone: new domain
+	Staging bool          `json:"staging,omitempty"` // clone: noindex + password
+	File    *sites.FileOp `json:"file,omitempty"`
+	Slug    string        `json:"slug,omitempty"`
 }
 
 type Response struct {
@@ -128,6 +130,13 @@ func handle(c net.Conn, p sites.Provisioner) {
 		_ = enc.Encode(Response{OK: true, Backups: l})
 	case "restore":
 		res, err := p.Restore(req.Domain, req.Name)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Result: res})
+	case "clone":
+		res, err := p.Clone(req.Domain, req.Dest, req.Name, req.Staging)
 		if err != nil {
 			_ = enc.Encode(Response{Error: err.Error()})
 			return
@@ -241,6 +250,11 @@ func (c Client) Backups(domain string) ([]sites.BackupInfo, error) {
 
 func (c Client) Restore(domain, name string) (sites.Result, error) {
 	resp, err := c.call(Request{Op: "restore", Domain: domain, Name: name})
+	return resp.Result, err
+}
+
+func (c Client) Clone(src, dst, backup string, staging bool) (sites.Result, error) {
+	resp, err := c.call(Request{Op: "clone", Domain: src, Dest: dst, Name: backup, Staging: staging})
 	return resp.Result, err
 }
 

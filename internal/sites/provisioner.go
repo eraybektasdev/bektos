@@ -137,9 +137,10 @@ type Provisioner interface {
 	Backups(domain string) ([]BackupInfo, error) // newest first
 	Restore(domain, name string) (Result, error)
 	DeleteBackup(domain, name string) error
-	DB(domain, op string) (DBResult, error)               // WordPress database overview and fixed maintenance actions
-	Files(domain string, op FileOp) (FileResult, error)   // file manager (WordPress web root)
-	WPUpdate(domain, target, slug string) (Result, error) // core|plugin|theme|all; backs up first, rolls back on failure
+	Clone(src, dst, backup string, staging bool) (Result, error) // WordPress copy to a new domain (from live or a backup)
+	DB(domain, op string) (DBResult, error)                      // WordPress database overview and fixed maintenance actions
+	Files(domain string, op FileOp) (FileResult, error)          // file manager (WordPress web root)
+	WPUpdate(domain, target, slug string) (Result, error)        // core|plugin|theme|all; backs up first, rolls back on failure
 }
 
 // DryRun only describes what would be done.
@@ -182,4 +183,8 @@ func (DryRun) Restore(string, string) (Result, error) {
 func (DryRun) DeleteBackup(string, string) error { return nil }
 func (DryRun) WPUpdate(string, string, string) (Result, error) {
 	return Result{}, fmt.Errorf("dry-run modunda güncelleme yapılamaz (-agent-socket verin)")
+}
+
+func (DryRun) Clone(string, string, string, bool) (Result, error) {
+	return Result{}, fmt.Errorf("dry-run modunda klonlama yapılamaz (-agent-socket verin)")
 }

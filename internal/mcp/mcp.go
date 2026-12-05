@@ -140,6 +140,23 @@ var tools = []tool{
 			}
 			return s.api("POST", fmt.Sprintf("/sites/%d/db/clean", id), map[string]any{"op": strArg(a, "op")})
 		}},
+	{"clone_site", "WordPress sitesini YENİ bir alan adına kopyalar (dosyalar + veritabanı; adresler otomatik değişir). backup verilirse canlı site yerine o yedekten kopyalar (\"yeni isimle geri yükle\"). staging=true: arama motorlarına kapatır ve siteye parola koyar (parola yalnızca bir kez döner, kullanıcıya iletin). Kaynak siteyi değiştirmez. Alan adının A kaydı sunucuya yönlenmiş olmalı. confirm=true verilmedikçe SADECE önizleme yapar.",
+		obj(map[string]any{"site_id": intg, "domain": str, "backup": str, "staging": bol, "confirm": bol}, "site_id", "domain"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			if ok, _ := a["confirm"].(bool); !ok {
+				return fmt.Sprintf("ÖNİZLEME: site #%d, %q alan adına kopyalanacak (staging=%v, yedek=%q). Hiçbir şey yapılmadı; onay alıp confirm=true ile tekrar çağırın.",
+					id, strArg(a, "domain"), a["staging"], strArg(a, "backup")), nil
+			}
+			body := map[string]any{"domain": strArg(a, "domain"), "staging": a["staging"] == true}
+			if v := strArg(a, "backup"); v != "" {
+				body["backup"] = v
+			}
+			return s.api("POST", fmt.Sprintf("/sites/%d/clone", id), body)
+		}},
 	{"list_files", "WordPress sitesinin klasörünü listeler (path: site kökünden yol, ör. / veya /wp-content/themes). wp-config.php görünmez.",
 		obj(map[string]any{"site_id": intg, "path": str}, "site_id"),
 		func(s *Server, a map[string]any) (string, error) {

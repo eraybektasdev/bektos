@@ -218,3 +218,54 @@ func (s *Server) dbClean(w http.ResponseWriter, r *http.Request) {
 	s.st.Audit(userOf(r).Username, "db.clean", site.Domain+" "+b.Op)
 	writeJSON(w, 200, map[string]any{"steps": res.Steps})
 }
+
+type cloneReq struct {
+	Domain  string `json:"domain"`           // new domain
+	Backup  string `json:"backup,omitempty"` // clone from this backup instead of the live site
+	Staging bool   `json:"staging"`          // block search engines + password-protect
+}
+
+// cloneSite copies a WordPress site (live or from a backup) to a new domain, registered as a new site.
+func (s *Server) cloneSite(w http.ResponseWriter, r *http.Request) {
+	src := s.wpSite(w, r)
+	if src == nil {
+		return
+	}
+	var b cloneReq
+	if err := decode(r, &b); err != nil {
+		writeErr(w, 400, "geçersiz istek")
+		return
+	}
+	dst, err := sites.ValidateDomain(b.Domain)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if b.Backup != "" && !sites.ValidBackupName(b.Backup) {
+		writeErr(w, 400, "geçersiz yedek adı")
+		return
+	}
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	if existing, _ := s.st.ListSites(); existing != nil {
+		for _, e := range existing {
+			if e.Domain == dst {
+				writeErr(w, 409, "bu alan adı zaten ekli")
+				return
+			}
+		}
+	}
+	res, err := s.prov.Clone(src.Domain, dst, b.Backup, b.Staging)
+	if err != nil {
+		s.st.Audit(userOf(r).Username, "site.clone.failed", src.Domain+" → "+dst)
+		writeErr(w, 500, "klonlama başarısız: "+err.Error())
+		return
+	}
+	site, err := s.st.CreateSite(dst, "wordpress", "active", 0, "", "")
+	if err != nil {
+		writeErr(w, 500, "site kaydedilemedi (sunucuda oluştu; elle silmeniz gerekebilir)")
+		return
+	}
+	s.st.Audit(userOf(r).Username, "site.clone", src.Domain+" → "+dst)
+	writeJSON(w, 201, map[string]any{"site": site, "steps": res.Steps, "credentials": res.Credentials})
+}

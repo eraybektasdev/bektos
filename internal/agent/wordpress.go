@@ -295,7 +295,9 @@ func caddyConf(domain, public, sock string) string {
 `, domain, public, sock)
 }
 
-func wpConfig(id, dbPass, salts string) string {
+func wpConfig(id, dbPass, salts string) string { return wpConfigPrefix(id, dbPass, salts, "wp_") }
+
+func wpConfigPrefix(id, dbPass, salts, prefix string) string {
 	return fmt.Sprintf(`<?php
 define('DB_NAME', '%[1]s');
 define('DB_USER', '%[1]s');
@@ -304,11 +306,11 @@ define('DB_HOST', 'localhost');
 define('DB_CHARSET', 'utf8mb4');
 define('DB_COLLATE', '');
 %[3]s
-$table_prefix = 'wp_';
+$table_prefix = '%[4]s';
 define('WP_DEBUG', false);
 define('DISALLOW_FILE_EDIT', true);
 define('FORCE_SSL_ADMIN', true);
 if ( ! defined('ABSPATH') ) { define('ABSPATH', __DIR__ . '/'); }
 require_once ABSPATH . 'wp-settings.php';
-`, id, dbPass, salts)
+`, id, dbPass, salts, prefix)
 }

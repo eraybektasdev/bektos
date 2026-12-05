@@ -18,6 +18,7 @@ type fakeBackupProv struct {
 	updates                 []string
 	fileOps                 []sites.FileOp
 	dbOps                   []string
+	clones                  []string
 }
 
 func (f *fakeBackupProv) Backup(d string) (sites.BackupInfo, error) {
@@ -247,5 +248,58 @@ func TestDatabaseEndpoints(t *testing.T) {
 	rr := do(t, h, "POST", "/api/v1/sites/1/db/clean", `{"op":"spam"}`, ck)
 	if rr.Code != 500 || !strings.Contains(rr.Body.String(), "güvenlik yedeği alındı") {
 		t.Fatalf("failure should keep steps: %d %s", rr.Code, rr.Body)
+	}
+}
+
+func (f *fakeBackupProv) Clone(src, dst, backup string, staging bool) (sites.Result, error) {
+	f.clones = append(f.clones, fmt.Sprintf("%s>%s|%s|%v", src, dst, backup, staging))
+	if f.fail {
+		return sites.Result{}, fmt.Errorf("disk dolu")
+	}
+	return sites.Result{Steps: []string{"kopyalandı"}, Credentials: map[string]string{"staging_password": "gizli"}}, nil
+}
+
+func TestCloneEndpoint(t *testing.T) {
+	st, _ := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	prov := &fakeBackupProv{}
+	h := New(st, prov).Handler()
+	ck := do(t, h, "POST", "/api/v1/setup", `{"username":"admin","password":"correct-horse-battery"}`, nil).Result().Cookies()
+	do(t, h, "POST", "/api/v1/sites", `{"domain":"wp.example.com","kind":"wordpress","admin_email":"a@b.com"}`, ck)
+	do(t, h, "POST", "/api/v1/sites", `{"domain":"app.example.com","kind":"nextjs","repo_url":"https://github.com/a/b"}`, ck)
+
+	rr := do(t, h, "POST", "/api/v1/sites/1/clone", `{"domain":"Staging.Example.com","staging":true}`, ck)
+	if rr.Code != 201 || prov.clones[0] != "wp.example.com>staging.example.com||true" || !strings.Contains(rr.Body.String(), "gizli") {
+		t.Fatalf("clone: %d %s %v", rr.Code, rr.Body, prov.clones)
+	}
+	if rr := do(t, h, "GET", "/api/v1/sites", "", ck); !strings.Contains(rr.Body.String(), "staging.example.com") {
+		t.Fatalf("clone must be registered as a site: %s", rr.Body)
+	}
+	if rr := do(t, h, "POST", "/api/v1/sites/1/clone", `{"domain":"staging.example.com"}`, ck); rr.Code != 409 || len(prov.clones) != 1 {
+		t.Fatalf("duplicate domain: %d", rr.Code)
+	}
+	for _, bad := range []string{`{"domain":"../x"}`, `{"domain":"a.example.com","backup":"../../x"}`, `{}`} {
+		if rr := do(t, h, "POST", "/api/v1/sites/1/clone", bad, ck); rr.Code != 400 {
+			t.Fatalf("%s: %d", bad, rr.Code)
+		}
+	}
+	if rr := do(t, h, "POST", "/api/v1/sites/2/clone", `{"domain":"x.example.com"}`, ck); rr.Code != 400 {
+		t.Fatalf("app site: %d", rr.Code)
+	}
+	tok := func() string {
+		rr := do(t, h, "POST", "/api/v1/tokens", `{"name":"okur","scope":"read"}`, ck)
+		var out struct{ Token string }
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+		return out.Token
+	}()
+	if rr := bearer(h, "POST", "/api/v1/sites/1/clone", `{"domain":"y.example.com"}`, tok); rr.Code != 403 {
+		t.Fatalf("read token: %d", rr.Code)
+	}
+	n := len(prov.clones)
+	prov.fail = true
+	if rr := do(t, h, "POST", "/api/v1/sites/1/clone", `{"domain":"z.example.com"}`, ck); rr.Code != 500 || len(prov.clones) != n+1 {
+		t.Fatalf("failure: %d", rr.Code)
+	}
+	if rr := do(t, h, "GET", "/api/v1/sites", "", ck); strings.Contains(rr.Body.String(), "z.example.com") {
+		t.Fatal("failed clone must not be registered")
 	}
 }

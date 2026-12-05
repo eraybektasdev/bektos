@@ -79,8 +79,17 @@ func TestScanAndKey(t *testing.T) {
 	if rr := do(t, h, "POST", "/api/v1/vuln/update", "{}", ck); rr.Code != 409 {
 		t.Fatalf("çakışan güncelleme 409: %d", rr.Code)
 	}
-	if rr := do(t, h, "GET", "/api/v1/vuln", "", ck); !strings.Contains(rr.Body.String(), `"updating":true`) || !strings.Contains(rr.Body.String(), "sahte indirme") {
-		t.Fatalf("durum ilerlemeyi göstermeli: %s", rr.Body)
+	// the build runs in a goroutine: wait (briefly) for its first progress message
+	seen := ""
+	for i := 0; i < 200; i++ {
+		seen = do(t, h, "GET", "/api/v1/vuln", "", ck).Body.String()
+		if strings.Contains(seen, `"updating":true`) && strings.Contains(seen, "sahte indirme") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !strings.Contains(seen, `"updating":true`) || !strings.Contains(seen, "sahte indirme") {
+		t.Fatalf("durum ilerlemeyi göstermeli: %s", seen)
 	}
 	close(release)
 	deadline := time.Now().Add(5 * time.Second)
