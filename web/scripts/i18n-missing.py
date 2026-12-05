@@ -7,6 +7,7 @@ characters). Strings that only differ by a leading/trailing space or that are co
 commands) show up as false positives; judge each one. Add translations to en.json (keys are the
 Turkish source text; keep \\n escapes as in the source).
 """
+import re, json, sys
 en = json.load(open('en.json'))
 un = lambda s: s.replace('\\n','\n').replace('\\"','"').replace('\\\\','\\')
 exact = {un(k): un(v) for k, v in en.items()}
