@@ -37,6 +37,7 @@ type Request struct {
 	AppOp    *sites.AppOp      `json:"app,omitempty"`
 	UpdOp    *sites.UpdOp      `json:"upd,omitempty"`
 	ProtOp   *sites.ProtectOp  `json:"protect,omitempty"`
+	ExtOp    *sites.ExtOp      `json:"ext,omitempty"`
 	Slug     string            `json:"slug,omitempty"`
 }
 
@@ -56,6 +57,7 @@ type Response struct {
 	UpdRes    *sites.UpdResult      `json:"upd_result,omitempty"`
 	Certs     []sites.CertInfo      `json:"certs,omitempty"`
 	ProtRes   *sites.ProtectResult  `json:"protect_result,omitempty"`
+	ExtRes    *sites.ExtResult      `json:"ext_result,omitempty"`
 	SFTPRes   *sites.SFTPResult     `json:"sftp_result,omitempty"`
 	SecRes    *sites.SecurityResult `json:"security_result,omitempty"`
 	MailRes   *sites.MailResult     `json:"mail_result,omitempty"`
@@ -182,6 +184,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: ir})
+	case "ext":
+		if req.ExtOp == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		er, err := p.Ext(*req.ExtOp)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, ExtRes: &er})
 	case "protect":
 		if req.ProtOp == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -445,6 +458,14 @@ func (c Client) Import(domain string, op sites.ImportOp) (sites.Result, error) {
 		return sites.Result{}, err
 	}
 	return resp.Result, nil
+}
+
+func (c Client) Ext(op sites.ExtOp) (sites.ExtResult, error) {
+	resp, err := c.call(Request{Op: "ext", ExtOp: &op})
+	if err != nil || resp.ExtRes == nil {
+		return sites.ExtResult{}, err
+	}
+	return *resp.ExtRes, nil
 }
 
 func (c Client) Protect(domain string, op sites.ProtectOp) (sites.ProtectResult, error) {

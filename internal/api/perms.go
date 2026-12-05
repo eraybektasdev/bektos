@@ -52,7 +52,7 @@ func resourceOf(path string) string {
 		return "security"
 	case "firewall", "mail", "dns", "apps":
 		return seg[0]
-	case "system", "updates", "ssl", "audit", "notify":
+	case "system", "updates", "ssl", "audit", "notify", "traffic", "services":
 		return "server"
 	}
 	return ""

@@ -180,6 +180,12 @@ function Dashboard({ user, onLogout }) {
   const [su, setSu] = useState(null); const [ssl, setSsl] = useState(null);
   useEffect(() => { if (page === "server") { api("/updates").then(setSu).catch(() => {}); api("/ssl").then(setSsl).catch(() => {}); } }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   const suCall = (label, path) => run(label, async () => { const r = await api(path, "POST", {}); setSu(r); setOkMsg((r.steps || []).join(" · ")); });
+  // resource limits, traffic, services
+  const [lm, setLm] = useState(null); const [lmF, setLmF] = useState({});
+  const lmOpen = (site) => run("Limitler okunuyor…", async () => { const r = await api("/sites/" + site.id + "/limits"); setLm({ site, ...r }); setLmF({}); });
+  const lmSave = () => run("Kaydediliyor…", async () => { const body = {}; for (const k of Object.keys(lmF)) if (lmF[k] !== "") body[k] = Number(lmF[k]); await api("/sites/" + lm.site.id + "/limits", "PUT", body); setOkMsg("Limitler uygulandı."); setLm(null); });
+  const [tf, setTf] = useState(null); const [svc, setSvc] = useState(null);
+  useEffect(() => { if (page === "home" || page === "server") { api("/traffic").then(setTf).catch(() => setTf(null)); api("/services").then(setSvc).catch(() => setSvc(null)); } }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   // password-protected paths
   const [pr, setPr] = useState(null); const [prF, setPrF] = useState({ path: "/", user: "", password: "" });
   const prOpen = (site) => run("Korumalı yollar okunuyor…", async () => setPr({ site, ...(await api("/sites/" + site.id + "/protect")) }));
@@ -328,6 +334,7 @@ function Dashboard({ user, onLogout }) {
     { label: "Günlük", icon: I.FileText, onClick: () => showLogs(s), hidden: wp(s) || s.kind === "static" },
     { label: "PHP ayarları", icon: I.Gauge, onClick: () => phOpen(s), hidden: !wp(s) },
     { label: "Önbellek (Redis)", icon: I.Gauge, onClick: () => caOpen(s), hidden: !wp(s) },
+    { label: "Kaynak limitleri", icon: I.Gauge, onClick: () => lmOpen(s), hidden: s.kind === "static" },
     { label: "Dizin koruması", icon: I.Shield, onClick: () => prOpen(s) },
     { label: "Git webhook", icon: I.Play, onClick: () => hkOpen(s), hidden: wp(s) || s.kind === "static" },
     { label: "SFTP erişimi", icon: I.Download, onClick: () => sfOpen(s), hidden: s.kind === "static" },
@@ -472,6 +479,7 @@ function Dashboard({ user, onLogout }) {
           ...(L ? [{ ok: dp < 85, bad: dp >= 95, label: "Disk doluluğu %" + dp.toFixed(0), pen: dp >= 95 ? 30 : 10 }, { ok: mp < 85, bad: mp >= 92, label: "Bellek kullanımı %" + mp.toFixed(0), pen: mp >= 92 ? 25 : 10 }] : []),
           ...(hm?.upd ? [{ ok: secN === 0, bad: secN > 10, label: secN === 0 ? "Bekleyen güvenlik güncellemesi yok" : secN + " güvenlik güncellemesi bekliyor", pen: secN > 10 ? 25 : 15 }] : []),
           ...(hm?.ssl ? [{ ok: certBad.length === 0, bad: certBad.some((c) => c.status === "expired"), label: certBad.length === 0 ? "SSL sertifikaları geçerli" : certBad.length + " sertifika sorunlu", pen: certBad.some((c) => c.status === "expired") ? 25 : 10 }] : []),
+          ...(svc && svc.length ? [{ ok: svc.every((x) => x.active), bad: svc.some((x) => !x.active), label: svc.every((x) => x.active) ? "Tüm servisler çalışıyor" : svc.filter((x) => !x.active).map((x) => x.name).join(", ") + " çalışmıyor", pen: 20 }] : []),
           ...((mon?.alerts || []).map((a) => ({ ok: false, bad: a.level === "crit", label: a.message, pen: 5 }))),
         ];
         const score = Math.max(0, 100 - checks.filter((c) => !c.ok).reduce((n, c) => n + c.pen, 0));
@@ -518,6 +526,15 @@ function Dashboard({ user, onLogout }) {
             {su.pending.length === 0 && <Note>Bekleyen güncelleme yok (ya da liste henüz yenilenmedi).</Note>}
             {su.pending.slice(0, 50).map((p) => <div className="ig-list-row" key={p.name}><code style={{ flex: 1 }}>{p.name}</code><span>{p.from} → {p.to}</span><Pill tone={p.security ? "neg" : "neutral"}>{p.security ? "güvenlik" : "normal"}</Pill></div>)}
           </div>}
+        </Card>
+        <Card title="Servisler" sub="Sitelerin dayandığı sistem servisleri.">
+          {(svc || []).map((x) => <div className="ig-list-row" key={x.name}><code style={{ flex: 1 }}>{x.name}</code><Pill tone={x.active ? "pos" : "neg"}>{x.active ? "çalışıyor" : "durdu"}</Pill></div>)}
+          {svc && svc.length === 0 && <Note>Servis bilgisi yok.</Note>}
+        </Card>
+        <Card title="Trafik (son günler)" sub="Caddy erişim günlüğünden hesaplanır.">
+          {tf && !tf.enabled && <Note>{tf.note || "Erişim günlüğü kapalı."}</Note>}
+          {tf && tf.enabled && tf.sites.length === 0 && <Note>Henüz istek yok.</Note>}
+          {tf && tf.enabled && tf.sites.map((x) => <div className="ig-list-row" key={x.domain}><span className="ig-strong" style={{ flex: 1 }}>{x.domain}</span><span>{x.requests} istek · {(x.bytes / 1048576).toFixed(1)} MB</span><Pill tone={x.errors ? "warn" : "pos"}>{x.errors} hata</Pill></div>)}
         </Card>
         <Card title="SSL sertifikaları" sub="Sertifikalar Caddy tarafından Let's Encrypt'ten otomatik alınır ve süresi dolmadan yenilenir.">
           {ssl && ssl.length === 0 && <Note>Henüz site yok.</Note>}
@@ -819,6 +836,21 @@ function Dashboard({ user, onLogout }) {
             <div><Btn disabled={!!busyMsg} onClick={caFlush}>Önbelleği temizle</Btn></div>
           </>}
           {!ca.redis_installed && !ca.enabled && <Note>Redis bu sunucuda henüz kurulu değil; açtığınızda otomatik kurulacak.</Note>}
+        </div>
+      </Drawer>}
+
+      {lm && <Drawer title={"Kaynak limitleri: " + lm.site.domain} sub="Bir sitenin sunucuyu tek başına tüketmesini önleyin. Boş bırakılan alan değişmez." onClose={() => setLm(null)}>
+        <div className="bk-stack">
+          {lm.kind === "wordpress" ? <>
+            <Field label={"Eşzamanlı PHP işçisi (şu an " + (lm.max_children || "?") + ", 1–64)"}><Txt v={lmF.max_children ?? ""} set={(v) => setLmF({ ...lmF, max_children: v })} placeholder="örn. 8" /></Field>
+            <Field label={"Eşzamanlı veritabanı bağlantısı (şu an " + (lm.db_connections || "sınırsız") + ", 1–200)"}><Txt v={lmF.db_connections ?? ""} set={(v) => setLmF({ ...lmF, db_connections: v })} placeholder="örn. 30" /></Field>
+          </> : <>
+            <Field label={"Bellek üst sınırı MB (şu an " + (lm.memory_mb || "sınırsız") + ", 128–65536)"}><Txt v={lmF.memory_mb ?? ""} set={(v) => setLmF({ ...lmF, memory_mb: v })} placeholder="örn. 512" /></Field>
+            <Field label={"İşlemci % (100 = 1 çekirdek; şu an " + (lm.cpu_percent || "sınırsız") + ")"}><Txt v={lmF.cpu_percent ?? ""} set={(v) => setLmF({ ...lmF, cpu_percent: v })} placeholder="örn. 100" /></Field>
+            <Field label={"Disk G/Ç ağırlığı (şu an " + (lm.io_weight || 100) + ", 1–10000)"}><Txt v={lmF.io_weight ?? ""} set={(v) => setLmF({ ...lmF, io_weight: v })} placeholder="100" /></Field>
+          </>}
+          <div><Btn kind="primary" disabled={!!busyMsg || Object.values(lmF).every((v) => v === "")} onClick={lmSave}>Uygula</Btn></div>
+          <Note>Çok düşük bir değer siteyi yavaşlatır ya da hata verdirir. PHP ayarı doğrulanır, hata olursa geri alınır.</Note>
         </div>
       </Drawer>}
 

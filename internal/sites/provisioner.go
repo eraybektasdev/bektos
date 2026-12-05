@@ -146,6 +146,7 @@ type Provisioner interface {
 	SFTP(domain string, op SFTPOp) (SFTPResult, error)             // per-site SFTP-only login (key and/or password)
 	Import(domain string, op ImportOp) (Result, error)             // WordPress: bring in a cPanel / generic site archive
 	Cache(domain string, op CacheOp) (CacheResult, error)          // WordPress: Redis object cache
+	Ext(op ExtOp) (ExtResult, error)                               // small features: limits, traffic, services
 	Protect(domain string, op ProtectOp) (ProtectResult, error)    // password-protected paths (Caddy basic_auth)
 	SSL() ([]CertInfo, error)                                      // certificates Caddy holds, read-only
 	SysUpdates(op UpdOp) (UpdResult, error)                        // OS security updates (apt)

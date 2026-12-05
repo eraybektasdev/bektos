@@ -101,3 +101,5 @@ func (DryRun) SSL() ([]CertInfo, error) { return []CertInfo{}, nil }
 func (DryRun) Protect(string, ProtectOp) (ProtectResult, error) {
 	return ProtectResult{Rules: []ProtectRule{}}, nil
 }
+
+func (DryRun) Ext(op ExtOp) (ExtResult, error) { return ExtResult{Data: []byte("null")}, nil }
