@@ -62,3 +62,5 @@ func (DryRun) PHP(domain string, op PHPOp) (PHPResult, error) {
 	}
 	return PHPResult{}, fmt.Errorf("dry-run modunda PHP ayarı kullanılamaz (-agent-socket verin)")
 }
+
+func (DryRun) Usage() ([]SiteUsage, error) { return []SiteUsage{}, nil }

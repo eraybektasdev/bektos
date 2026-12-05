@@ -32,6 +32,7 @@ type Server struct {
 	prov     sites.Provisioner
 	mu       sync.Mutex
 	createMu sync.Mutex
+	mon      monitorState
 	fails    map[string][]time.Time // login rate limiting by IP
 	// Secure cookie flag; true when served over HTTPS.
 	SecureCookies bool
@@ -86,6 +87,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/backups", s.auth(http.HandlerFunc(s.createBackup)))
 	mux.Handle("POST /api/v1/sites/{id}/backups/{name}/restore", s.auth(http.HandlerFunc(s.restoreBackup)))
 	mux.Handle("DELETE /api/v1/sites/{id}/backups/{name}", s.auth(http.HandlerFunc(s.deleteBackup)))
+	mux.Handle("GET /api/v1/system/metrics", s.auth(http.HandlerFunc(s.metrics)))
+	mux.Handle("GET /api/v1/system/usage", s.auth(http.HandlerFunc(s.siteUsage)))
 	mux.Handle("GET /api/v1/sites/{id}/php", s.auth(http.HandlerFunc(s.phpInfo)))
 	mux.Handle("PUT /api/v1/sites/{id}/php", s.auth(http.HandlerFunc(s.phpSet)))
 	mux.Handle("GET /api/v1/sites/{id}/cron", s.auth(http.HandlerFunc(s.cronList)))

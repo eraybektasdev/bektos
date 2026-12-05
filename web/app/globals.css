@@ -13,3 +13,4 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;ba
 .bk-pre{margin:0;max-height:320px;overflow:auto;font-size:12px;white-space:pre-wrap;background:var(--ig-chip,#f3f3f3);border-radius:10px;padding:10px}
 .bk-crumbs a{color:var(--ig-info-ink);cursor:pointer}
 .ig-table-scroll{min-height:460px}
+.bk-banner[data-tone=warn]{background:var(--ig-warn-soft);color:var(--ig-warn-ink)}

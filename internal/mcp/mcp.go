@@ -226,6 +226,14 @@ var tools = []tool{
 	{"get_remote_backup_status", "Uzak (sunucu dışı, S3 uyumlu) yedek ayarının durumunu verir: açık mı, hangi kova, şifreli mi. Gizli anahtarlar asla döndürülmez. Ayarı yalnızca panel yöneticisi arayüzden değiştirebilir; list_backups uzaktaki kopyaları da (remote:true) gösterir ve restore_backup yalnızca uzakta kalan bir yedeği de geri yükleyebilir.",
 		obj(map[string]any{}),
 		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/remote", nil) }},
+	{"get_resource_usage", "Sunucunun son CPU/bellek/disk durumunu ve uyarıları (disk dolu vb.) verir; kind=sites ile her sitenin disk, yedek, bellek kullanımını listeler.",
+		obj(map[string]any{"kind": str}),
+		func(s *Server, a map[string]any) (string, error) {
+			if strArg(a, "kind") == "sites" {
+				return s.api("GET", "/system/usage", nil)
+			}
+			return s.api("GET", "/system/metrics?hours=1", nil)
+		}},
 	{"get_php_settings", "WordPress sitesinin PHP sürümünü, sunucuda kurulu sürümleri ve bellek/yükleme sınırlarını verir.",
 		obj(map[string]any{"site_id": intg}, "site_id"),
 		func(s *Server, a map[string]any) (string, error) {

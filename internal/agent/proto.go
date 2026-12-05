@@ -41,6 +41,7 @@ type Response struct {
 	RemoteRes *sites.RemoteResult `json:"remote_result,omitempty"`
 	CronRes   *sites.CronResult   `json:"cron_result,omitempty"`
 	PHPRes    *sites.PHPResult    `json:"php_result,omitempty"`
+	UsageRes  []sites.SiteUsage   `json:"usage,omitempty"`
 	Files     *sites.FileResult   `json:"files,omitempty"`
 	Backup    *sites.BackupInfo   `json:"backup,omitempty"`
 	Backups   []sites.BackupInfo  `json:"backups,omitempty"`
@@ -141,6 +142,13 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: res})
+	case "usage":
+		u, err := p.Usage()
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, UsageRes: u})
 	case "php":
 		if req.PHP == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -297,6 +305,14 @@ func (c Client) Backups(domain string) ([]sites.BackupInfo, error) {
 func (c Client) Restore(domain, name string) (sites.Result, error) {
 	resp, err := c.call(Request{Op: "restore", Domain: domain, Name: name})
 	return resp.Result, err
+}
+
+func (c Client) Usage() ([]sites.SiteUsage, error) {
+	resp, err := c.call(Request{Op: "usage"})
+	if err != nil {
+		return nil, err
+	}
+	return resp.UsageRes, nil
 }
 
 func (c Client) PHP(domain string, op sites.PHPOp) (sites.PHPResult, error) {

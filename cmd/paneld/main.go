@@ -58,6 +58,8 @@ func main() {
 		srv.StartBackupSchedule(24 * time.Hour)
 	}
 
+	srv.StartMetrics()
+
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())
 	mux.Handle("/", ui.Handler())

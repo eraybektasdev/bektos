@@ -4,6 +4,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"github.com/bektos/bektos/internal/system"
 	"strings"
 	"time"
 
@@ -71,7 +72,10 @@ CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS scans(site_id INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE, report TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
-  detail TEXT NOT NULL, at INTEGER NOT NULL);`)
+  detail TEXT NOT NULL, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS metrics(
+  ts INTEGER PRIMARY KEY, cpu REAL NOT NULL, load1 REAL NOT NULL, mem_used INTEGER NOT NULL, mem_total INTEGER NOT NULL,
+  disk_used INTEGER NOT NULL, disk_total INTEGER NOT NULL);`)
 	if err != nil {
 		return err
 	}
@@ -408,4 +412,32 @@ func (s *Store) TokenByHash(hash string) (*Token, error) {
 	t.Created = time.Unix(c, 0)
 	_, _ = s.db.Exec(`UPDATE tokens SET last_used=? WHERE id=?`, time.Now().Unix(), t.ID)
 	return &t, nil
+}
+
+// AddMetric stores one host sample and drops everything older than keep.
+func (s *Store) AddMetric(m system.Sample, keep time.Duration) error {
+	if _, err := s.db.Exec(`INSERT OR REPLACE INTO metrics(ts,cpu,load1,mem_used,mem_total,disk_used,disk_total) VALUES(?,?,?,?,?,?,?)`,
+		m.TS, m.CPU, m.Load1, m.MemUsed, m.MemTotal, m.DiskUsed, m.DiskTotal); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(`DELETE FROM metrics WHERE ts < ?`, m.TS-int64(keep.Seconds()))
+	return err
+}
+
+// Metrics returns samples at or after since, oldest first.
+func (s *Store) Metrics(since int64) ([]system.Sample, error) {
+	rows, err := s.db.Query(`SELECT ts,cpu,load1,mem_used,mem_total,disk_used,disk_total FROM metrics WHERE ts >= ? ORDER BY ts`, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []system.Sample{}
+	for rows.Next() {
+		var m system.Sample
+		if err := rows.Scan(&m.TS, &m.CPU, &m.Load1, &m.MemUsed, &m.MemTotal, &m.DiskUsed, &m.DiskTotal); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }

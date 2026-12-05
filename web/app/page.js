@@ -29,6 +29,21 @@ const b64 = (buf) => { let s = ""; const u = new Uint8Array(buf); for (let i = 0
 const Field = ({ label, children }) => <label className="ig-label">{label}{children}</label>;
 const Txt = ({ v, set, ...p }) => <input className="ig-field" value={v} onChange={(e) => set(e.target.value)} {...p} />;
 const Btn = ({ kind = "", ...p }) => <button type="button" className={kind === "primary" ? "ig-primary" : kind === "danger" ? "ig-btn ig-danger" : "ig-btn"} {...p} />;
+const pct = (a, b) => (b ? (a / b) * 100 : 0);
+const gb = (n) => (n / 1073741824).toFixed(1) + " GB";
+const kbs = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " GB" : n >= 1024 ? Math.round(n / 1024) + " MB" : n + " KB");
+// Chart: one filled line, 0..max on the y axis; colours come from the Ingot theme tokens
+function Chart({ points, max, label }) {
+  if (points.length < 2) return <p className="ig-card-sub" style={{ margin: 0 }}>Henüz yeterli ölçüm yok (dakikada bir alınır).</p>;
+  const W = 300, H = 80, n = points.length;
+  const xy = points.map((v, i) => [(i / (n - 1)) * W, H - Math.min(1, Math.max(0, v) / max) * (H - 4) - 2]);
+  const line = xy.map((p) => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" ");
+  return (<svg viewBox={"0 0 " + W + " " + H} role="img" aria-label={label} style={{ width: "100%", height: 90, display: "block" }} preserveAspectRatio="none">
+    <polygon points={"0," + H + " " + line + " " + W + "," + H} fill="var(--ig-chip)" />
+    <polyline points={line} fill="none" stroke="var(--ig-accent)" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+  </svg>);
+}
+
 const Note = ({ children }) => <p className="ig-card-sub" style={{ margin: 0 }}>{children}</p>;
 
 function Auth({ needsSetup, onDone }) {
@@ -54,6 +69,7 @@ function Dashboard({ user, onLogout }) {
   const [bk, setBk] = useState(null); const [cl, setCl] = useState(null); const [pu, setPu] = useState(null); const [dbi, setDbi] = useState(null); const [fm, setFm] = useState(null); const [edit, setEdit] = useState(null); const [logs, setLogs] = useState(null); const [report, setReport] = useState(null);
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
   const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
+  const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
   const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
   const [rmf, setRmf] = useState({ endpoint: "", region: "", bucket: "", prefix: "", access_key: "", secret_key: "", passphrase: "", keep: 14 });
   const [sec, setSec] = useState(null); const [secCode, setSecCode] = useState(""); const [secPw, setSecPw] = useState(""); const [pw1, setPw1] = useState(""); const [pw2, setPw2] = useState(""); const [recov, setRecov] = useState(null);
@@ -87,6 +103,12 @@ function Dashboard({ user, onLogout }) {
   const restoreBackup = (b) => { const typed = prompt("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:"); if (typed === null) return;
     run("Geri yükleniyor…", async () => { const r = await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed }); setRes({ title: "Geri yüklendi", steps: r.steps }); await openBackups(bk.site); }); };
   const delBackup = (b) => { if (!confirm("Bu yedek silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); }); };
+
+  // monitoring
+  const loadMon = useCallback((h) => api("/system/metrics?hours=" + h).then(setMon).catch(() => {}), []);
+  useEffect(() => { loadMon(monH); const t = setInterval(() => loadMon(monH), 60000); return () => clearInterval(t); }, [loadMon, monH]);
+  const loadUsage = (fresh) => run("Site kullanımı ölçülüyor…", async () => setUsage(await api("/system/usage" + (fresh ? "?fresh=1" : ""))));
+  useEffect(() => { if (page === "monitor" && !usage) loadUsage(false); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // php
   const phSync = (r, site) => { setPh({ site, ...r }); setPhf({ version: r.version, memory_limit: r.settings.memory_limit || "", upload_max_filesize: r.settings.upload_max_filesize || "", post_max_size: r.settings.post_max_size || "", max_execution_time: r.settings.max_execution_time || "", max_input_vars: r.settings.max_input_vars || "" }); };
@@ -151,6 +173,7 @@ function Dashboard({ user, onLogout }) {
     { id: "sites", label: "Siteler", icon: I.Server, badge: sites.length, group: "Yönetim" },
     { id: "security", label: "Güvenlik", icon: I.Shield, group: "Yönetim" },
     { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Yönetim" },
+    { id: "monitor", label: "İzleme", icon: I.Gauge, group: "Yönetim" },
   ];
   const footer = [{ id: "settings", label: "Ayarlar", icon: I.Settings }];
   const sevTone = (s) => (s === "critical" || s === "high" ? "neg" : s === "medium" ? "warn" : "neutral");
@@ -175,6 +198,7 @@ function Dashboard({ user, onLogout }) {
     <AppShell brand="bektOS" layout="panel" nav={nav} footer={footer} page={page} onNavigate={setPage} user={{ name: me.username, email: "Yönetici", initials: me.username.slice(0, 2).toUpperCase() }}
       onSignOut={async () => { await api("/logout", "POST", {}); onLogout(); }}
       commands={[{ id: "new", label: "Yeni site ekle", icon: I.Plus, run: () => { setPage("sites"); setMk(true); } }]}>
+      {(mon?.alerts || []).map((a) => <div key={a.kind} className="bk-banner" data-tone={a.level === "crit" ? "neg" : "warn"}><span>⚠ {a.message}</span><button className="ig-ghost" onClick={() => setPage("monitor")}>İzleme</button></div>)}
       {busyMsg && <div className="bk-banner" data-tone="info"><span>⏳ {busyMsg}</span></div>}
       {err && <div className="bk-banner" data-tone="neg"><span>{err}</span><button className="ig-ghost" onClick={() => setErr("")}>Kapat</button></div>}
       {okMsg && <div className="bk-banner" data-tone="pos"><span>{okMsg}</span><button className="ig-ghost" onClick={() => setOkMsg("")}>Kapat</button></div>}
@@ -238,6 +262,31 @@ function Dashboard({ user, onLogout }) {
             </div>
           </div>
         </Card>
+      </>}
+
+      {page === "monitor" && <>
+        <PageHeader title="İzleme" sub="Sunucu kaynakları dakikada bir ölçülür, 7 gün saklanır." actions={<div style={{ display: "flex", gap: 6 }}>
+          {[[1, "1 saat"], [24, "24 saat"], [168, "7 gün"]].map(([h, l]) => <button key={h} className={monH === h ? "ig-primary" : "ig-btn"} onClick={() => setMonH(h)}>{l}</button>)}</div>} />
+        {!mon?.latest && <Card title="Ölçüm yok"><Note>Henüz ölçüm alınmadı. Panel açıldıktan bir dakika sonra burada görünür (yalnızca Linux sunucularda çalışır).</Note></Card>}
+        {mon?.latest && <div className="bk-form">
+          <Card title="İşlemci" action={<Pill tone={mon.latest.cpu > 85 ? "neg" : mon.latest.cpu > 60 ? "warn" : "pos"}>%{mon.latest.cpu.toFixed(0)}</Pill>}><Chart points={mon.samples.map((x) => x.cpu)} max={100} label="İşlemci kullanımı" /></Card>
+          <Card title="Bellek" sub={gb(mon.latest.mem_used) + " / " + gb(mon.latest.mem_total)} action={<Pill tone={pct(mon.latest.mem_used, mon.latest.mem_total) > 92 ? "neg" : pct(mon.latest.mem_used, mon.latest.mem_total) > 75 ? "warn" : "pos"}>%{pct(mon.latest.mem_used, mon.latest.mem_total).toFixed(0)}</Pill>}>
+            <Chart points={mon.samples.map((x) => pct(x.mem_used, x.mem_total))} max={100} label="Bellek kullanımı" /></Card>
+          <Card title="Disk" sub={gb(mon.latest.disk_used) + " / " + gb(mon.latest.disk_total)} action={<Pill tone={pct(mon.latest.disk_used, mon.latest.disk_total) >= 95 ? "neg" : pct(mon.latest.disk_used, mon.latest.disk_total) >= 85 ? "warn" : "pos"}>%{pct(mon.latest.disk_used, mon.latest.disk_total).toFixed(0)}</Pill>}>
+            <Chart points={mon.samples.map((x) => pct(x.disk_used, x.disk_total))} max={100} label="Disk kullanımı" /></Card>
+          <Card title="Yük (1 dk)" sub="İşlemci çekirdeği başına 1.0 civarı tam doluluktur" action={<Pill>{mon.latest.load1.toFixed(2)}</Pill>}>
+            <Chart points={mon.samples.map((x) => x.load1)} max={Math.max(2, ...mon.samples.map((x) => x.load1))} label="Sistem yükü" /></Card>
+        </div>}
+        <DataTable title="Site başına kullanım" rows={(usage?.sites || []).map((u) => ({ ...u, id: u.domain }))} pageSize={10} searchText={(u) => u.domain}
+          empty="Henüz site yok ya da ölçülmedi."
+          toolbar={<>{usage && <span className="ig-card-sub" style={{ margin: 0 }}>{dt(usage.at * 1000)}</span>}<button className="ig-btn" disabled={!!busyMsg} onClick={() => loadUsage(true)}>Yenile</button></>}
+          columns={[{ key: "domain", label: "Alan adı", sort: (u) => u.domain, render: (u) => <span className="ig-strong">{u.domain}</span> },
+            { key: "disk", label: "Dosyalar", sort: (u) => u.disk_kb, render: (u) => kbs(u.disk_kb) },
+            { key: "bk", label: "Yedekler", sort: (u) => u.backup_kb, render: (u) => kbs(u.backup_kb) },
+            { key: "rss", label: "Bellek (çalışan)", sort: (u) => u.rss_kb, render: (u) => u.procs ? kbs(u.rss_kb) : "—" },
+            { key: "cpu", label: "İşlemci", sort: (u) => u.cpu, render: (u) => u.procs ? "%" + u.cpu.toFixed(1) : "—" },
+            { key: "procs", label: "Süreç", render: (u) => u.procs }]} />
+        <Note>Dosya ve yedek boyutları sitenin klasöründen ölçülür (5 dakika önbellekli; büyük sitelerde ölçüm birkaç saniye sürebilir). İşlemci yüzdesi her sürecin ömrü boyunca ortalamasıdır, anlık değil. PHP siteleri yalnızca istek işlenirken süreç taşır; boşta "—" görünür.</Note>
       </>}
 
       {page === "settings" && <>
