@@ -23,6 +23,9 @@ func ValidateDomain(d string) (string, error) {
 	return d, nil
 }
 
+// ValidHostname reports whether h is a plain host name as ValidateDomain accepts it.
+func ValidHostname(h string) bool { _, err := ValidateDomain(h); return err == nil }
+
 // Request describes a site to create.
 type Request struct {
 	Domain     string            `json:"domain"`
@@ -143,6 +146,9 @@ type Provisioner interface {
 	SFTP(domain string, op SFTPOp) (SFTPResult, error)             // per-site SFTP-only login (key and/or password)
 	Import(domain string, op ImportOp) (Result, error)             // WordPress: bring in a cPanel / generic site archive
 	Cache(domain string, op CacheOp) (CacheResult, error)          // WordPress: Redis object cache
+	Protect(domain string, op ProtectOp) (ProtectResult, error)    // password-protected paths (Caddy basic_auth)
+	SSL() ([]CertInfo, error)                                      // certificates Caddy holds, read-only
+	SysUpdates(op UpdOp) (UpdResult, error)                        // OS security updates (apt)
 	Apps(op AppOp) (AppResult, error)                              // Docker app store: single-container apps behind Caddy
 	Mail(op MailOp) (MailResult, error)                            // Postfix, Dovecot, DKIM: domains, mailboxes, aliases
 	Firewall(op FirewallOp) (FirewallResult, error)                // nftables rules, blocked IPs, fail2ban

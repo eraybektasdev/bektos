@@ -173,6 +173,20 @@ function Dashboard({ user, onLogout }) {
   const asClear = () => confirm("Asistan ayarları ve API anahtarı silinsin mi?") && run("Siliniyor…", async () => { await api("/assistant", "DELETE"); setAs({ configured: false }); setChat([]); });
   const asSend = () => { const q = chatIn.trim(); if (!q) return; const next = [...chat, { role: "user", content: q }]; setChat(next); setChatIn("");
     run("Asistan düşünüyor… (sunucuyu inceliyor olabilir)", async () => { try { const r = await api("/assistant/chat", "POST", { messages: next.map(({ role, content }) => ({ role, content })) }); setChat([...next, { role: "assistant", content: r.reply || "(boş yanıt)", tools: r.tools }]); } catch (e) { setChat([...next, { role: "assistant", content: "Hata: " + e.message, tools: [] }]); } }); };
+  // server: OS security updates + certificates
+  const [su, setSu] = useState(null); const [ssl, setSsl] = useState(null);
+  useEffect(() => { if (page === "server") { api("/updates").then(setSu).catch(() => {}); api("/ssl").then(setSsl).catch(() => {}); } }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const suCall = (label, path) => run(label, async () => { const r = await api(path, "POST", {}); setSu(r); setOkMsg((r.steps || []).join(" · ")); });
+  // password-protected paths
+  const [pr, setPr] = useState(null); const [prF, setPrF] = useState({ path: "/", user: "", password: "" });
+  const prOpen = (site) => run("Korumalı yollar okunuyor…", async () => setPr({ site, ...(await api("/sites/" + site.id + "/protect")) }));
+  const prAdd = () => run("Koruma ekleniyor…", async () => { const r = await api("/sites/" + pr.site.id + "/protect", "POST", prF); setPr({ site: pr.site, ...r }); setPrF({ ...prF, password: "" }); setOkMsg("Koruma eklendi."); });
+  const prDel = (path) => run("Koruma kaldırılıyor…", async () => { const r = await api("/sites/" + pr.site.id + "/protect?path=" + encodeURIComponent(path), "DELETE"); setPr({ site: pr.site, ...r }); });
+  // git webhook
+  const [hk, setHk] = useState(null);
+  const hkOpen = (site) => run("Webhook durumu okunuyor…", async () => setHk({ site, ...(await api("/sites/" + site.id + "/hook")) }));
+  const hkOn = () => run("Webhook açılıyor…", async () => setHk({ site: hk.site, ...(await api("/sites/" + hk.site.id + "/hook", "POST", {})) }));
+  const hkOff = () => run("Kapatılıyor…", async () => setHk({ site: hk.site, ...(await api("/sites/" + hk.site.id + "/hook", "DELETE")) }));
   // apps (Docker app store)
   const [ap, setAp] = useState(null);
   const [apDom, setApDom] = useState({});
@@ -283,6 +297,7 @@ function Dashboard({ user, onLogout }) {
     { id: "security", label: "Güvenlik", icon: I.Shield, group: "Yönetim" },
     { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Yönetim" },
     { id: "mail", label: "E-posta", icon: I.FileShield, group: "Yönetim" },
+    { id: "server", label: "Sunucu", icon: I.Gauge, group: "Yönetim" },
     { id: "apps", label: "Uygulamalar", icon: I.LayoutGrid, group: "Yönetim" },
     { id: "assistant", label: "Asistan", icon: I.Bug, group: "Yönetim" },
     { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Yönetim" },
@@ -308,6 +323,8 @@ function Dashboard({ user, onLogout }) {
     { label: "Günlük", icon: I.FileText, onClick: () => showLogs(s), hidden: wp(s) || s.kind === "static" },
     { label: "PHP ayarları", icon: I.Gauge, onClick: () => phOpen(s), hidden: !wp(s) },
     { label: "Önbellek (Redis)", icon: I.Gauge, onClick: () => caOpen(s), hidden: !wp(s) },
+    { label: "Dizin koruması", icon: I.Shield, onClick: () => prOpen(s) },
+    { label: "Git webhook", icon: I.Play, onClick: () => hkOpen(s), hidden: wp(s) || s.kind === "static" },
     { label: "SFTP erişimi", icon: I.Download, onClick: () => sfOpen(s), hidden: s.kind === "static" },
     { label: "Zamanlı görevler", icon: I.Clock, onClick: () => crOpen(s), hidden: s.kind === "static" },
     { label: "Sil", icon: I.Trash, onClick: () => del(s), danger: true },
@@ -440,6 +457,28 @@ function Dashboard({ user, onLogout }) {
             <Note>Asistan yanılabilir; önemli bir işlem yapmadan önce söylediklerini panelde kontrol edin.</Note>
           </div>
         </Card>}
+      </>}
+
+      {page === "server" && <>
+        <PageHeader title="Sunucu" sub="İşletim sistemi güvenlik güncellemeleri ve SSL sertifikalarının durumu." />
+        <Card title="Güvenlik güncellemeleri" sub="Yalnızca güvenlik yamaları kurulur; diğer paket güncellemelerine dokunulmaz. Listeyi yenilemek paket depolarına bağlanır.">
+          {su && <div className="bk-stack">
+            {su.reboot_required && <div className="bk-banner" data-tone="warn"><span>Bazı güncellemeler sunucu yeniden başlatılana kadar etkin olmaz. Uygun bir zamanda sunucuyu yeniden başlatın.</span></div>}
+            <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+              <Pill tone={su.pending.some((p) => p.security) ? "neg" : "pos"}>{su.pending.filter((p) => p.security).length} güvenlik · {su.pending.filter((p) => !p.security).length} diğer</Pill>
+              <Btn disabled={!!busyMsg} onClick={() => suCall("Paket listeleri yenileniyor…", "/updates/check")}>Listeyi yenile</Btn>
+              <Btn kind="primary" disabled={!!busyMsg || !su.pending.some((p) => p.security)} onClick={() => confirm("Bekleyen güvenlik güncellemeleri kurulsun mu? Bazı servisler kısa süre yeniden başlayabilir.") && suCall("Güvenlik güncellemeleri kuruluyor… (birkaç dakika sürebilir)", "/updates/apply")}>Güvenlik güncellemelerini kur</Btn>
+            </div>
+            {su.pending.length === 0 && <Note>Bekleyen güncelleme yok (ya da liste henüz yenilenmedi).</Note>}
+            {su.pending.slice(0, 50).map((p) => <div className="ig-list-row" key={p.name}><code style={{ flex: 1 }}>{p.name}</code><span>{p.from} → {p.to}</span><Pill tone={p.security ? "neg" : "neutral"}>{p.security ? "güvenlik" : "normal"}</Pill></div>)}
+          </div>}
+        </Card>
+        <Card title="SSL sertifikaları" sub="Sertifikalar Caddy tarafından Let's Encrypt'ten otomatik alınır ve süresi dolmadan yenilenir.">
+          {ssl && ssl.length === 0 && <Note>Henüz site yok.</Note>}
+          {(ssl || []).map((c) => <div className="ig-list-row" key={c.domain}><span className="ig-strong" style={{ flex: 1 }}>{c.domain}</span>
+            {c.status === "pending" ? <Note>Sertifika alınamadı ya da bekleniyor: alan adının A kaydı bu sunucuya yönlenmiş olmalı.</Note> : <span>{c.issuer} · {c.days_left} gün kaldı</span>}
+            <Pill tone={c.status === "ok" ? "pos" : c.status === "pending" ? "neutral" : "neg"}>{c.status === "ok" ? "geçerli" : c.status === "expiring" ? "yakında bitiyor" : c.status === "expired" ? "süresi doldu" : "bekliyor"}</Pill></div>)}
+        </Card>
       </>}
 
       {page === "apps" && <>
@@ -729,6 +768,30 @@ function Dashboard({ user, onLogout }) {
             <div><Btn disabled={!!busyMsg} onClick={caFlush}>Önbelleği temizle</Btn></div>
           </>}
           {!ca.redis_installed && !ca.enabled && <Note>Redis bu sunucuda henüz kurulu değil; açtığınızda otomatik kurulacak.</Note>}
+        </div>
+      </Drawer>}
+
+      {pr && <Drawer title={"Dizin koruması: " + pr.site.domain} sub="Bir adresi kullanıcı adı ve parolayla kilitleyin (örn. /private ya da /wp-admin). Tüm site için / yazın." onClose={() => { setPr(null); setPrF({ path: "/", user: "", password: "" }); }}>
+        <div className="bk-stack">
+          {pr.rules.length === 0 && <Note>Korumalı yol yok.</Note>}
+          {pr.rules.map((r) => <div className="ig-list-row" key={r.path}><code style={{ flex: 1 }}>{r.path}</code><Pill>{r.user}</Pill><Btn disabled={!!busyMsg} onClick={() => prDel(r.path)}>Kaldır</Btn></div>)}
+          <Field label="Yol"><Txt v={prF.path} set={(v) => setPrF({ ...prF, path: v })} placeholder="/private" /></Field>
+          <Field label="Kullanıcı adı"><Txt v={prF.user} set={(v) => setPrF({ ...prF, user: v })} /></Field>
+          <Field label="Parola (en az 8 karakter)"><Txt type="password" v={prF.password} set={(v) => setPrF({ ...prF, password: v })} /></Field>
+          <div><Btn kind="primary" disabled={!!busyMsg || !prF.path || !prF.user || prF.password.length < 8} onClick={prAdd}>Koru</Btn></div>
+          <Note>Aynı yolu yeniden eklerseniz eski parola değişir. WordPress'te /wp-admin'i korumak, ön yüzde admin-ajax.php kullanan eklentileri bozabilir.</Note>
+        </div>
+      </Drawer>}
+
+      {hk && <Drawer title={"Git webhook: " + hk.site.domain} sub="Depoya her push yapıldığında site otomatik yeniden yayınlanır." onClose={() => setHk(null)}>
+        <div className="bk-stack">
+          <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">Otomatik yayın</span><Note>Yalnızca {hk.branch || "varsayılan"} dalına yapılan push'lar yayın başlatır.</Note></div>
+            <Switch on={!!hk.enabled} onChange={(on) => on ? hkOn() : hkOff()} label="Otomatik yayın" /></div>
+          {hk.enabled && <>
+            <Field label="Payload URL"><Txt v={(typeof window !== "undefined" ? location.origin : "") + hk.path} set={() => {}} readOnly /></Field>
+            {hk.secret ? <Field label="Secret (yalnızca şimdi gösterilir, kaydedin)"><Txt v={hk.secret} set={() => {}} readOnly /></Field> : <Note>Secret gizlidir. Kaybettiyseniz kapatıp yeniden açın.</Note>}
+            <Note>GitHub: Settings → Webhooks → Add webhook; Content type <b>application/json</b>, yukarıdaki URL ve Secret. GitLab: Secret token alanına aynı değeri yazın.</Note>
+          </>}
         </div>
       </Drawer>}
 

@@ -93,3 +93,11 @@ func (DryRun) Import(domain string, op ImportOp) (Result, error) {
 func (DryRun) Apps(op AppOp) (AppResult, error) {
 	return AppResult{Catalog: AppCatalog(), Installed: []AppInst{}}, nil
 }
+
+func (DryRun) SysUpdates(op UpdOp) (UpdResult, error) { return UpdResult{Pending: []PkgUpdate{}}, nil }
+
+func (DryRun) SSL() ([]CertInfo, error) { return []CertInfo{}, nil }
+
+func (DryRun) Protect(string, ProtectOp) (ProtectResult, error) {
+	return ProtectResult{Rules: []ProtectRule{}}, nil
+}

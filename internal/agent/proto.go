@@ -35,6 +35,8 @@ type Request struct {
 	CacheOp  *sites.CacheOp    `json:"cache,omitempty"`
 	ImportOp *sites.ImportOp   `json:"import,omitempty"`
 	AppOp    *sites.AppOp      `json:"app,omitempty"`
+	UpdOp    *sites.UpdOp      `json:"upd,omitempty"`
+	ProtOp   *sites.ProtectOp  `json:"protect,omitempty"`
 	Slug     string            `json:"slug,omitempty"`
 }
 
@@ -51,6 +53,9 @@ type Response struct {
 	FWRes     *sites.FirewallResult `json:"firewall_result,omitempty"`
 	CacheRes  *sites.CacheResult    `json:"cache_result,omitempty"`
 	AppRes    *sites.AppResult      `json:"app_result,omitempty"`
+	UpdRes    *sites.UpdResult      `json:"upd_result,omitempty"`
+	Certs     []sites.CertInfo      `json:"certs,omitempty"`
+	ProtRes   *sites.ProtectResult  `json:"protect_result,omitempty"`
 	SFTPRes   *sites.SFTPResult     `json:"sftp_result,omitempty"`
 	SecRes    *sites.SecurityResult `json:"security_result,omitempty"`
 	MailRes   *sites.MailResult     `json:"mail_result,omitempty"`
@@ -177,6 +182,35 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, Result: ir})
+	case "protect":
+		if req.ProtOp == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		pr, err := p.Protect(req.Domain, *req.ProtOp)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, ProtRes: &pr})
+	case "ssl":
+		certs, err := p.SSL()
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, Certs: certs})
+	case "sysupdates":
+		if req.UpdOp == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		ur, err := p.SysUpdates(*req.UpdOp)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, UpdRes: &ur})
 	case "apps":
 		if req.AppOp == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -411,6 +445,30 @@ func (c Client) Import(domain string, op sites.ImportOp) (sites.Result, error) {
 		return sites.Result{}, err
 	}
 	return resp.Result, nil
+}
+
+func (c Client) Protect(domain string, op sites.ProtectOp) (sites.ProtectResult, error) {
+	resp, err := c.call(Request{Op: "protect", Domain: domain, ProtOp: &op})
+	if err != nil || resp.ProtRes == nil {
+		return sites.ProtectResult{}, err
+	}
+	return *resp.ProtRes, nil
+}
+
+func (c Client) SSL() ([]sites.CertInfo, error) {
+	resp, err := c.call(Request{Op: "ssl"})
+	if err != nil {
+		return nil, err
+	}
+	return resp.Certs, nil
+}
+
+func (c Client) SysUpdates(op sites.UpdOp) (sites.UpdResult, error) {
+	resp, err := c.call(Request{Op: "sysupdates", UpdOp: &op})
+	if err != nil || resp.UpdRes == nil {
+		return sites.UpdResult{}, err
+	}
+	return *resp.UpdRes, nil
 }
 
 func (c Client) Apps(op sites.AppOp) (sites.AppResult, error) {
