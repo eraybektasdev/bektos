@@ -114,3 +114,33 @@ func TestPackagesAndImpersonation(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestAdminerAPI(t *testing.T) {
+	st, _ := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	prov := &extProv{}
+	h := New(st, prov).Handler()
+	ck := do(t, h, "POST", "/api/v1/setup", `{"username":"admin","password":"correct-horse-battery"}`, nil).Result().Cookies()
+	_, _ = st.CreateSite("site.example.com", "wordpress", "active", 0, "", "")
+	for _, bad := range []string{`{"host":"x"}`, `{"host":"a b.example.com"}`, `{"host":"site.example.com"}`} {
+		if r := do(t, h, "POST", "/api/v1/adminer", bad, ck); r.Code < 400 {
+			t.Fatalf("%s kabul edildi", bad)
+		}
+	}
+	r := do(t, h, "POST", "/api/v1/adminer", `{"host":"db.example.com"}`, ck)
+	if r.Code != 200 || !strings.Contains(r.Body.String(), `"password":"`) {
+		t.Fatal(r.Code, r.Body)
+	}
+	op := prov.ops[len(prov.ops)-1]
+	if op.Op != "adminer.enable" || op.Str["host"] != "db.example.com" || !strings.HasPrefix(op.Str["hash"], "$2") || strings.Contains(r.Body.String(), op.Str["hash"]) {
+		t.Fatalf("%+v", op)
+	}
+	if r := do(t, h, "POST", "/api/v1/adminer", `{"host":"other.example.com"}`, ck); r.Code != 409 {
+		t.Fatal("ikinci host:", r.Code)
+	}
+	if r := do(t, h, "DELETE", "/api/v1/adminer", "", ck); r.Code != 200 || prov.ops[len(prov.ops)-1].Op != "adminer.disable" {
+		t.Fatal(r.Code)
+	}
+	if v, _ := st.GetSetting(adminerHostKey); v != "" {
+		t.Fatal("ayar silinmedi")
+	}
+}

@@ -188,6 +188,11 @@ function Dashboard({ user, onLogout }) {
   const [su, setSu] = useState(null); const [ssl, setSsl] = useState(null);
   useEffect(() => { if (page === "server") { api("/updates").then(setSu).catch(() => {}); api("/ssl").then(setSsl).catch(() => {}); } }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   const suCall = (label, path) => run(label, async () => { const r = await api(path, "POST", {}); setSu(r); setOkMsg((r.steps || []).join(" · ")); });
+  // Adminer
+  const [ad, setAd] = useState(null); const [adHost, setAdHost] = useState(""); const [adCred, setAdCred] = useState(null);
+  useEffect(() => { if (page === "server" && me.role === "admin") api("/adminer").then(setAd).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const adOn = () => run("Adminer kuruluyor… (paket inebilir)", async () => { const r = await api("/adminer", "POST", { host: adHost }); setAdCred(r); setAd({ enabled: true, host: r.host }); });
+  const adOff = () => confirm("Adminer kapatılsın mı?") && run("Kapatılıyor…", async () => { await api("/adminer", "DELETE"); setAd({ enabled: false, host: "" }); setAdCred(null); });
   // resource limits, traffic, services
   const [lm, setLm] = useState(null); const [lmF, setLmF] = useState({});
   const lmOpen = (site) => run("Limitler okunuyor…", async () => { const r = await api("/sites/" + site.id + "/limits"); setLm({ site, ...r }); setLmF({}); });
@@ -546,6 +551,16 @@ function Dashboard({ user, onLogout }) {
             {su.pending.slice(0, 50).map((p) => <div className="ig-list-row" key={p.name}><code style={{ flex: 1 }}>{p.name}</code><span>{p.from} → {p.to}</span><Pill tone={p.security ? "neg" : "neutral"}>{p.security ? "güvenlik" : "normal"}</Pill></div>)}
           </div>}
         </Card>
+        {me.role === "admin" && <Card title="Adminer (veritabanı yönetimi)" sub="Tarayıcıdan tabloları görün, düzenleyin, dışa aktarın. Ayrı bir adreste ve parola korumalı açılır; içeride bir sitenin veritabanı kullanıcısıyla giriş yapılır (wp-config.php içinde yazar).">
+          {ad && ad.enabled ? <div className="bk-stack">
+            <div className="ig-list-row"><span style={{ flex: 1 }}>Adres: <a href={"https://" + ad.host} target="_blank" rel="noreferrer">{ad.host}</a></span><Pill tone="pos">açık</Pill><Btn disabled={!!busyMsg} onClick={adOff}>Kapat</Btn></div>
+            {adCred && <><Field label="Kullanıcı adı (tarayıcı sorusu)"><Txt v={adCred.user} set={() => {}} readOnly /></Field><Field label="Parola (yalnızca şimdi gösterilir, kaydedin)"><Txt v={adCred.password} set={() => {}} readOnly /></Field></>}
+            {!adCred && <Note>Parola gizlidir. Kaybettiyseniz kapatıp yeniden açın.</Note>}
+          </div> : <div className="bk-stack">
+            <Field label="Adres (alan adının A kaydı bu sunucuya yönlenmeli)"><Txt v={adHost} set={setAdHost} placeholder="db.alanadiniz.com" /></Field>
+            <div><Btn kind="primary" disabled={!!busyMsg || adHost.trim().length < 4} onClick={adOn}>Adminer'i aç</Btn></div>
+          </div>}
+        </Card>}
         <Card title="Servisler" sub="Sitelerin dayandığı sistem servisleri.">
           {(svc || []).map((x) => <div className="ig-list-row" key={x.name}><code style={{ flex: 1 }}>{x.name}</code><Pill tone={x.active ? "pos" : "neg"}>{x.active ? "çalışıyor" : "durdu"}</Pill></div>)}
           {svc && svc.length === 0 && <Note>Servis bilgisi yok.</Note>}

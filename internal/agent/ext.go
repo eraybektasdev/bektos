@@ -19,6 +19,8 @@ func (l *Linux) Ext(op sites.ExtOp) (sites.ExtResult, error) {
 		return l.extLimits(op)
 	case "traffic":
 		return l.extTraffic(op)
+	case "adminer.status", "adminer.enable", "adminer.disable":
+		return l.extAdminer(op)
 	case "services":
 		return l.extServices()
 	}

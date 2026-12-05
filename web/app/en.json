@@ -583,5 +583,13 @@
  "Paket:": "Package:",
  "Paket oluşturuldu.": "Package created.",
  "Müşterilere atanan hosting planları: izin verilen site sayısı ve her siteye uygulanan kaynak limitleri. 0 ya da boş = sınırsız / değiştirme.": "Hosting plans for customers: allowed number of sites and resource limits applied to each site. 0 or empty = unlimited / leave unchanged.",
- "Paket atandı, limitler sitelere uygulandı.": "Package assigned and limits applied to the sites."
+ "Paket atandı, limitler sitelere uygulandı.": "Package assigned and limits applied to the sites.",
+ "Adminer (veritabanı yönetimi)": "Adminer (database manager)",
+ "Tarayıcıdan tabloları görün, düzenleyin, dışa aktarın. Ayrı bir adreste ve parola korumalı açılır; içeride bir sitenin veritabanı kullanıcısıyla giriş yapılır (wp-config.php içinde yazar).": "Browse, edit and export tables from the browser. It opens on its own address behind a password; inside, you sign in with a site's database user (found in wp-config.php).",
+ "Adminer'i aç": "Enable Adminer",
+ "Adminer kapatılsın mı?": "Disable Adminer?",
+ "Kullanıcı adı (tarayıcı sorusu)": "Username (browser prompt)",
+ "Parola (yalnızca şimdi gösterilir, kaydedin)": "Password (shown only now, save it)",
+ "Adres (alan adının A kaydı bu sunucuya yönlenmeli)": "Address (the domain's A record must point at this server)",
+ "açık": "on"
 }
