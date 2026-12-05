@@ -70,6 +70,7 @@ function Dashboard({ user, onLogout }) {
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
   const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
   const [fw, setFw] = useState(null); const [fwf, setFwf] = useState({ deny: false, ports: "", blocked: [] }); const [fwIp, setFwIp] = useState(""); const [fwLeft, setFwLeft] = useState(0); const [banIp, setBanIp] = useState(""); const [banJail, setBanJail] = useState("");
+  const [nt, setNt] = useState(null); const [ntUrl, setNtUrl] = useState("");
   const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
   const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
   const [rmf, setRmf] = useState({ endpoint: "", region: "", bucket: "", prefix: "", access_key: "", secret_key: "", passphrase: "", keep: 14 });
@@ -104,6 +105,12 @@ function Dashboard({ user, onLogout }) {
   const restoreBackup = (b) => { const typed = prompt("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:"); if (typed === null) return;
     run("Geri yükleniyor…", async () => { const r = await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed }); setRes({ title: "Geri yüklendi", steps: r.steps }); await openBackups(bk.site); }); };
   const delBackup = (b) => { if (!confirm("Bu yedek silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); }); };
+
+  // bildirimler
+  useEffect(() => { if (page === "settings") api("/notify").then(setNt).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ntSave = () => run("Test mesajı gönderiliyor…", async () => { setNt(await api("/notify", "PUT", { url: ntUrl.trim() })); setNtUrl(""); setOkMsg("Bildirimler bağlandı; test mesajı gönderildi."); });
+  const ntTest = () => run("Test mesajı gönderiliyor…", async () => { await api("/notify/test", "POST", {}); setOkMsg("Test mesajı gönderildi."); });
+  const ntClear = () => run("Kaldırılıyor…", async () => { setNt(await api("/notify", "DELETE")); });
 
   // firewall
   const fwSync = (r, keepForm) => { setFw(r); setFwLeft(r.pending ? r.pending_seconds : 0); if (!keepForm) setFwf({ deny: r.config.default_deny, ports: (r.config.ports || []).join(", "), blocked: r.config.blocked || [] }); };
@@ -346,6 +353,15 @@ function Dashboard({ user, onLogout }) {
 
       {page === "settings" && <>
         <PageHeader title="Ayarlar" sub={"Oturum: " + me.username} />
+        <Card title="Bildirimler" action={<Pill tone={nt?.configured ? "pos" : "neutral"}>{nt?.configured ? nt.host : "bağlı değil"}</Pill>}
+          sub="Sunucu uyarıları (disk dolu, CPU/bellek yüksek) anında Slack, Discord, Mattermost ya da başka bir webhook adresine gönderilir. Adres yalnızca https olabilir; iç ağ adresleri reddedilir.">
+          <div className="bk-stack">
+            <Field label="Webhook adresi"><Txt v={ntUrl} set={setNtUrl} placeholder="https://hooks.slack.com/services/…" /></Field>
+            <div style={{ display: "flex", gap: 8 }}><Btn kind="primary" disabled={!!busyMsg || !ntUrl.trim()} onClick={ntSave}>Kaydet ve test et</Btn>
+              {nt?.configured && <><Btn disabled={!!busyMsg} onClick={ntTest}>Test gönder</Btn><Btn disabled={!!busyMsg} onClick={ntClear}>Kaldır</Btn></>}</div>
+            <Note>Adresin sonundaki gizli kısım kaydedildikten sonra bir daha gösterilmez.</Note>
+          </div>
+        </Card>
         <Card title="Hesap güvenliği" action={<Pill tone={me.totp_enabled ? "pos" : "warn"}>2FA {me.totp_enabled ? "açık" : "kapalı"}</Pill>}
           sub="İki adımlı doğrulama (2FA): parola çalınsa bile panele girilemez. Google Authenticator, Authy, 1Password gibi bir uygulama gerekir.">
           <div className="bk-stack">

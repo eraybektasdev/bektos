@@ -39,6 +39,7 @@ type Server struct {
 	// TrustProxy: take the client IP from X-Forwarded-For when the peer is loopback (Caddy in front).
 	TrustProxy bool
 	// PanelPort: TCP port the panel itself listens on when it is reachable from outside (0 = loopback only).
+	notifyAllowLocal bool // tests only
 	PanelPort int
 	// Vulnerability feed (WordPress security scans)
 	Vuln     *vuln.Holder
@@ -105,6 +106,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("DELETE /api/v1/sites/{id}/cron/{jid}", s.auth(s.sessionOnly(http.HandlerFunc(s.cronDelete))))
 	mux.Handle("POST /api/v1/sites/{id}/cron/wp", s.auth(s.sessionOnly(http.HandlerFunc(s.cronWP))))
 	mux.Handle("GET /api/v1/remote", s.auth(http.HandlerFunc(s.remoteStatus)))
+	mux.Handle("GET /api/v1/notify", s.auth(http.HandlerFunc(s.notifyStatus)))
+	mux.Handle("PUT /api/v1/notify", s.auth(s.sessionOnly(http.HandlerFunc(s.notifySet))))
+	mux.Handle("DELETE /api/v1/notify", s.auth(s.sessionOnly(http.HandlerFunc(s.notifyClear))))
+	mux.Handle("POST /api/v1/notify/test", s.auth(s.sessionOnly(http.HandlerFunc(s.notifyTest))))
 	mux.Handle("PUT /api/v1/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.remoteSet))))
 	mux.Handle("DELETE /api/v1/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.remoteClear))))
 	mux.Handle("POST /api/v1/remote/test", s.auth(http.HandlerFunc(s.remoteTest)))

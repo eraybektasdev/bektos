@@ -58,6 +58,7 @@ func (s *Server) sampleOnce(now time.Time) {
 		now2[a.Kind] = a.Level
 		if s.mon.alerted[a.Kind] != a.Level {
 			s.st.Audit("izleme", "alert."+a.Kind+"."+a.Level, a.Message)
+			s.notify(a.Message)
 		}
 	}
 	s.mon.alerted = now2
