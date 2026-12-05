@@ -6,7 +6,14 @@ set -euo pipefail
 case "$ID" in ubuntu|debian) ;; *) echo "Desteklenmeyen OS: $ID (şimdilik Ubuntu/Debian)"; exit 1;; esac
 
 BINDIR="${1:-./bin}"
-ADDR="${PANEL_ADDR:-127.0.0.1:8443}"   # panel domain'i için aşağıya bakın
+ADDR="${PANEL_ADDR:-127.0.0.1:8443}"
+PANEL_DOMAIN="${PANEL_DOMAIN:-}"        # örn. panel.ornek.com: panel HTTPS ile (Caddy, otomatik SSL) yayınlanır
+PANEL_FLAGS=""
+if [ -n "$PANEL_DOMAIN" ]; then
+  echo "$PANEL_DOMAIN" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$' || { echo "Geçersiz PANEL_DOMAIN"; exit 1; }
+  case "$ADDR" in 127.0.0.1:*|"[::1]:"*) ;; *) echo "PANEL_DOMAIN ile PANEL_ADDR loopback olmalı (127.0.0.1:PORT)"; exit 1;; esac
+  PANEL_FLAGS="-secure-cookies -trust-proxy"
+fi
 for b in paneld panel-agent; do [ -x "$BINDIR/$b" ] || { echo "Bulunamadı: $BINDIR/$b"; exit 1; }; done
 
 export DEBIAN_FRONTEND=noninteractive
@@ -38,6 +45,19 @@ cat > /etc/caddy/Caddyfile <<CADDY
 }
 import /etc/caddy/sites/*.caddy
 CADDY
+if [ -n "$PANEL_DOMAIN" ]; then
+  cat > /etc/caddy/sites/_panel.caddy <<CADDY
+${PANEL_DOMAIN} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		-Server
+	}
+	reverse_proxy ${ADDR}
+}
+CADDY
+fi
 systemctl enable --now caddy mariadb
 systemctl reload caddy || systemctl restart caddy
 
@@ -70,7 +90,7 @@ Requires=bektos-agent.service
 
 [Service]
 User=bektos
-ExecStart=/usr/local/bin/paneld -addr ${ADDR} -db /var/lib/bektos/bektos.db -agent-socket /run/bektos/agent.sock
+ExecStart=/usr/local/bin/paneld -addr ${ADDR} ${PANEL_FLAGS} -db /var/lib/bektos/bektos.db -agent-socket /run/bektos/agent.sock
 Restart=on-failure
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -85,6 +105,12 @@ UNIT
 systemctl daemon-reload
 systemctl enable --now bektos-agent bektos
 echo
-echo "Kurulum tamam. Panel yalnızca bu sunucuda dinliyor: http://${ADDR}"
-echo "Erişim için SSH tüneli:  ssh -L 8443:127.0.0.1:8443 kullanici@SUNUCU  → http://localhost:8443"
-echo "İlk açılışta yönetici hesabını oluşturun."
+if [ -n "$PANEL_DOMAIN" ]; then
+  echo "Kurulum tamam. Panel: https://${PANEL_DOMAIN}  (alan adının A kaydı bu sunucuya yönlenmiş olmalı; SSL otomatik alınır)"
+  echo "ÖNEMLİ: yönetici hesabını hemen oluşturun, ilk açılışta hesabı ilk giren oluşturur. Ardından Güvenlik bölümünden 2FA açın."
+else
+  echo "Kurulum tamam. Panel yalnızca bu sunucuda dinliyor: http://${ADDR}"
+  echo "Erişim için SSH tüneli:  ssh -L 8443:127.0.0.1:8443 kullanici@SUNUCU  → http://localhost:8443"
+  echo "HTTPS ile yayınlamak için: PANEL_DOMAIN=panel.ornek.com sudo ./install/install.sh"
+  echo "İlk açılışta yönetici hesabını oluşturun."
+fi

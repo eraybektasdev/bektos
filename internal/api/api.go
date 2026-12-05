@@ -35,6 +35,8 @@ type Server struct {
 	fails    map[string][]time.Time // login rate limiting by IP
 	// Secure cookie flag; true when served over HTTPS.
 	SecureCookies bool
+	// TrustProxy: take the client IP from X-Forwarded-For when the peer is loopback (Caddy in front).
+	TrustProxy bool
 	// Vulnerability feed (WordPress security scans)
 	Vuln     *vuln.Holder
 	FeedPath string
@@ -84,6 +86,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/backups", s.auth(http.HandlerFunc(s.createBackup)))
 	mux.Handle("POST /api/v1/sites/{id}/backups/{name}/restore", s.auth(http.HandlerFunc(s.restoreBackup)))
 	mux.Handle("DELETE /api/v1/sites/{id}/backups/{name}", s.auth(http.HandlerFunc(s.deleteBackup)))
+	mux.Handle("POST /api/v1/2fa/setup", s.auth(s.sessionOnly(http.HandlerFunc(s.twoFASetup))))
+	mux.Handle("POST /api/v1/2fa/enable", s.auth(s.sessionOnly(http.HandlerFunc(s.twoFAEnable))))
+	mux.Handle("POST /api/v1/2fa/disable", s.auth(s.sessionOnly(http.HandlerFunc(s.twoFADisable))))
+	mux.Handle("POST /api/v1/password", s.auth(s.sessionOnly(http.HandlerFunc(s.changePassword))))
 	mux.Handle("GET /api/v1/audit", s.auth(http.HandlerFunc(s.listAudit)))
 	return secureHeaders(mux)
 }
@@ -140,11 +146,19 @@ func newToken() string {
 	return hex.EncodeToString(b)
 }
 
-func clientIP(r *http.Request) string {
-	// Behind Caddy on the same host we trust no forwarded headers by default.
+func (s *Server) clientIP(r *http.Request) string {
 	h := r.RemoteAddr
 	if i := strings.LastIndex(h, ":"); i > 0 {
-		return h[:i]
+		h = h[:i]
+	}
+	h = strings.Trim(h, "[]")
+	// Behind Caddy on this host the peer is loopback and Caddy sets X-Forwarded-For to the real
+	// client. Only believe it when explicitly enabled AND the peer is loopback.
+	if s.TrustProxy && (h == "127.0.0.1" || h == "::1") {
+		if xf := r.Header.Get("X-Forwarded-For"); xf != "" {
+			parts := strings.Split(xf, ",")
+			return strings.TrimSpace(parts[len(parts)-1]) // rightmost: appended by our own proxy
+		}
 	}
 	return h
 }
@@ -154,7 +168,7 @@ func clientIP(r *http.Request) string {
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
-			ip := clientIP(r)
+			ip := s.clientIP(r)
 			if s.rateLimited(ip) {
 				writeErr(w, 429, "çok fazla deneme")
 				return
@@ -223,6 +237,7 @@ func (s *Server) startSession(w http.ResponseWriter, u *store.User) error {
 type creds struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
+	Code     string `json:"code,omitempty"` // 2FA code or recovery code
 }
 
 func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
@@ -286,7 +301,7 @@ func (s *Server) recordFail(ip string) {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
-	ip := clientIP(r)
+	ip := s.clientIP(r)
 	if s.rateLimited(ip) {
 		writeErr(w, 429, "çok fazla deneme, 10 dakika sonra tekrar deneyin")
 		return
@@ -305,6 +320,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.recordFail(ip)
 		writeErr(w, 401, "kullanıcı adı veya parola hatalı")
 		return
+	}
+	if u.TOTPEnabled {
+		if strings.TrimSpace(c.Code) == "" {
+			writeJSON(w, 401, map[string]any{"error": "doğrulama kodu gerekli", "need_code": true})
+			return
+		}
+		if !s.checkSecondFactor(u, c.Code) {
+			s.recordFail(ip)
+			writeErr(w, 401, "doğrulama kodu hatalı")
+			return
+		}
 	}
 	if err := s.startSession(w, u); err != nil {
 		writeErr(w, 500, "oturum açılamadı")

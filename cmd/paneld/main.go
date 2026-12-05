@@ -22,6 +22,7 @@ func main() {
 	secure := flag.Bool("secure-cookies", false, "HTTPS arkasında true yapın")
 	agentSock := flag.String("agent-socket", "", "panel-agent unix socket (boşsa dry-run: sunucuda hiçbir şey değişmez)")
 	autoUpdate := flag.Bool("auto-update", true, "zafiyet veritabanını (bektoswp/NVD) günde bir otomatik güncelle")
+	trustProxy := flag.Bool("trust-proxy", false, "Caddy arkasındaysa true: istemci IP'sini X-Forwarded-For'dan al (yalnızca loopback'ten gelen istekte)")
 	autoBackup := flag.Bool("auto-backup", true, "tüm siteleri günde bir otomatik yedekle (son 7 yedek saklanır)")
 	flag.Parse()
 
@@ -39,6 +40,7 @@ func main() {
 	}
 	srv := api.New(st, prov)
 	srv.SecureCookies = *secure
+	srv.TrustProxy = *trustProxy
 	srv.FeedPath = filepath.Join(filepath.Dir(*db), "vuln-feed.json")
 	if u := os.Getenv("BEKTOS_VULN_FEED_URL"); u != "" {
 		srv.FeedURL = u

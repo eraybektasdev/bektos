@@ -19,6 +19,7 @@ type User struct {
 	Username     string `json:"username"`
 	PasswordHash string `json:"-"`
 	Role         string `json:"role"`
+	TOTPEnabled  bool   `json:"totp_enabled"`
 }
 
 type Site struct {
@@ -73,6 +74,12 @@ CREATE TABLE IF NOT EXISTS audit(
   detail TEXT NOT NULL, at INTEGER NOT NULL);`)
 	if err != nil {
 		return err
+	}
+	for _, col := range []string{"totp_secret TEXT NOT NULL DEFAULT ''", "totp_enabled INTEGER NOT NULL DEFAULT 0",
+		"totp_last INTEGER NOT NULL DEFAULT 0", "recovery TEXT NOT NULL DEFAULT ''"} {
+		if _, err := s.db.Exec("ALTER TABLE users ADD COLUMN " + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
 	}
 	for _, col := range []string{"port INTEGER NOT NULL DEFAULT 0", "repo_url TEXT NOT NULL DEFAULT ''", "branch TEXT NOT NULL DEFAULT ''"} {
 		if _, err := s.db.Exec("ALTER TABLE sites ADD COLUMN " + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
@@ -132,8 +139,8 @@ func (s *Store) CreateUser(username, hash, role string) (*User, error) {
 
 func (s *Store) UserByName(name string) (*User, error) {
 	u := &User{}
-	err := s.db.QueryRow(`SELECT id,username,password_hash,role FROM users WHERE username=?`, name).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role)
+	err := s.db.QueryRow(`SELECT id,username,password_hash,role,totp_enabled FROM users WHERE username=?`, name).
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.TOTPEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -147,9 +154,9 @@ func (s *Store) CreateSession(tokenHash string, userID int64, ttl time.Duration)
 
 func (s *Store) UserBySession(tokenHash string) (*User, error) {
 	u := &User{}
-	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role FROM sessions s
+	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.totp_enabled FROM sessions s
 JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, time.Now().Unix()).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role)
+		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.TOTPEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -158,6 +165,71 @@ JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHa
 
 func (s *Store) DeleteSession(tokenHash string) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash=?`, tokenHash)
+	return err
+}
+
+// ---- 2FA / password ----
+
+// TOTPState returns the secret (pending or active), whether it is enabled and the last used step.
+func (s *Store) TOTPState(userID int64) (secret string, enabled bool, last int64, err error) {
+	err = s.db.QueryRow(`SELECT totp_secret,totp_enabled,totp_last FROM users WHERE id=?`, userID).Scan(&secret, &enabled, &last)
+	return
+}
+
+func (s *Store) SetTOTPPending(userID int64, secret string) error {
+	_, err := s.db.Exec(`UPDATE users SET totp_secret=?, totp_enabled=0, totp_last=0, recovery='' WHERE id=? AND totp_enabled=0`, secret, userID)
+	return err
+}
+
+// EnableTOTP activates the pending secret and stores hashes of the recovery codes.
+func (s *Store) EnableTOTP(userID, step int64, recoveryHashes []string) error {
+	_, err := s.db.Exec(`UPDATE users SET totp_enabled=1, totp_last=?, recovery=? WHERE id=? AND totp_secret<>''`,
+		step, strings.Join(recoveryHashes, ","), userID)
+	return err
+}
+
+func (s *Store) DisableTOTP(userID int64) error {
+	_, err := s.db.Exec(`UPDATE users SET totp_secret='', totp_enabled=0, totp_last=0, recovery='' WHERE id=?`, userID)
+	return err
+}
+
+// AdvanceTOTP records a used step; it fails if a newer or equal step was already used (replay).
+func (s *Store) AdvanceTOTP(userID, step int64) bool {
+	r, err := s.db.Exec(`UPDATE users SET totp_last=? WHERE id=? AND totp_last<?`, step, userID, step)
+	n, _ := r.RowsAffected()
+	return err == nil && n == 1
+}
+
+// UseRecovery consumes a recovery code (by hash); true if it was valid.
+func (s *Store) UseRecovery(userID int64, hash string) bool {
+	var list string
+	if s.db.QueryRow(`SELECT recovery FROM users WHERE id=?`, userID).Scan(&list) != nil || list == "" {
+		return false
+	}
+	var rest []string
+	found := false
+	for _, h := range strings.Split(list, ",") {
+		if h == hash && !found {
+			found = true
+			continue
+		}
+		rest = append(rest, h)
+	}
+	if !found {
+		return false
+	}
+	r, err := s.db.Exec(`UPDATE users SET recovery=? WHERE id=? AND recovery=?`, strings.Join(rest, ","), userID, list)
+	n, _ := r.RowsAffected()
+	return err == nil && n == 1
+}
+
+func (s *Store) SetPassword(userID int64, hash string) error {
+	_, err := s.db.Exec(`UPDATE users SET password_hash=? WHERE id=?`, hash, userID)
+	return err
+}
+
+func (s *Store) DeleteUserSessions(userID int64) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE user_id=?`, userID)
 	return err
 }
 

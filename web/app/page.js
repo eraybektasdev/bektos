@@ -8,7 +8,7 @@ async function api(path, method = "GET", body) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || "Hata");
+  if (!res.ok) { const e = new Error(data.error || "Hata"); e.needCode = !!data.need_code; throw e; }
   return data;
 }
 
@@ -21,14 +21,15 @@ function parseEnv(t) {
 const KINDS = { wordpress: "WordPress", nextjs: "Next.js", node: "Node.js", static: "Statik site" };
 
 function Auth({ needsSetup, onDone }) {
-  const [u, setU] = useState(""); const [p, setP] = useState(""); const [err, setErr] = useState("");
+  const [u, setU] = useState(""); const [p, setP] = useState(""); const [err, setErr] = useState(""); const [code, setCode] = useState(""); const [needCode, setNeedCode] = useState(false);
   const submit = async (e) => { e.preventDefault(); setErr("");
-    try { await api(needsSetup ? "/setup" : "/login", "POST", { username: u, password: p }); onDone(); } catch (x) { setErr(x.message); } };
+    try { await api(needsSetup ? "/setup" : "/login", "POST", { username: u, password: p, ...(needCode ? { code } : {}) }); onDone(); } catch (x) { if (x.needCode) { setNeedCode(true); } else setErr(x.message); } };
   return (<div className="wrap" style={{ maxWidth: 420 }}><div className="card">
     <h1>bektOS</h1><p className="mut">{needsSetup ? "İlk yönetici hesabını oluşturun." : "Panele giriş yapın."}</p>
     <form onSubmit={submit} className="row" style={{ flexDirection: "column" }}>
       <input placeholder="Kullanıcı adı" value={u} onChange={(e) => setU(e.target.value)} autoComplete="username" />
       <input type="password" placeholder={needsSetup ? "Parola (en az 10 karakter)" : "Parola"} value={p} onChange={(e) => setP(e.target.value)} autoComplete={needsSetup ? "new-password" : "current-password"} />
+      {needCode && <input placeholder="Doğrulama kodu (6 hane) veya kurtarma kodu" value={code} onChange={(e) => setCode(e.target.value)} autoComplete="one-time-code" autoFocus />}
       {err && <div className="err">{err}</div>}
       <button>{needsSetup ? "Hesabı oluştur" : "Giriş yap"}</button>
     </form></div></div>);
@@ -36,7 +37,7 @@ function Auth({ needsSetup, onDone }) {
 
 function Dashboard({ user, onLogout }) {
   const [sites, setSites] = useState([]); const [domain, setDomain] = useState(""); const [kind, setKind] = useState("wordpress");
-  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0); const [report, setReport] = useState(null); const [scanning, setScanning] = useState(0); const [vs, setVs] = useState(null); const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState(""); const [tokens, setTokens] = useState([]); const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null); const [bk, setBk] = useState(null); const [bkBusy, setBkBusy] = useState(false);
+  const [err, setErr] = useState(""); const [steps, setSteps] = useState(null); const [email, setEmail] = useState(""); const [creds, setCreds] = useState(null); const [busy, setBusy] = useState(false); const [repo, setRepo] = useState(""); const [branch, setBranch] = useState("main"); const [envText, setEnvText] = useState(""); const [logs, setLogs] = useState(null); const [deploying, setDeploying] = useState(0); const [report, setReport] = useState(null); const [scanning, setScanning] = useState(0); const [vs, setVs] = useState(null); const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState(""); const [tokens, setTokens] = useState([]); const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [newTok, setNewTok] = useState(null); const [sec, setSec] = useState(null); const [secCode, setSecCode] = useState(""); const [secPw, setSecPw] = useState(""); const [pw1, setPw1] = useState(""); const [pw2, setPw2] = useState(""); const [recov, setRecov] = useState(null); const [smsg, setSmsg] = useState(""); const [me, setMe] = useState(user); const [bk, setBk] = useState(null); const [bkBusy, setBkBusy] = useState(false);
   const load = useCallback(() => api("/sites").then(setSites).catch((x) => setErr(x.message)), []);
   const loadVuln = useCallback(() => api("/vuln").then(setVs).catch(() => {}), []);
   useEffect(() => { load(); loadVuln(); }, [load, loadVuln]);
@@ -53,6 +54,12 @@ function Dashboard({ user, onLogout }) {
     try { const r = await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed }); setSteps(r.steps); await openBackups(bk.site); } catch (x) { setErr(x.message); } setBkBusy(false); };
   const delBackup = async (b) => { if (!confirm("Bu yedek silinsin mi?")) return; try { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); } catch (x) { setErr(x.message); } };
   const fmtSize = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
+  const refreshMe = () => api("/me").then(setMe).catch(() => {});
+  const start2fa = async () => { setSmsg(""); try { setSec(await api("/2fa/setup", "POST", {})); } catch (x) { setSmsg(x.message); } };
+  const enable2fa = async () => { setSmsg(""); try { const r = await api("/2fa/enable", "POST", { code: secCode }); setRecov(r.recovery_codes); setSec(null); setSecCode(""); refreshMe(); } catch (x) { setSmsg(x.message); } };
+  const disable2fa = async () => { setSmsg(""); try { await api("/2fa/disable", "POST", { password: secPw, code: secCode }); setSecPw(""); setSecCode(""); setSmsg("2FA kapatıldı."); refreshMe(); } catch (x) { setSmsg(x.message); } };
+  const changePw = async (e) => { e.preventDefault(); setSmsg(""); if (pw1 !== pw2) { setSmsg("Yeni parolalar aynı değil."); return; }
+    try { await api("/password", "POST", { current: secPw, new: pw1, ...(me.totp_enabled ? { code: secCode } : {}) }); setPw1(""); setPw2(""); setSecPw(""); setSecCode(""); setSmsg("Parola değişti; diğer tüm oturumlar kapatıldı."); } catch (x) { setSmsg(x.message); } };
   const scan = async (s) => { setErr(""); setScanning(s.id);
     try { setReport(await api("/sites/" + s.id + "/scan", "POST", {})); } catch (x) { setErr(x.message); } setScanning(0); };
   const saveKey = async () => { setVmsg(""); try { await api("/vuln/key", "PUT", { key }); setKey(""); setVmsg("Anahtar kaydedildi."); loadVuln(); } catch (x) { setVmsg(x.message); } };
@@ -97,6 +104,24 @@ function Dashboard({ user, onLogout }) {
       {report.findings.length === 0 && <p>Sorun bulunamadı. 🎉</p>}
       {report.findings.map((f, i) => (<div className="site" key={i} style={{ alignItems: "flex-start" }}><div><b>{f.subject}</b><span className="badge" style={f.severity === "critical" || f.severity === "high" ? { color: "var(--err)" } : {}}>{f.severity}</span>{f.cve && <span className="badge">{f.cve}</span>}
         <div>{f.title}</div>{f.fix && <div className="mut">{f.fix}</div>}</div></div>))}</div>}
+    <div className="card"><h2>Hesap güvenliği</h2>
+      <p className="mut">İki adımlı doğrulama (2FA): parola çalınsa bile panele girilemez. Google Authenticator, Authy, 1Password gibi bir uygulama gerekir. Durum: <b>{me.totp_enabled ? "açık" : "kapalı"}</b></p>
+      {!me.totp_enabled && !sec && <div className="row"><button onClick={start2fa}>2FA'yı kur</button></div>}
+      {sec && <div className="card" style={{ background: "var(--bg)" }}><p>Uygulamanızda "anahtar ile ekle" deyip bu anahtarı girin (hesap: {me.username}, zaman tabanlı):</p>
+        <p><code style={{ wordBreak: "break-all", fontSize: 16 }}>{sec.secret}</code></p>
+        <p className="mut">Ya da bu bağlantıyı bir QR üretecine değil, yalnızca kendi cihazınızdaki uygulamaya verin: <code style={{ wordBreak: "break-all" }}>{sec.uri}</code></p>
+        <div className="row"><input placeholder="Uygulamadaki 6 haneli kod" value={secCode} onChange={(e) => setSecCode(e.target.value)} autoComplete="one-time-code" /><button disabled={!secCode} onClick={enable2fa}>Doğrula ve aç</button></div></div>}
+      {recov && <div className="card" style={{ background: "var(--bg)" }}><b>Kurtarma kodları</b> <span className="mut">(telefonunuzu kaybederseniz her biri bir kez kullanılır; şimdi güvenli bir yere kaydedin, bir daha gösterilmez)</span>
+        <pre style={{ margin: "8px 0" }}>{recov.join("\n")}</pre><button className="ghost" onClick={() => setRecov(null)}>Kaydettim</button></div>}
+      <details style={{ marginTop: 12 }}><summary className="mut">Parola değiştir{me.totp_enabled ? " / 2FA'yı kapat" : ""}</summary>
+        <form onSubmit={changePw} className="row" style={{ marginTop: 8 }}>
+          <input type="password" placeholder="Mevcut parola" value={secPw} onChange={(e) => setSecPw(e.target.value)} autoComplete="current-password" />
+          {me.totp_enabled && <input placeholder="2FA veya kurtarma kodu" value={secCode} onChange={(e) => setSecCode(e.target.value)} autoComplete="one-time-code" />}
+          <input type="password" placeholder="Yeni parola (en az 10 karakter)" value={pw1} onChange={(e) => setPw1(e.target.value)} autoComplete="new-password" />
+          <input type="password" placeholder="Yeni parola (tekrar)" value={pw2} onChange={(e) => setPw2(e.target.value)} autoComplete="new-password" />
+          <button disabled={!secPw || !pw1}>Parolayı değiştir</button>
+          {me.totp_enabled && <button type="button" className="danger" disabled={!secPw || !secCode} onClick={disable2fa}>2FA'yı kapat</button>}</form></details>
+      {smsg && <p className="err">{smsg}</p>}</div>
     <div className="card"><h2>API token'ları (AI ajanlar için)</h2>
       <p className="mut">Claude gibi yapay zekâ ajanları paneli bu token ile yönetebilir. <b>Salt okunur</b> token yalnızca bakar ve tarama yapar; <b>tam yetki</b> site oluşturup silebilir. Token yalnızca bir kez gösterilir.</p>
       <form onSubmit={addToken} className="row"><input placeholder="Token adı (ör. claude)" value={tname} onChange={(e) => setTname(e.target.value)} />
