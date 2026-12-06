@@ -16,13 +16,13 @@ func (s *Server) protectDo(w http.ResponseWriter, r *http.Request, op sites.Prot
 	res, err := s.prov.Protect(site.Domain, op)
 	if err != nil {
 		if audit != "" {
-			s.st.Audit(userOf(r).Username, audit+".failed", site.Domain+" "+op.Path)
+			s.audit(r, audit+".failed", site.Domain+" "+op.Path)
 		}
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if audit != "" {
-		s.st.Audit(userOf(r).Username, audit, site.Domain+" "+op.Path+" "+op.User) // never the password
+		s.audit(r, audit, site.Domain+" "+op.Path+" "+op.User) // never the password
 	}
 	writeJSON(w, 200, res)
 }

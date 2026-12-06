@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -73,7 +74,21 @@ func (l *Linux) backupLocked(ctx context.Context, domain string, prune bool) (in
 		if _, e := l.H.Run(ctx, "", "mysqldump", "--single-transaction", "--quick", "--result-file="+stage+"/db.sql", id); e != nil {
 			return info, fmt.Errorf("veritabanı dökümü alınamadı: %w", e)
 		}
-		if _, e := l.H.Run(ctx, "", "tar", "--acls", "-czf", part, "-C", stage, "db.sql", "-C", home, "public"); e != nil {
+		files := []string{"db.sql"}
+		extra, e := l.listExtraDBs(ctx, id)
+		if e != nil {
+			return info, e
+		}
+		for _, d := range extra { // additional databases travel in the same archive
+			f := "extra-" + d.Name + ".sql"
+			if _, e := l.H.Run(ctx, "", "mysqldump", "--single-transaction", "--quick", "--result-file="+stage+"/"+f, d.DB); e != nil {
+				return info, fmt.Errorf("ek veritabanı dökümü alınamadı (%s): %w", d.Name, e)
+			}
+			files = append(files, f)
+		}
+		args := append([]string{"--acls", "-czf", part, "-C", stage}, files...)
+		args = append(args, "-C", home, "public")
+		if _, e := l.H.Run(ctx, "", "tar", args...); e != nil {
 			return info, fmt.Errorf("arşiv oluşturulamadı: %w", e)
 		}
 	} else if kind == "static" {
@@ -157,6 +172,9 @@ func (l *Linux) Restore(domain, name string) (res sites.Result, err error) {
 }
 
 func (l *Linux) restoreLocked(ctx context.Context, domain, name string, safety bool) (res sites.Result, err error) {
+	if err = l.guardSuspended(ctx, domain); err != nil {
+		return res, err
+	}
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	archive := backupRoot + "/" + domain + "/" + name
@@ -211,6 +229,7 @@ func (l *Linux) restoreLocked(ctx context.Context, domain, name string, safety b
 				return res, fmt.Errorf("veritabanı geri yüklenemedi (güvenlik yedeği %s ile dönebilirsiniz): %w", pre.Name, err)
 			}
 			add("veritabanı geri yüklendi")
+			l.restoreExtraDBs(ctx, id, stage, listing, add)
 		}
 		old := home + "/.public.old"
 		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", old)
@@ -282,4 +301,36 @@ func (l *Linux) statBackup(ctx context.Context, dir, name string) sites.BackupIn
 		bi.Size, _ = strconv.ParseInt(strings.TrimSpace(out), 10, 64)
 	}
 	return bi
+}
+
+var extraDumpRe = regexp.MustCompile(`^extra-([a-z][a-z0-9]{0,15})\.sql$`)
+
+// restoreExtraDBs loads extra-<name>.sql dumps from an archive into the additional databases that still exist.
+// Archive file names are untrusted: only names matching the strict pattern are used. A deleted database is not
+// recreated (that would need a new password), it is skipped and reported.
+func (l *Linux) restoreExtraDBs(ctx context.Context, id, stage, listing string, add func(string)) {
+	cur, err := l.listExtraDBs(ctx, id)
+	if err != nil {
+		add("ek veritabanları okunamadı, atlandı")
+		return
+	}
+	have := map[string]bool{}
+	for _, d := range cur {
+		have[d.Name] = true
+	}
+	for _, line := range strings.Split(listing, "\n") {
+		m := extraDumpRe.FindStringSubmatch(strings.TrimSpace(line))
+		if m == nil {
+			continue
+		}
+		if !have[m[1]] {
+			add("ek veritabanı " + m[1] + " atlandı (silinmiş)")
+			continue
+		}
+		if _, e := l.H.Run(ctx, "SOURCE "+stage+"/"+m[0]+";\n", "mysql", id+"_"+m[1]); e != nil {
+			add("ek veritabanı " + m[1] + " geri yüklenemedi: " + shortErr(e))
+			continue
+		}
+		add("ek veritabanı " + m[1] + " geri yüklendi")
+	}
 }

@@ -259,11 +259,13 @@ func (l *Linux) Deprovision(domain string) error {
 	l.removeRedirects(ctx, domain)
 	keep(l.H.Remove(cronDir + "/bektos-" + id))
 	keep(l.H.Remove(cronState + "/" + domain + ".json"))
+	l.cleanupSuspended(domain)
 	_, _ = l.H.Run(ctx, "", "systemctl", "reload", "caddy")
 	if ver := l.poolVersion(ctx, id); ver != "" { // the pool may have moved to another PHP version
 		keep(l.H.Remove("/etc/php/" + ver + "/fpm/pool.d/" + id + ".conf"))
 		_ = l.reloadPHP(ctx, ver)
 	}
+	keep(l.dropExtraDBs(ctx, id))
 	keep(l.dropDB(ctx, id))
 	_, _ = l.H.Run(ctx, "", "pkill", "-u", id)
 	keep(ignoreMissingUser(l.H.Run(ctx, "", "userdel", "--remove", id)))

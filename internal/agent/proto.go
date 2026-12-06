@@ -17,54 +17,56 @@ import (
 const DefaultSocket = "/run/bektos/agent.sock"
 
 type Request struct {
-	Op       string            `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files | db | clone | push | remote
-	Site     sites.Request     `json:"site"`
-	Domain   string            `json:"domain,omitempty"`
-	Name     string            `json:"name,omitempty"` // backup archive name
-	Target   string            `json:"target,omitempty"`
-	Dest     string            `json:"dest,omitempty"`    // clone: new domain
-	Staging  bool              `json:"staging,omitempty"` // clone: noindex + password
-	File     *sites.FileOp     `json:"file,omitempty"`
-	Remote   *sites.RemoteOp   `json:"remote,omitempty"`
-	Cron     *sites.CronOp     `json:"cron,omitempty"`
-	PHP      *sites.PHPOp      `json:"php,omitempty"`
-	FW       *sites.FirewallOp `json:"firewall,omitempty"`
-	Mail     *sites.MailOp     `json:"mail,omitempty"`
-	Sec      *sites.SecurityOp `json:"security,omitempty"`
-	SFTPOp   *sites.SFTPOp     `json:"sftp,omitempty"`
-	CacheOp  *sites.CacheOp    `json:"cache,omitempty"`
-	ImportOp *sites.ImportOp   `json:"import,omitempty"`
-	AppOp    *sites.AppOp      `json:"app,omitempty"`
-	UpdOp    *sites.UpdOp      `json:"upd,omitempty"`
-	ProtOp   *sites.ProtectOp  `json:"protect,omitempty"`
-	ExtOp    *sites.ExtOp      `json:"ext,omitempty"`
-	Slug     string            `json:"slug,omitempty"`
+	Op        string            `json:"op"` // provision | deploy | logs | wpinfo | deprovision | backup | backups | restore | delbackup | wpupdate | files | db | clone | push | remote | extradb
+	Site      sites.Request     `json:"site"`
+	Domain    string            `json:"domain,omitempty"`
+	Name      string            `json:"name,omitempty"` // backup archive name
+	Target    string            `json:"target,omitempty"`
+	Dest      string            `json:"dest,omitempty"`    // clone: new domain
+	Staging   bool              `json:"staging,omitempty"` // clone: noindex + password
+	File      *sites.FileOp     `json:"file,omitempty"`
+	Remote    *sites.RemoteOp   `json:"remote,omitempty"`
+	Cron      *sites.CronOp     `json:"cron,omitempty"`
+	PHP       *sites.PHPOp      `json:"php,omitempty"`
+	FW        *sites.FirewallOp `json:"firewall,omitempty"`
+	Mail      *sites.MailOp     `json:"mail,omitempty"`
+	Sec       *sites.SecurityOp `json:"security,omitempty"`
+	SFTPOp    *sites.SFTPOp     `json:"sftp,omitempty"`
+	ExtraDBOp *sites.ExtraDBOp  `json:"extradb,omitempty"`
+	CacheOp   *sites.CacheOp    `json:"cache,omitempty"`
+	ImportOp  *sites.ImportOp   `json:"import,omitempty"`
+	AppOp     *sites.AppOp      `json:"app,omitempty"`
+	UpdOp     *sites.UpdOp      `json:"upd,omitempty"`
+	ProtOp    *sites.ProtectOp  `json:"protect,omitempty"`
+	ExtOp     *sites.ExtOp      `json:"ext,omitempty"`
+	Slug      string            `json:"slug,omitempty"`
 }
 
 type Response struct {
-	OK        bool                  `json:"ok"`
-	Error     string                `json:"error,omitempty"`
-	Result    sites.Result          `json:"result,omitempty"`
-	Text      string                `json:"text,omitempty"`
-	Info      *sites.WPInfo         `json:"info,omitempty"`
-	DB        *sites.DBResult       `json:"db,omitempty"`
-	RemoteRes *sites.RemoteResult   `json:"remote_result,omitempty"`
-	CronRes   *sites.CronResult     `json:"cron_result,omitempty"`
-	PHPRes    *sites.PHPResult      `json:"php_result,omitempty"`
-	FWRes     *sites.FirewallResult `json:"firewall_result,omitempty"`
-	CacheRes  *sites.CacheResult    `json:"cache_result,omitempty"`
-	AppRes    *sites.AppResult      `json:"app_result,omitempty"`
-	UpdRes    *sites.UpdResult      `json:"upd_result,omitempty"`
-	Certs     []sites.CertInfo      `json:"certs,omitempty"`
-	ProtRes   *sites.ProtectResult  `json:"protect_result,omitempty"`
-	ExtRes    *sites.ExtResult      `json:"ext_result,omitempty"`
-	SFTPRes   *sites.SFTPResult     `json:"sftp_result,omitempty"`
-	SecRes    *sites.SecurityResult `json:"security_result,omitempty"`
-	MailRes   *sites.MailResult     `json:"mail_result,omitempty"`
-	UsageRes  []sites.SiteUsage     `json:"usage,omitempty"`
-	Files     *sites.FileResult     `json:"files,omitempty"`
-	Backup    *sites.BackupInfo     `json:"backup,omitempty"`
-	Backups   []sites.BackupInfo    `json:"backups,omitempty"`
+	OK         bool                  `json:"ok"`
+	Error      string                `json:"error,omitempty"`
+	Result     sites.Result          `json:"result,omitempty"`
+	Text       string                `json:"text,omitempty"`
+	Info       *sites.WPInfo         `json:"info,omitempty"`
+	DB         *sites.DBResult       `json:"db,omitempty"`
+	RemoteRes  *sites.RemoteResult   `json:"remote_result,omitempty"`
+	CronRes    *sites.CronResult     `json:"cron_result,omitempty"`
+	PHPRes     *sites.PHPResult      `json:"php_result,omitempty"`
+	FWRes      *sites.FirewallResult `json:"firewall_result,omitempty"`
+	CacheRes   *sites.CacheResult    `json:"cache_result,omitempty"`
+	AppRes     *sites.AppResult      `json:"app_result,omitempty"`
+	UpdRes     *sites.UpdResult      `json:"upd_result,omitempty"`
+	Certs      []sites.CertInfo      `json:"certs,omitempty"`
+	ProtRes    *sites.ProtectResult  `json:"protect_result,omitempty"`
+	ExtRes     *sites.ExtResult      `json:"ext_result,omitempty"`
+	SFTPRes    *sites.SFTPResult     `json:"sftp_result,omitempty"`
+	ExtraDBRes *sites.ExtraDBResult  `json:"extradb_result,omitempty"`
+	SecRes     *sites.SecurityResult `json:"security_result,omitempty"`
+	MailRes    *sites.MailResult     `json:"mail_result,omitempty"`
+	UsageRes   []sites.SiteUsage     `json:"usage,omitempty"`
+	Files      *sites.FileResult     `json:"files,omitempty"`
+	Backup     *sites.BackupInfo     `json:"backup,omitempty"`
+	Backups    []sites.BackupInfo    `json:"backups,omitempty"`
 }
 
 // Serve accepts one JSON request per connection. The socket is only reachable by
@@ -257,6 +259,17 @@ func handle(c net.Conn, p sites.Provisioner) {
 			return
 		}
 		_ = enc.Encode(Response{OK: true, SFTPRes: &fr})
+	case "extradb":
+		if req.ExtraDBOp == nil {
+			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		xr, err := p.ExtraDB(req.Domain, *req.ExtraDBOp)
+		if err != nil {
+			_ = enc.Encode(Response{Error: err.Error()})
+			return
+		}
+		_ = enc.Encode(Response{OK: true, ExtraDBRes: &xr})
 	case "security":
 		if req.Sec == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
@@ -514,6 +527,14 @@ func (c Client) SFTP(domain string, op sites.SFTPOp) (sites.SFTPResult, error) {
 		return sites.SFTPResult{}, err
 	}
 	return *resp.SFTPRes, nil
+}
+
+func (c Client) ExtraDB(domain string, op sites.ExtraDBOp) (sites.ExtraDBResult, error) {
+	resp, err := c.call(Request{Op: "extradb", Domain: domain, ExtraDBOp: &op})
+	if err != nil || resp.ExtraDBRes == nil {
+		return sites.ExtraDBResult{}, err
+	}
+	return *resp.ExtraDBRes, nil
 }
 
 func (c Client) Security(domain string, op sites.SecurityOp) (sites.SecurityResult, error) {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -145,8 +146,18 @@ func (r Record) Check() error {
 	if r.TTL != 1 && (r.TTL < 60 || r.TTL > 86400) {
 		return fmt.Errorf("TTL 1 (otomatik) ya da 60-86400 olmalı")
 	}
-	if r.Type == "MX" && r.Priority == nil {
-		return fmt.Errorf("MX için öncelik gerekli")
+	switch r.Type {
+	case "A":
+		if ip := net.ParseIP(r.Content); ip == nil || ip.To4() == nil {
+			return fmt.Errorf("A kaydı için geçerli bir IPv4 adresi gerekli")
+		}
+	case "AAAA":
+		if ip := net.ParseIP(r.Content); ip == nil || ip.To4() != nil {
+			return fmt.Errorf("AAAA kaydı için geçerli bir IPv6 adresi gerekli")
+		}
+	}
+	if r.Type == "MX" && (r.Priority == nil || *r.Priority < 0 || *r.Priority > 65535) {
+		return fmt.Errorf("MX için 0-65535 arası öncelik gerekli")
 	}
 	if r.Proxied && r.Type != "A" && r.Type != "AAAA" && r.Type != "CNAME" {
 		return fmt.Errorf("bu tür Cloudflare proxy'sine alınamaz")

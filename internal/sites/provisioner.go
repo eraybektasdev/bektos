@@ -196,6 +196,7 @@ type Provisioner interface {
 	Remote(op RemoteOp) (RemoteResult, error)                      // off-server (S3-compatible) backup copies
 	Push(src, dst, what string) (Result, error)                    // staging → live: code | db | all; backs up the target first, rolls back on failure
 	Clone(src, dst, backup string, staging bool) (Result, error)   // WordPress copy to a new domain (from live or a backup)
+	ExtraDB(domain string, op ExtraDBOp) (ExtraDBResult, error)    // additional MariaDB databases + users (WordPress sites)
 	DB(domain, op string) (DBResult, error)                        // WordPress database overview and fixed maintenance actions
 	Files(domain string, op FileOp) (FileResult, error)            // file manager (WordPress web root)
 	WPUpdate(domain, target, slug string) (Result, error)          // core|plugin|theme|all; backs up first, rolls back on failure

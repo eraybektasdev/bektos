@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -69,7 +70,7 @@ var (
 var tools = []tool{
 	{"get_system_info", "Sunucu ve panel hakkında temel bilgi.", obj(map[string]any{}),
 		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/system", nil) }},
-	{"list_sites", "Panelde kayıtlı tüm siteleri listeler (id, alan adı, tür, durum).", obj(map[string]any{}),
+	{"list_sites", "Panelde kayıtlı tüm siteleri listeler (id, alan adı, tür, durum). Token tek siteye/site listesine kısıtlıysa yalnızca izinli siteleri listeler; kısıtlı token başka sitelerde ve genel uçlarda (sistem, güvenlik duvarı, denetim, site oluşturma/silme vb.) HTTP 403 alır.", obj(map[string]any{}),
 		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/sites", nil) }},
 	{"create_site", "Yeni site oluşturur. confirm=true verilmedikçe SADECE önizleme yapar (hiçbir şey kurulmaz). kind: wordpress | nextjs | node | static. wordpress için admin_email, nextjs/node için repo_url (https) gerekir. Kurulum dakikalar sürebilir. WordPress giriş bilgileri yalnızca bir kez döner, kullanıcıya iletin.",
 		obj(map[string]any{"domain": str, "kind": str, "admin_email": str, "repo_url": str, "branch": str,
@@ -103,6 +104,8 @@ var tools = []tool{
 			}
 			return s.api("GET", fmt.Sprintf("/sites/%d/scan", id), nil)
 		}},
+	{"list_scan_reports", "Tüm WordPress sitelerinin en son zafiyet taraması özeti: tarih, puan, önem derecesine göre bulgu sayıları; hiç taranmamış siteler scanned=false. Ayrıntı için get_last_scan, yenilemek için scan_site. Salt okunurdur.", obj(map[string]any{}),
+		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/security/scans", nil) }},
 	{"get_vulnerability_db_status", "Zafiyet veritabanının (bektoswp) durumu: kayıt sayısı, son güncelleme.", obj(map[string]any{}),
 		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/vuln", nil) }},
 	{"update_vulnerability_db", "Zafiyet veritabanını arka planda günceller (birkaç dakika sürer).", obj(map[string]any{}),
@@ -130,6 +133,24 @@ var tools = []tool{
 				return "", err
 			}
 			return s.api("GET", fmt.Sprintf("/sites/%d/db", id), nil)
+		}},
+	{"list_extra_databases", "WordPress sitesinin ek veritabanlarını listeler (ad, boyut, tablo sayısı; parola yok). Salt okunur. Oluşturma, parola sıfırlama ve silme MCP'de yoktur: parola içerir, insanın tarayıcı oturumuyla yapılır.",
+		obj(map[string]any{"site_id": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("GET", fmt.Sprintf("/sites/%d/db/extra", id), nil)
+		}},
+	{"check_site_dns", "Sitenin alan adı, www ve yönlendirme takma adlarının DNS kaydının bu sunucuyu gösterip göstermediğini söyler (ok | mismatch | proxied | none | unknown | error; çözülen adreslerle). Salt okunur. DNS kaydı eklemek/düzenlemek/silmek MCP'de yoktur: yalnızca insanın tarayıcı oturumuyla yapılır; kullanıcıya hangi kaydın gerektiğini söyleyin.",
+		obj(map[string]any{"site_id": intg}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) {
+			id, err := intArg(a, "site_id")
+			if err != nil {
+				return "", err
+			}
+			return s.api("GET", fmt.Sprintf("/sites/%d/dns-check", id), nil)
 		}},
 	{"clean_database", "WordPress veritabanını temizler. op: revisions (eski sürümleri sil) | spam (spam yorumları sil) | trash (çöpteki yorumları sil) | transients (süresi dolmuş önbellek) | optimize (tabloları sıkıştır). Silme işlemlerinden önce otomatik yedek alınır. Keyfi SQL çalıştırılamaz.",
 		obj(map[string]any{"site_id": intg, "op": str}, "site_id", "op"),
@@ -300,8 +321,59 @@ var tools = []tool{
 	{"delete_site", "Siteyi ve tüm dosya/veritabanını KALICI olarak siler. Geri alınamaz. confirm_domain alanına silinecek sitenin alan adını aynen yazmalısınız; kullanıcıdan açık onay almadan çağırmayın.",
 		obj(map[string]any{"site_id": intg, "confirm_domain": str}, "site_id", "confirm_domain"),
 		toolDelete},
-	{"get_audit_log", "Panelin son 100 işlem kaydı (kim, ne zaman, ne yaptı).", obj(map[string]any{}),
-		func(s *Server, a map[string]any) (string, error) { return s.api("GET", "/audit", nil) }},
+	{"suspend_site", "Siteyi askıya alır: ziyaretçiler 503 'askıya alındı' sayfası görür, PHP havuzu/uygulama servisi durur, zamanlı görevler ve otomatik yedekler atlanır; veri silinmez. confirm=true verilmedikçe SADECE önizleme yapar. Müşteri sitesini kapatır; kullanıcıdan açık onay almadan çağırmayın. reason (en fazla 200 karakter) yalnızca işlem kaydına yazılır.",
+		obj(map[string]any{"site_id": intg, "reason": str, "confirm": bol}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) { return toolSuspend(s, a, true) }},
+	{"resume_site", "Askıdaki siteyi geri açar (havuz/servis, zamanlı görevler ve Caddy yapılandırması eski haline döner). confirm=true verilmedikçe SADECE önizleme yapar; kullanıcıdan açık onay almadan çağırmayın.",
+		obj(map[string]any{"site_id": intg, "confirm": bol}, "site_id"),
+		func(s *Server, a map[string]any) (string, error) { return toolSuspend(s, a, false) }},
+	{"get_audit_log", "Panelin işlem kayıtları (kim, ne zaman, ne yaptı, hangi IP'den). Parametresiz son 100 kaydın dizisi; süzgeç/sayfa verilirse {items,total,page,per_page,pages}. Süzgeçler: q, actor, action (\"site.*\" önek), status (ok|failed), ip, from/to (YYYY-MM-DD veya RFC3339), page, per_page (en çok 500). Salt okunur.",
+		obj(map[string]any{"q": str, "actor": str, "action": str, "status": str, "ip": str, "from": str, "to": str, "page": intg, "per_page": intg}),
+		func(s *Server, a map[string]any) (string, error) {
+			v := url.Values{}
+			for _, k := range []string{"q", "actor", "action", "status", "ip", "from", "to"} {
+				if x := strArg(a, k); x != "" {
+					v.Set(k, x)
+				}
+			}
+			for _, k := range []string{"page", "per_page"} {
+				if _, ok := a[k]; ok {
+					n, err := intArg(a, k)
+					if err != nil {
+						return "", err
+					}
+					v.Set(k, strconv.FormatInt(n, 10))
+				}
+			}
+			p := "/audit"
+			if len(v) > 0 {
+				p += "?" + v.Encode()
+			}
+			return s.api("GET", p, nil)
+		}},
+	{"list_notifications", "Panelin bildirim kutusu: son olaylar (yedek hatası, site kapalı, SSL süresi, güvenlik taraması, disk dolu, bellek yüksek, başarısız girişler). Her kayıtta tür, seviye (info|warn|crit), başlık, ilgili site ve webhook/e-posta gönderim durumu bulunur. limit 1-200 (varsayılan 30), offset isteğe bağlı. Token'da okundu durumu yoktur (hepsi okunmamış görünür). Salt okunur; kanalları ve olay seçimini yalnızca panel yöneticisi arayüzden değiştirir.",
+		obj(map[string]any{"limit": intg, "offset": intg}),
+		func(s *Server, a map[string]any) (string, error) {
+			v := url.Values{}
+			if _, ok := a["limit"]; ok {
+				n, err := intArg(a, "limit")
+				if err != nil {
+					return "", err
+				}
+				v.Set("limit", strconv.FormatInt(n, 10))
+			}
+			if f, ok := a["offset"].(float64); ok {
+				if f < 0 || f != float64(int64(f)) {
+					return "", fmt.Errorf("offset sıfır ya da pozitif bir tam sayı olmalı")
+				}
+				v.Set("offset", strconv.FormatInt(int64(f), 10))
+			}
+			p := "/notifications"
+			if len(v) > 0 {
+				p += "?" + v.Encode()
+			}
+			return s.api("GET", p, nil)
+		}},
 }
 
 func intArg(a map[string]any, k string) (int64, error) {
@@ -560,4 +632,43 @@ func (s *Server) Call(name string, args map[string]any) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("bilinmeyen araç: %s", name)
+}
+
+func toolSuspend(s *Server, a map[string]any, on bool) (string, error) {
+	id, err := intArg(a, "site_id")
+	if err != nil {
+		return "", err
+	}
+	if confirmed, _ := a["confirm"].(bool); !confirmed {
+		list, err := s.api("GET", "/sites", nil)
+		if err != nil {
+			return "", err
+		}
+		var all []struct {
+			ID     int64  `json:"id"`
+			Domain string `json:"domain"`
+			Status string `json:"status"`
+		}
+		if err := json.Unmarshal([]byte(list), &all); err != nil {
+			return "", err
+		}
+		for _, st := range all {
+			if st.ID == id {
+				act := "askıya ALINACAK (ziyaretçiler 503 görür, servisler ve yedekler durur)"
+				if !on {
+					act = "geri AÇILACAK"
+				}
+				return fmt.Sprintf("ÖNİZLEME: %s (#%d, şu anki durum: %s) %s. Hiçbir şey değiştirilmedi; uygulamak için confirm=true verin.", st.Domain, id, st.Status, act), nil
+			}
+		}
+		return "", fmt.Errorf("site #%d bulunamadı", id)
+	}
+	path, body := fmt.Sprintf("/sites/%d/resume", id), map[string]any{}
+	if on {
+		path = fmt.Sprintf("/sites/%d/suspend", id)
+		if r := strArg(a, "reason"); r != "" {
+			body["reason"] = r
+		}
+	}
+	return s.api("POST", path, body)
 }

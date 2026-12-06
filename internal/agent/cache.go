@@ -167,6 +167,9 @@ func (l *Linux) Cache(domain string, op sites.CacheOp) (res sites.CacheResult, e
 	if k, e := l.siteKind(ctx, home); e != nil || k != "wordpress" {
 		return res, fmt.Errorf("önbellek yalnızca WordPress siteleri için")
 	}
+	if err = l.guardSuspended(ctx, domain); err != nil {
+		return res, err
+	}
 	public := home + "/public"
 	cfg := public + "/wp-config.php"
 	add := func(m string) { res.Steps = append(res.Steps, m) }

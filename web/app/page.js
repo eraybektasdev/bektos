@@ -1,20 +1,17 @@
 "use client";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { LangSwitch } from "./i18n";
+import { api, apiFetch, onSessionExpired } from "./apiclient";
+import { DialogHost, cancelDialogs, confirmDialog, promptDialog, choiceDialog } from "./dialogs";
+import { parseHash, buildHash } from "./route.mjs";
 import NewSite from "./wizard";
 import SitePage from "./sitepage";
-import { AppShell, PageHeader, Card, DataTable, Pill, Modal, Drawer, FieldRow, Switch, Icons as I } from "../components/ingot/shell/kit";
-
-async function api(path, method = "GET", body) {
-  const res = await fetch("/api/v1" + path, {
-    method, credentials: "same-origin",
-    headers: { ...(body ? { "Content-Type": "application/json" } : {}), ...(method === "DELETE" ? { "X-Requested-With": "bektos" } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) { const e = new Error(data.error || "Hata"); e.needCode = !!data.need_code; throw e; }
-  return data;
-}
+import { SCREENS } from "./screens";
+import { ROLE_LABEL, safePage, screenAllowed } from "./screens/shared";
+import ApiDocsCard from "./screens/apidocs";
+import { MySessionCards } from "./screens/my_sessions";
+import { ScanCenter } from "./screens/scan_report";
+import { AppShell, PageHeader, Card, DataTable, Pill, Modal, Drawer, FieldRow, Switch, Tabs, Icons as I } from "../components/ingot/shell/kit";
 
 function parseEnv(t) {
   const o = {};
@@ -49,12 +46,13 @@ function Chart({ points, max, label }) {
 
 const Note = ({ children }) => <p className="ig-card-sub" style={{ margin: 0 }}>{children}</p>;
 
-function Auth({ needsSetup, onDone }) {
+function Auth({ needsSetup, expired, onDone }) {
   const [u, setU] = useState(""); const [p, setP] = useState(""); const [err, setErr] = useState(""); const [code, setCode] = useState(""); const [needCode, setNeedCode] = useState(false);
   const submit = async (e) => { e.preventDefault(); setErr("");
     try { await api(needsSetup ? "/setup" : "/login", "POST", { username: u, password: p, ...(needCode ? { code } : {}) }); onDone(); } catch (x) { if (x.needCode) { setNeedCode(true); } else setErr(x.message); } };
   return (<div className="ig-app" style={{ display: "block" }}><div className="bk-auth"><Card title="bektOS" sub={needsSetup ? "İlk yönetici hesabını oluşturun." : "Panele giriş yapın."}>
     <form onSubmit={submit} className="bk-stack">
+      {expired && !err && <div className="bk-banner" data-tone="warn" role="alert">Oturumunuz sona erdi ya da başka yerden kapatıldı. Devam etmek için yeniden giriş yapın; kaldığınız sayfaya döneceksiniz.</div>}
       <Field label="Kullanıcı adı"><Txt v={u} set={setU} autoComplete="username" /></Field>
       <Field label="Parola"><Txt v={p} set={setP} type="password" placeholder={needsSetup ? "En az 10 karakter" : ""} autoComplete={needsSetup ? "new-password" : "current-password"} /></Field>
       {needCode && <Field label="Doğrulama kodu (6 hane) veya kurtarma kodu"><Txt v={code} set={setCode} autoComplete="one-time-code" autoFocus /></Field>}
@@ -64,11 +62,17 @@ function Auth({ needsSetup, onDone }) {
 }
 
 function Dashboard({ user, onLogout }) {
-  const [page, setPage] = useState(user.role === "client" ? "sites" : "home");
+  // Sayfa durumu adres çubuğundaki "#/..." ile eşzamanlı tutulur (geri/ileri düğmesi, derin bağlantı, yenileme); bkz. route.mjs.
+  const start = useMemo(() => parseHash(location.hash), []);
+  const [pageRaw, setPageRaw] = useState(start.page || (user.role === "client" ? "sites" : "home"));
+  const [siteId, setSiteId] = useState(start.siteId);
+  const [sub, setSub] = useState(start.sub); // site sekmesi ya da ayarlar sekmesi
+  const setPage = useCallback((p) => { setPageRaw(p); setSub(""); }, []);
+  const page = safePage(pageRaw, user.role); // bilinmeyen/yetkisiz sayfa kimliği home/sites'a düşer
   const [sites, setSites] = useState([]); const [vs, setVs] = useState(null); const [tokens, setTokens] = useState([]); const [rm, setRm] = useState(null); const [me, setMe] = useState(user);
   const [err, setErr] = useState(""); const [okMsg, setOkMsg] = useState(""); const [busyMsg, setBusyMsg] = useState("");
   const [res, setRes] = useState(null); // {title, steps, creds}
-  const [siteId, setSiteId] = useState(null);
+  const [sitesLoaded, setSitesLoaded] = useState(false);
   const [bk, setBk] = useState(null); const [cl, setCl] = useState(null); const [pu, setPu] = useState(null); const [dbi, setDbi] = useState(null); const [fm, setFm] = useState(null); const [edit, setEdit] = useState(null); const [logs, setLogs] = useState(null); const [report, setReport] = useState(null);
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
   const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
@@ -76,21 +80,35 @@ function Dashboard({ user, onLogout }) {
   const [dns, setDns] = useState(null); const [dnsTok, setDnsTok] = useState(""); const [dnsIp, setDnsIp] = useState(""); const [zones, setZones] = useState([]); const [zone, setZone] = useState(""); const [recs, setRecs] = useState([]); const [nr, setNr] = useState({ type: "A", name: "", content: "", ttl: 1, priority: 10 }); const [pointDom, setPointDom] = useState("");
   const [ml, setMl] = useState(null); const [mlHost, setMlHost] = useState(""); const [mlDom, setMlDom] = useState(""); const [mlBox, setMlBox] = useState({ domain: "", local: "", password: "" }); const [mlAl, setMlAl] = useState({ domain: "", local: "", dest: "" });
   const [waf, setWaf] = useState(null); const [mal, setMal] = useState(null);
-  const [us, setUs] = useState([]); const [nu, setNu] = useState({ username: "", password: "", role: "client", sites: [] });
+  const [us, setUs] = useState([]); const [nu, setNu] = useState({ username: "", password: "", email: "", role: "client", sites: [] });
   const [ca, setCa] = useState(null); const [im, setIm] = useState(null);
+  const [ex, setEx] = useState(null); const [exName, setExName] = useState(""); const [exPw, setExPw] = useState(null);
   const [sf, setSf] = useState(null); const [sfKey, setSfKey] = useState(""); const [sfPw, setSfPw] = useState("");
-  const [nt, setNt] = useState(null); const [ntUrl, setNtUrl] = useState("");
+  const [nf, setNf] = useState({ items: [], unread: 0 }); // zil: GET /notifications (yönetici ve izleyici)
   const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
   const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
   const [rmf, setRmf] = useState({ endpoint: "", region: "", bucket: "", prefix: "", access_key: "", secret_key: "", passphrase: "", keep: 14 });
   const [sec, setSec] = useState(null); const [secCode, setSecCode] = useState(""); const [secPw, setSecPw] = useState(""); const [pw1, setPw1] = useState(""); const [pw2, setPw2] = useState(""); const [recov, setRecov] = useState(null);
-  const [tname, setTname] = useState(""); const [tscope, setTscope] = useState("read"); const [tperms, setTperms] = useState({}); const [newTok, setNewTok] = useState(null);
 
-  const load = useCallback(() => api("/sites").then(setSites).catch((x) => setErr(x.message)), []);
+  useEffect(() => { setErr(""); setOkMsg(""); document.querySelector(".ig-content")?.scrollTo(0, 0); }, [page, sub, siteId]); // sayfa değişince eski başarı/hata bildirimi kalmasın
+  // Durum -> adres: yeni sayfa geçmişe yeni kayıt ekler (geri düğmesi çalışır); ilk yükleme ve yetkisiz sayfaya düşme kaydı değiştirir.
+  const urlFirst = useRef(true);
+  useEffect(() => {
+    const want = buildHash({ page, siteId: page === "site" ? siteId : null, sub: page === "site" || page === "settings" ? sub : "" });
+    if (location.hash !== want) { if (urlFirst.current || pageRaw !== page) history.replaceState(null, "", want); else location.hash = want; }
+    urlFirst.current = false;
+  }, [page, pageRaw, siteId, sub]);
+  // Adres -> durum: geri/ileri düğmesi ya da elle değiştirilen adres.
+  useEffect(() => {
+    const on = () => { const r = parseHash(location.hash); if (!r.page) return; setPageRaw(r.page); setSiteId(r.siteId); setSub(r.sub); };
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  const load = useCallback(() => api("/sites").then((r) => { setSites(r); setSitesLoaded(true); }).catch((x) => { setErr(x.message); setSitesLoaded(true); }), []);
   const loadVuln = useCallback(() => api("/vuln").then(setVs).catch(() => {}), []);
   const loadTokens = useCallback(() => api("/tokens").then(setTokens).catch(() => {}), []);
   const rmLoad = useCallback(() => api("/remote").then(setRm).catch(() => {}), []);
-  useEffect(() => { load(); loadVuln(); loadTokens(); rmLoad(); }, [load, loadVuln, loadTokens, rmLoad]);
+  useEffect(() => { load(); if (user.role !== "client") loadVuln(); if (user.role === "admin") loadTokens(); if (user.role !== "client") rmLoad(); }, [load, loadVuln, loadTokens, rmLoad, user.role]);
   useEffect(() => { if (!vs?.updating) return; const t = setInterval(loadVuln, 3000); return () => clearInterval(t); }, [vs?.updating, loadVuln]);
 
   // run: one place for "busy / error / success" so every action reports the same way
@@ -98,31 +116,33 @@ function Dashboard({ user, onLogout }) {
   const wp = (s) => s.kind === "wordpress";
 
   const siteCreated = (r) => { setRes({ title: "Site kuruldu", steps: r.steps, creds: r.credentials || null }); load(); if (r.site) { setSiteId(r.site.id); setPage("site"); } else setPage("sites"); };
-  const del = (s) => { if (!confirm(s.domain + " silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + s.id, "DELETE"); load(); setPage("sites"); }); };
+  const suspend = async (s) => { if (!(await confirmDialog(s.domain + " askıya alınsın mı? Ziyaretçiler 503 sayfası görür; PHP/uygulama, zamanlı görevler ve otomatik yedekler durur. Veri silinmez.", { okLabel: "Askıya al" }))) return; run("Askıya alınıyor…", async () => { const r = await api("/sites/" + s.id + "/suspend", "POST", {}); load(); setOkMsg((r.steps || []).join(" · ") || "Site askıya alındı."); }); };
+  const resume = async (s) => { if (!(await confirmDialog(s.domain + " geri açılsın mı?", { okLabel: "Geri aç" }))) return; run("Geri açılıyor…", async () => { const r = await api("/sites/" + s.id + "/resume", "POST", {}); load(); setOkMsg((r.steps || []).join(" · ") || "Site geri açıldı."); }); };
+  const del = async (s) => { if (!(await confirmDialog(s.domain + " silinsin mi?", { danger: true }))) return; run("Siliniyor…", async () => { await api("/sites/" + s.id, "DELETE"); load(); setPage("sites"); }); };
   const deploy = (s) => run(s.domain + " yayınlanıyor…", async () => { const r = await api("/sites/" + s.id + "/deploy", "POST", {}); setRes({ title: "Yayınlandı", steps: r.steps }); load(); });
   const showLogs = (s) => run("Günlük okunuyor…", async () => { const r = await api("/sites/" + s.id + "/logs"); setLogs({ domain: s.domain, text: r.logs }); });
-  const updateWP = (s) => { if (!confirm(s.domain + ": WordPress çekirdeği, tüm eklentiler ve temalar güncellensin mi?\nÖnce otomatik yedek alınır; site güncelleme sonrası açılmazsa kendiliğinden eski haline döner. 1-5 dk sürebilir.")) return;
+  const updateWP = async (s) => { if (!(await confirmDialog(s.domain + ": WordPress çekirdeği, tüm eklentiler ve temalar güncellensin mi?\nÖnce otomatik yedek alınır; site güncelleme sonrası açılmazsa kendiliğinden eski haline döner. 1-5 dk sürebilir.", { okLabel: "Güncelle" }))) return;
     run(s.domain + " güncelleniyor…", async () => { const r = await api("/sites/" + s.id + "/update", "POST", { target: "all" }); setRes({ title: "Güncelleme tamam", steps: r.steps }); }); };
   const scan = (s) => run(s.domain + " taranıyor…", async () => { setReport(await api("/sites/" + s.id + "/scan", "POST", {})); setPage("security"); });
 
   // backups
   const openBackups = (s) => run("Yedekler okunuyor…", async () => setBk({ site: s, list: await api("/sites/" + s.id + "/backups") }));
   const makeBackup = () => run("Yedek alınıyor…", async () => { const r = await api("/sites/" + bk.site.id + "/backups", "POST", {}); if (r.remote_error) setErr("Yedek alındı ama uzağa kopyalanamadı: " + r.remote_error); await openBackups(bk.site); });
-  const restoreBackup = (b) => { const typed = prompt("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:"); if (typed === null) return;
+  const restoreBackup = async (b) => { const typed = await promptDialog("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:", { title: "Yedeği geri yükle", label: bk.site.domain, expect: bk.site.domain, okLabel: "Geri yükle" }); if (typed === null) return;
     run("Geri yükleniyor…", async () => { const r = await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed }); setRes({ title: "Geri yüklendi", steps: r.steps }); await openBackups(bk.site); }); };
-  const delBackup = (b) => { if (!confirm("Bu yedek silinsin mi?")) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); }); };
+  const delBackup = async (b) => { if (!(await confirmDialog("Bu yedek silinsin mi?", { danger: true }))) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); }); };
 
   // istek filtresi + zararlı yazılım taraması
   useEffect(() => { if (page === "security") api("/security").then(setWaf).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   const wafSet = (on) => run("İstek filtresi ayarlanıyor…", async () => { const r = await api("/security/waf", "POST", { enabled: on }); setWaf(r); setOkMsg(r.steps.join(" · ")); });
   const malScan = (s) => run(s.domain + " taranıyor… (büyük sitelerde birkaç dakika sürebilir)", async () => { const r = await api("/sites/" + s.id + "/malware-scan", "POST", {}); setMal({ ...r, domain: s.domain, id: s.id }); });
-  const coreFix = () => confirm("WordPress çekirdek dosyaları resmi sürümle yeniden indirilsin mi?\n\nwp-content ve wp-config.php'ye dokunulmaz. Çekirdekte olmaması gereken dosyalar silinmez, karantinaya alınır. Önce yedek almanız önerilir.") && run("Çekirdek onarılıyor…", async () => { const r = await api("/sites/" + mal.id + "/core-repair", "POST", {}); setOkMsg((r.steps || []).join(" · ")); setMal({ ...mal, core_modified: r.core_modified || [], core_checked: r.core_checked }); });
-  const quar = (f) => confirm(f + " dosyası karantinaya alınsın mı?\n\nDosya siteden kaldırılır ve sunucuda yalnızca yönetici erişimli bir klasöre taşınır. WordPress çekirdek dosyası ise site bozulabilir; önce yedek almanız önerilir.") && run("Karantinaya alınıyor…", async () => { const r = await api("/sites/" + mal.id + "/quarantine", "POST", { path: f }); setOkMsg(r.steps.join(" · ")); setMal({ ...mal, findings: mal.findings.filter((x) => x.file !== f), core_modified: mal.core_modified.filter((x) => x !== f) }); });
+  const coreFix = async () => (await confirmDialog("WordPress çekirdek dosyaları resmi sürümle yeniden indirilsin mi?\n\nwp-content ve wp-config.php'ye dokunulmaz. Çekirdekte olmaması gereken dosyalar silinmez, karantinaya alınır. Önce yedek almanız önerilir.", { danger: true, okLabel: "Karantinaya al" })) && run("Çekirdek onarılıyor…", async () => { const r = await api("/sites/" + mal.id + "/core-repair", "POST", {}); setOkMsg((r.steps || []).join(" · ")); setMal({ ...mal, core_modified: r.core_modified || [], core_checked: r.core_checked }); });
+  const quar = async (f) => (await confirmDialog(f + " dosyası karantinaya alınsın mı?\n\nDosya siteden kaldırılır ve sunucuda yalnızca yönetici erişimli bir klasöre taşınır. WordPress çekirdek dosyası ise site bozulabilir; önce yedek almanız önerilir.", { danger: true, okLabel: "Karantinaya al" })) && run("Karantinaya alınıyor…", async () => { const r = await api("/sites/" + mal.id + "/quarantine", "POST", { path: f }); setOkMsg(r.steps.join(" · ")); setMal({ ...mal, findings: mal.findings.filter((x) => x.file !== f), core_modified: mal.core_modified.filter((x) => x !== f) }); });
 
   // import (cPanel / generic archive)
   const imOpen = () => run("Yüklenenler okunuyor…", async () => setIm({ files: await api("/import/files"), file: "", domain: "", email: "", up: null }));
   const imUpload = (f) => { if (!f) return; const name = f.name.replace(/[^A-Za-z0-9._-]/g, "_"); run("Yükleniyor: " + f.name + " (büyük dosyalar birkaç dakika sürer)…", async () => {
-    const res = await fetch("/api/v1/import/files/" + encodeURIComponent(name), { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: f });
+    const res = await apiFetch("/api/v1/import/files/" + encodeURIComponent(name), { method: "PUT", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: f });
     const d = await res.json().catch(() => ({})); if (!res.ok) throw new Error(d.error || "Yükleme başarısız");
     setIm((m) => ({ ...m, files: [...m.files.filter((x) => x.name !== d.name), d], file: d.name }));
   }); };
@@ -136,10 +156,18 @@ function Dashboard({ user, onLogout }) {
   const caFlush = () => caCall("Önbellek temizleniyor…", "/cache/flush", "POST");
 
   // sftp
-  const sfOpen = (site) => run("SFTP durumu okunuyor…", async () => { setSfPw(""); setSfKey(""); setSf({ site, ...(await api("/sites/" + site.id + "/sftp")) }); });
+  const sfDone = useRef(null);
+  const sfOpen = (site, onClose) => run("SFTP durumu okunuyor…", async () => { sfDone.current = onClose || null; setSfPw(""); setSfKey(""); setSf({ site, ...(await api("/sites/" + site.id + "/sftp")) }); });
   const sfCall = (label, path, method, body) => run(label, async () => { const r = await api("/sites/" + sf.site.id + path, method, body); if (r.password) setSfPw(r.password); setSf({ site: sf.site, ...r }); return r; });
+  // additional databases: the password is kept only in this state, shown once, never stored
+  const exOpen = (site) => run("Ek veritabanları okunuyor…", async () => { setExPw(null); setExName(""); setEx({ site, ...(await api("/sites/" + site.id + "/db/extra")) }); });
+  const exApply = (r) => { setEx((o) => ({ site: o.site, ...r })); };
+  const exCreate = () => run("Veritabanı oluşturuluyor…", async () => { const r = await api("/sites/" + ex.site.id + "/db/extra", "POST", { name: exName }); setExPw({ db: r.created.db, user: r.created.user, password: r.password }); setExName(""); exApply(r); });
+  const exReset = async (d) => (await confirmDialog("Parola sıfırlansın mı? Eski parola hemen geçersiz olur.", { danger: true, okLabel: "Sıfırla" })) && run("Parola sıfırlanıyor…", async () => { const r = await api("/sites/" + ex.site.id + "/db/extra/" + d.name + "/password", "POST", {}); setExPw({ db: d.db, user: d.user, password: r.password }); exApply(r); });
+  const exDelete = async (d) => { const t = await promptDialog("Veritabanı ve kullanıcı kalıcı olarak silinir (yedekten başka dönüş yok).\nOnaylamak için adı yazın: " + d.name, { title: "Veritabanını sil", expect: d.name, okLabel: "Sil", danger: true }); if (t !== d.name) return;
+    run("Veritabanı siliniyor…", async () => { const r = await api("/sites/" + ex.site.id + "/db/extra/" + d.name + "?confirm=" + d.name, "DELETE"); setExPw(null); exApply(r); setOkMsg(r.steps.join(" · ")); }); };
   const sfOn = () => sfCall("SFTP açılıyor…", "/sftp", "POST", {});
-  const sfOff = () => confirm("SFTP kapatılsın mı? Parola ve anahtar silinir.") && sfCall("Kapatılıyor…", "/sftp", "DELETE").then(() => setSfPw(""));
+  const sfOff = async () => (await confirmDialog("SFTP kapatılsın mı? Parola ve anahtar silinir.", { danger: true, okLabel: "Kapat" })) && sfCall("Kapatılıyor…", "/sftp", "DELETE").then(() => setSfPw(""));
   const sfReset = () => sfCall("Parola yenileniyor…", "/sftp/password", "POST", {});
   const sfSaveKey = () => sfCall("Anahtar kaydediliyor…", "/sftp/key", "POST", { key: sfKey }).then(() => setSfKey(""));
   const sfDelKey = () => sfCall("Anahtar siliniyor…", "/sftp/key", "DELETE");
@@ -147,14 +175,14 @@ function Dashboard({ user, onLogout }) {
   // kullanıcılar
   const usLoad = () => api("/users").then(setUs).catch(() => {});
   useEffect(() => { if (page === "users" && me.role === "admin") usLoad(); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
-  const usAdd = () => run("Kullanıcı oluşturuluyor…", async () => { await api("/users", "POST", nu); setNu({ username: "", password: "", role: nu.role, sites: [] }); await usLoad(); setOkMsg("Kullanıcı oluşturuldu."); });
-  const usDel = (u) => confirm(u.username + " silinsin mi? Oturumları hemen kapanır.") && run("Siliniyor…", async () => { await api("/users/" + u.id, "DELETE"); await usLoad(); });
+  const usAdd = () => run("Kullanıcı oluşturuluyor…", async () => { await api("/users", "POST", nu); setNu({ username: "", password: "", email: "", role: nu.role, sites: [] }); await usLoad(); setOkMsg("Kullanıcı oluşturuldu."); });
+  const usDel = async (u) => (await confirmDialog(u.username + " silinsin mi? Oturumları hemen kapanır.", { danger: true })) && run("Siliniyor…", async () => { await api("/users/" + u.id, "DELETE"); await usLoad(); });
   const [pk, setPk] = useState([]); const [pkF, setPkF] = useState({ name: "", max_sites: "", php_workers: "", db_connections: "", memory_mb: "", cpu_percent: "" });
   useEffect(() => { if (page === "users" && me.role === "admin") api("/packages").then(setPk).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   const pkAdd = () => run("Paket kaydediliyor…", async () => { const b = { name: pkF.name }; for (const k of ["max_sites", "php_workers", "db_connections", "memory_mb", "cpu_percent"]) b[k] = Number(pkF[k] || 0); await api("/packages", "POST", b); setPk(await api("/packages")); setPkF({ name: "", max_sites: "", php_workers: "", db_connections: "", memory_mb: "", cpu_percent: "" }); setOkMsg("Paket oluşturuldu."); });
-  const pkDel = (p) => confirm(p.name + " paketi silinsin mi?") && run("Siliniyor…", async () => { await api("/packages/" + p.id, "DELETE"); setPk(await api("/packages")); });
+  const pkDel = async (p) => (await confirmDialog(p.name + " paketi silinsin mi?", { danger: true })) && run("Siliniyor…", async () => { await api("/packages/" + p.id, "DELETE"); setPk(await api("/packages")); });
   const usPkg = (u, id) => run("Paket uygulanıyor…", async () => { const r = await api("/users/" + u.id + "/package", "PUT", { package_id: Number(id) }); await usLoad(); setOkMsg(r.notes && r.notes.length ? "Uygulandı, ama: " + r.notes.join(" · ") : "Paket atandı, limitler sitelere uygulandı."); });
-  const usImp = (u) => confirm(u.username + " adına oturum açılsın mı? Panel o müşterinin göreceği şekilde açılır; işlem denetim kaydına yazılır.") && run("Geçiliyor…", async () => { await api("/users/" + u.id + "/impersonate", "POST", {}); location.reload(); });
+  const usImp = async (u) => (await confirmDialog(u.username + " adına oturum açılsın mı? Panel o müşterinin göreceği şekilde açılır; işlem denetim kaydına yazılır.", { okLabel: "Hesaba geç" })) && run("Geçiliyor…", async () => { await api("/users/" + u.id + "/impersonate", "POST", {}); location.reload(); });
   const impStop = () => run("Dönülüyor…", async () => { await api("/impersonate/stop", "POST", {}); location.reload(); });
   const usSites = (u, id, on) => run("Kaydediliyor…", async () => { const next = on ? [...(u.sites || []), id] : (u.sites || []).filter((x) => x !== id); await api("/users/" + u.id + "/sites", "PUT", { sites: next }); await usLoad(); });
 
@@ -163,10 +191,10 @@ function Dashboard({ user, onLogout }) {
   const mlCall = (label, path, method, body, ok) => run(label, async () => { const r = await api(path, method, body); setMl(r); setOkMsg(ok || (r.steps || []).join(" · ")); });
   const mlSetup = () => mlCall("E-posta kuruluyor… (paketler inebilir, birkaç dakika sürebilir)", "/mail/setup", "POST", { hostname: mlHost.trim() });
   const mlAddDom = () => mlCall("Alan adı ekleniyor…", "/mail/domains", "POST", { domain: mlDom.trim() }, "Alan adı eklendi. DNS kayıtlarını aşağıdan ekleyin.").then(() => setMlDom(""));
-  const mlDelDom = (d) => confirm(d + " alan adı ve TÜM posta kutuları (iletiler dahil) silinsin mi? Bu geri alınamaz.") && mlCall("Siliniyor…", "/mail/domains/" + d, "DELETE");
+  const mlDelDom = async (d) => (await confirmDialog(d + " alan adı ve TÜM posta kutuları (iletiler dahil) silinsin mi? Bu geri alınamaz.", { danger: true })) && mlCall("Siliniyor…", "/mail/domains/" + d, "DELETE");
   const mlAddBox = () => mlCall("Posta kutusu oluşturuluyor…", "/mail/boxes", "POST", mlBox, "Posta kutusu oluşturuldu.").then(() => setMlBox({ ...mlBox, local: "", password: "" }));
-  const mlDelBox = (a) => { const [l, d] = a.split("@"); return confirm(a + " ve içindeki tüm iletiler silinsin mi? Bu geri alınamaz.") && mlCall("Siliniyor…", "/mail/boxes/" + d + "/" + l, "DELETE"); };
-  const mlPass = (a) => { const [l, d] = a.split("@"); const p = prompt(a + " için yeni parola (en az 10 karakter):"); return p && mlCall("Parola değiştiriliyor…", "/mail/boxes", "PUT", { domain: d, local: l, password: p }); };
+  const mlDelBox = async (a) => { const [l, d] = a.split("@"); return (await confirmDialog(a + " ve içindeki tüm iletiler silinsin mi? Bu geri alınamaz.", { danger: true })) && mlCall("Siliniyor…", "/mail/boxes/" + d + "/" + l, "DELETE"); };
+  const mlPass = async (a) => { const [l, d] = a.split("@"); const p = await promptDialog(a + " için yeni parola (en az 10 karakter):", { title: "Parola değiştir", type: "password", minLength: 10, okLabel: "Parola değiştir" }); return p && mlCall("Parola değiştiriliyor…", "/mail/boxes", "PUT", { domain: d, local: l, password: p }); };
   const mlAddAlias = () => mlCall("Takma ad ekleniyor…", "/mail/aliases", "POST", mlAl, "Takma ad eklendi.").then(() => setMlAl({ ...mlAl, local: "", dest: "" }));
   const mlDelAlias = (a) => { const [l, d] = a.split("@"); return mlCall("Siliniyor…", "/mail/aliases/" + d + "/" + l, "DELETE"); };
   const mlWeb = (on) => mlCall(on ? "Webmail kuruluyor… (paketler inebilir)" : "Webmail kapatılıyor…", "/mail/webmail", on ? "POST" : "DELETE", on ? {} : undefined);
@@ -177,12 +205,12 @@ function Dashboard({ user, onLogout }) {
   const [chatIn, setChatIn] = useState("");
   useEffect(() => { if (page === "assistant" && me.role === "admin") api("/assistant").then((a) => { setAs(a); if (a.provider) setAsF((f) => ({ ...f, provider: a.provider, model: a.model, base_url: a.base_url || "" })); }).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   const asSave = () => run("Kaydediliyor…", async () => { const a = await api("/assistant", "PUT", asF); setAs(a); setAsF({ ...asF, key: "" }); setOkMsg("Asistan ayarları kaydedildi."); });
-  const asClear = () => confirm("Asistan ayarları ve API anahtarı silinsin mi?") && run("Siliniyor…", async () => { await api("/assistant", "DELETE"); setAs({ configured: false }); setChat([]); });
+  const asClear = async () => (await confirmDialog("Asistan ayarları ve API anahtarı silinsin mi?", { danger: true })) && run("Siliniyor…", async () => { await api("/assistant", "DELETE"); setAs({ configured: false }); setChat([]); });
   const asSend = () => { const q = chatIn.trim(); if (!q) return; const next = [...chat, { role: "user", content: q }]; setChat(next); setChatIn("");
     run("Asistan düşünüyor… (sunucuyu inceliyor olabilir)", async () => { try { const r = await api("/assistant/chat", "POST", { messages: next.map(({ role, content }) => ({ role, content })) }); setChat([...next, { role: "assistant", content: r.reply || "(boş yanıt)", tools: r.tools }]); } catch (e) { setChat([...next, { role: "assistant", content: "Hata: " + e.message, tools: [] }]); } }); };
   // home overview + audit log
-  const [hm, setHm] = useState(null); const [auditQ, setAuditQ] = useState(""); const [auditFail, setAuditFail] = useState(false);
-  useEffect(() => { if (page === "home" || page === "audit") { const g = (p) => api(p).catch(() => null); Promise.all([g("/ssl"), g("/updates"), g("/audit")]).then(([ssl, upd, audit]) => setHm({ ssl, upd, audit })); } }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [hm, setHm] = useState(null);
+  useEffect(() => { if (page === "home") { const g = (p) => api(p).catch(() => null); Promise.all([g("/ssl"), g("/updates"), g("/audit")]).then(([ssl, upd, audit]) => setHm({ ssl, upd, audit })); } }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   // server: OS security updates + certificates
   const [su, setSu] = useState(null); const [ssl, setSsl] = useState(null);
   useEffect(() => { if (page === "server") { api("/updates").then(setSu).catch(() => {}); api("/ssl").then(setSsl).catch(() => {}); } }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -191,7 +219,7 @@ function Dashboard({ user, onLogout }) {
   const [ad, setAd] = useState(null); const [adHost, setAdHost] = useState(""); const [adCred, setAdCred] = useState(null);
   useEffect(() => { if (page === "server" && me.role === "admin") api("/adminer").then(setAd).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   const adOn = () => run("Adminer kuruluyor… (paket inebilir)", async () => { const r = await api("/adminer", "POST", { host: adHost }); setAdCred(r); setAd({ enabled: true, host: r.host }); });
-  const adOff = () => confirm("Adminer kapatılsın mı?") && run("Kapatılıyor…", async () => { await api("/adminer", "DELETE"); setAd({ enabled: false, host: "" }); setAdCred(null); });
+  const adOff = async () => (await confirmDialog("Adminer kapatılsın mı?", { danger: true, okLabel: "Kapat" })) && run("Kapatılıyor…", async () => { await api("/adminer", "DELETE"); setAd({ enabled: false, host: "" }); setAdCred(null); });
   // resource limits, traffic, services
   const [lm, setLm] = useState(null); const [lmF, setLmF] = useState({});
   const lmOpen = (site) => run("Limitler okunuyor…", async () => { const r = await api("/sites/" + site.id + "/limits"); setLm({ site, ...r }); setLmF({}); });
@@ -205,7 +233,8 @@ function Dashboard({ user, onLogout }) {
   const prDel = (path) => run("Koruma kaldırılıyor…", async () => { const r = await api("/sites/" + pr.site.id + "/protect?path=" + encodeURIComponent(path), "DELETE"); setPr({ site: pr.site, ...r }); });
   // git webhook
   const [hk, setHk] = useState(null);
-  const hkOpen = (site) => run("Webhook durumu okunuyor…", async () => setHk({ site, ...(await api("/sites/" + site.id + "/hook")) }));
+  const hkDone = useRef(null);
+  const hkOpen = (site, onClose) => run("Webhook durumu okunuyor…", async () => { hkDone.current = onClose || null; setHk({ site, ...(await api("/sites/" + site.id + "/hook")) }); });
   const hkOn = () => run("Webhook açılıyor…", async () => setHk({ site: hk.site, ...(await api("/sites/" + hk.site.id + "/hook", "POST", {})) }));
   const hkOff = () => run("Kapatılıyor…", async () => setHk({ site: hk.site, ...(await api("/sites/" + hk.site.id + "/hook", "DELETE")) }));
   // apps (Docker app store)
@@ -214,7 +243,7 @@ function Dashboard({ user, onLogout }) {
   useEffect(() => { if (page === "apps") api("/apps").then(setAp).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   const apCall = (label, path, method, body) => run(label, async () => { const r = await api(path, method, body); setAp(r); setOkMsg((r.steps || []).join(" · ")); });
   const apInstall = (a) => apCall(a.name + " kuruluyor… (görüntü inebilir, birkaç dakika sürebilir)", "/apps", "POST", { app: a.slug, domain: (apDom[a.slug] || "").trim() }).then(() => setApDom({ ...apDom, [a.slug]: "" }));
-  const apRemove = (i) => { const purge = confirm(i.domain + " kaldırılıyor. Uygulamanın VERİLERİ de silinsin mi?\nTamam: verileri de sil (geri alınamaz)\nİptal: veriler saklansın"); return confirm(i.domain + " uygulaması kaldırılsın mı?") && apCall("Kaldırılıyor…", "/apps/" + i.id + (purge ? "?purge=1" : ""), "DELETE"); };
+  const apRemove = async (i) => { const c = await choiceDialog(i.domain + " uygulaması kaldırılıyor. Uygulamanın verileri (dosyalar, veritabanı) ne olsun?", [{ value: "keep", label: "Kaldır, veriler saklansın", primary: true }, { value: "purge", label: "Kaldır ve verileri sil", danger: true }], { title: "Uygulamayı kaldır" }); if (!c) return; if (c === "purge" && !(await confirmDialog(i.domain + " uygulamasının TÜM verileri kalıcı olarak silinecek. Bu geri alınamaz.", { danger: true, okLabel: "Verileri de sil" }))) return; return apCall("Kaldırılıyor…", "/apps/" + i.id + (c === "purge" ? "?purge=1" : ""), "DELETE"); };
   const mlDns = (d) => run("DNS kayıtları yazılıyor…", async () => { const r = await api("/mail/dns", "POST", { domain: d }); setOkMsg(r.steps.join(" · ")); });
 
   // dns
@@ -228,11 +257,11 @@ function Dashboard({ user, onLogout }) {
   const dnsDel = (id) => run("Siliniyor…", async () => { await api("/dns/zones/" + zone + "/records/" + id, "DELETE"); setRecs(await api("/dns/zones/" + zone + "/records")); });
   const dnsPoint = () => run("Kayıtlar ayarlanıyor…", async () => { const r = await api("/dns/point", "POST", { domain: pointDom.trim() }); setOkMsg(r.steps.join(" · ")); if (zone) setRecs(await api("/dns/zones/" + zone + "/records")); });
 
-  // bildirimler
-  useEffect(() => { if (page === "settings") api("/notify").then(setNt).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
-  const ntSave = () => run("Test mesajı gönderiliyor…", async () => { setNt(await api("/notify", "PUT", { url: ntUrl.trim() })); setNtUrl(""); setOkMsg("Bildirimler bağlandı; test mesajı gönderildi."); });
-  const ntTest = () => run("Test mesajı gönderiliyor…", async () => { await api("/notify/test", "POST", {}); setOkMsg("Test mesajı gönderildi."); });
-  const ntClear = () => run("Kaldırılıyor…", async () => { setNt(await api("/notify", "DELETE")); });
+  // bildirimler: üst çubuktaki zil. Sunucudaki kutuyu dakikada bir (ve ekran/ zil bir şeyi değiştirince) yeniler.
+  const nfLoad = useCallback(() => { if (user.role === "client") return; api("/notifications?limit=12").then((r) => setNf({ items: r.items, unread: r.unread })).catch(() => {}); }, [user.role]);
+  useEffect(() => { nfLoad(); const t = setInterval(nfLoad, 60000); window.addEventListener("bektos:notifications-changed", nfLoad); return () => { clearInterval(t); window.removeEventListener("bektos:notifications-changed", nfLoad); }; }, [nfLoad]);
+  const nfRead = (ids) => api("/notifications/read", "POST", ids ? { ids } : { all: true }).then((r) => { setNf((x) => ({ unread: r.unread, items: x.items.map((n) => (!ids || ids.includes(n.id) ? { ...n, read: true } : n)) })); window.dispatchEvent(new Event("bektos:notifications-changed")); }).catch(() => {});
+  const nfNotices = nf.items.map((n) => ({ id: n.id, title: n.title, body: n.body || n.site || "", time: new Date(n.at).toLocaleString(), tone: n.level === "crit" ? "neg" : n.level === "warn" ? "warn" : "info", unread: !n.read }));
 
   // firewall
   const fwSync = (r, keepForm) => { setFw(r); setFwLeft(r.pending ? r.pending_seconds : 0); if (!keepForm) setFwf({ deny: r.config.default_deny, ports: (r.config.ports || []).join(", "), blocked: r.config.blocked || [] }); };
@@ -250,31 +279,31 @@ function Dashboard({ user, onLogout }) {
 
   // monitoring
   const loadMon = useCallback((h) => api("/system/metrics?hours=" + h).then(setMon).catch(() => {}), []);
-  useEffect(() => { loadMon(monH); const t = setInterval(() => loadMon(monH), 60000); return () => clearInterval(t); }, [loadMon, monH]);
+  useEffect(() => { if (user.role === "client") return; loadMon(monH); const t = setInterval(() => loadMon(monH), 60000); return () => clearInterval(t); }, [loadMon, monH, user.role]);
   const loadUsage = (fresh) => run("Site kullanımı ölçülüyor…", async () => setUsage(await api("/system/usage" + (fresh ? "?fresh=1" : ""))));
   useEffect(() => { if (page === "monitor" && !usage) loadUsage(false); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // php
   const phSync = (r, site) => { setPh({ site, ...r }); setPhf({ version: r.version, memory_limit: r.settings.memory_limit || "", upload_max_filesize: r.settings.upload_max_filesize || "", post_max_size: r.settings.post_max_size || "", max_execution_time: r.settings.max_execution_time || "", max_input_vars: r.settings.max_input_vars || "" }); };
   const phOpen = (s) => run("PHP ayarları okunuyor…", async () => phSync(await api("/sites/" + s.id + "/php"), s));
-  const phSave = () => { if (phf.version !== ph.version && !confirm("PHP " + ph.version + " → " + phf.version + " sürümüne geçilsin mi?\nÖnce yapılandırma denenir; site yanıt vermezse kendiliğinden eski sürüme dönülür. Eklentiniz yeni sürümle uyumlu olmayabilir.")) return;
+  const phSave = async () => { if (phf.version !== ph.version && !(await confirmDialog("PHP " + ph.version + " → " + phf.version + " sürümüne geçilsin mi?\nÖnce yapılandırma denenir; site yanıt vermezse kendiliğinden eski sürüme dönülür. Eklentiniz yeni sürümle uyumlu olmayabilir.", { okLabel: "Sürümü değiştir" }))) return;
     run("PHP ayarları uygulanıyor…", async () => { const n = (v) => Number(v) || 0; const r = await api("/sites/" + ph.site.id + "/php", "PUT", { version: phf.version, settings: { memory_limit: phf.memory_limit, upload_max_filesize: phf.upload_max_filesize, post_max_size: phf.post_max_size, max_execution_time: n(phf.max_execution_time), max_input_vars: n(phf.max_input_vars) } }); phSync(r, ph.site); setOkMsg(r.steps.join(" · ")); }); };
 
   // cron
   const crOpen = (s) => run("Görevler okunuyor…", async () => { setCrLog(null); setCr({ site: s, ...(await api("/sites/" + s.id + "/cron")) }); });
   const crAdd = () => run("Görev ekleniyor…", async () => { const sch = crf.preset === "custom" ? crf.schedule : crf.preset; const r = await api("/sites/" + cr.site.id + "/cron", "POST", { schedule: sch, command: crf.command, label: crf.label }); setCr({ site: cr.site, ...r }); setCrf({ ...crf, command: "", label: "" }); });
-  const crDel = (j) => { if (!confirm("Bu görev silinsin mi?")) return; run("Siliniyor…", async () => { const r = await api("/sites/" + cr.site.id + "/cron/" + j.id, "DELETE"); setCr({ site: cr.site, ...r }); }); };
+  const crDel = async (j) => { if (!(await confirmDialog("Bu görev silinsin mi?", { danger: true }))) return; run("Siliniyor…", async () => { const r = await api("/sites/" + cr.site.id + "/cron/" + j.id, "DELETE"); setCr({ site: cr.site, ...r }); }); };
   const crWP = (on) => run("WordPress cron ayarı değişiyor…", async () => { const r = await api("/sites/" + cr.site.id + "/cron/wp", "POST", { enabled: on }); setCr({ site: cr.site, ...r }); });
   const crShowLog = () => run("Günlük okunuyor…", async () => { const r = await api("/sites/" + cr.site.id + "/cron/log"); setCrLog(r.log || "(boş)"); });
 
   // remote storage
   const rmSave = () => run("Bağlantı deneniyor…", async () => { setRm(await api("/remote", "PUT", { ...rmf, keep: Number(rmf.keep) || 14 })); setRmf({ ...rmf, secret_key: "", passphrase: "" }); setOkMsg("Bağlantı denendi ve ayarlar kaydedildi."); });
   const rmTest = () => run("Bağlantı deneniyor…", async () => { await api("/remote/test", "POST", {}); setOkMsg("Bağlantı çalışıyor."); });
-  const rmClear = () => { if (!confirm("Uzak yedek kapatılsın mı? Uzaktaki mevcut yedekler silinmez, yeni yedekler yüklenmez.")) return; run("Kapatılıyor…", async () => { await api("/remote", "DELETE"); await rmLoad(); setOkMsg("Uzak yedek kapatıldı."); }); };
+  const rmClear = async () => { if (!(await confirmDialog("Uzak yedek kapatılsın mı? Uzaktaki mevcut yedekler silinmez, yeni yedekler yüklenmez.", { danger: true, okLabel: "Kapat" }))) return; run("Kapatılıyor…", async () => { await api("/remote", "DELETE"); await rmLoad(); setOkMsg("Uzak yedek kapatıldı."); }); };
 
   // database
   const dbOpen = (site) => run("Veritabanı okunuyor…", async () => setDbi({ site, info: await api("/sites/" + site.id + "/db") }));
-  const dbClean = (op, what) => { if (op !== "optimize" && op !== "transients" && !confirm(what + " kalıcı olarak silinsin mi?\nÖnce otomatik yedek alınır; gerekirse Yedekler'den geri dönebilirsiniz.")) return;
+  const dbClean = async (op, what) => { if (op !== "optimize" && op !== "transients" && !(await confirmDialog(what + " kalıcı olarak silinsin mi?\nÖnce otomatik yedek alınır; gerekirse Yedekler'den geri dönebilirsiniz.", { danger: true }))) return;
     run("Veritabanı temizleniyor…", async () => { const r = await api("/sites/" + dbi.site.id + "/db/clean", "POST", { op }); setOkMsg(r.steps.join(" · ")); await dbOpen(dbi.site); }); };
 
   // clone / push
@@ -289,17 +318,17 @@ function Dashboard({ user, onLogout }) {
   const fmUrl = (p) => "/api/v1/sites/" + fm.site.id + "/files/content?path=" + encodeURIComponent(p);
   const fmEdit = (e) => run("Dosya açılıyor…", async () => { const p = joinP(fm.path, e.name);
     if (e.size > 1048576) throw new Error("Düzenleyici en fazla 1 MB'lık dosyaları açar; büyük dosyayı indirin.");
-    const r = await fetch(fmUrl(p), { credentials: "same-origin" }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Hata");
+    const r = await apiFetch(fmUrl(p), { credentials: "same-origin" }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Hata");
     const buf = await r.arrayBuffer(); if (new Uint8Array(buf).includes(0)) throw new Error("Bu bir ikili dosya, düzenlenemez; indirebilirsiniz.");
     try { setEdit({ path: p, text: new TextDecoder("utf-8", { fatal: true }).decode(buf) }); } catch { throw new Error("Dosya UTF-8 metin değil, düzenlenemez."); } });
   const fmSave = () => run("Kaydediliyor…", async () => { await api("/sites/" + fm.site.id + "/files/content", "PUT", { path: edit.path, data: b64(new TextEncoder().encode(edit.text)) }); setEdit(null); await fmLoad(fm.site, fm.path); });
-  const fmUpload = (ev) => { const file = ev.target.files[0]; ev.target.value = ""; if (!file) return;
+  const fmUpload = async (ev) => { const file = ev.target.files[0]; ev.target.value = ""; if (!file) return;
     if (file.size > 5242880) { setErr("Dosya 5 MB'tan büyük; büyük dosyalar için SFTP kullanın."); return; }
-    if (fm.entries.some((e) => e.name === file.name) && !confirm(file.name + " zaten var, üzerine yazılsın mı?")) return;
+    if (fm.entries.some((e) => e.name === file.name) && !(await confirmDialog(file.name + " zaten var, üzerine yazılsın mı?", { danger: true, okLabel: "Evet, üzerine yaz" }))) return;
     run("Yükleniyor…", async () => { await api("/sites/" + fm.site.id + "/files/content", "PUT", { path: joinP(fm.path, file.name), data: b64(await file.arrayBuffer()) }); await fmLoad(fm.site, fm.path); }); };
-  const fmMkdir = () => { const n = prompt("Yeni klasör adı:"); if (!n) return; run("Oluşturuluyor…", async () => { await api("/sites/" + fm.site.id + "/files/mkdir", "POST", { path: joinP(fm.path, n) }); await fmLoad(fm.site, fm.path); }); };
-  const fmRename = (e) => { const n = prompt("Yeni ad:", e.name); if (!n || n === e.name) return; run("Adı değişiyor…", async () => { await api("/sites/" + fm.site.id + "/files/rename", "POST", { path: joinP(fm.path, e.name), to: joinP(fm.path, n) }); await fmLoad(fm.site, fm.path); }); };
-  const fmDelete = (e) => { if (!confirm(e.name + (e.type === "dir" ? " klasörü ve içindekilerin tümü" : "") + " kalıcı olarak silinsin mi? Geri alınamaz.")) return; run("Siliniyor…", async () => { await api("/sites/" + fm.site.id + "/files?path=" + encodeURIComponent(joinP(fm.path, e.name)), "DELETE"); await fmLoad(fm.site, fm.path); }); };
+  const fmMkdir = async () => { const n = await promptDialog("Yeni klasör adı:", { title: "Yeni klasör", okLabel: "Oluştur" }); if (!n) return; run("Oluşturuluyor…", async () => { await api("/sites/" + fm.site.id + "/files/mkdir", "POST", { path: joinP(fm.path, n) }); await fmLoad(fm.site, fm.path); }); };
+  const fmRename = async (e) => { const n = await promptDialog("Yeni ad:", { title: "Ad değiştir", defaultValue: e.name, okLabel: "Ad değiştir" }); if (!n || n === e.name) return; run("Adı değişiyor…", async () => { await api("/sites/" + fm.site.id + "/files/rename", "POST", { path: joinP(fm.path, e.name), to: joinP(fm.path, n) }); await fmLoad(fm.site, fm.path); }); };
+  const fmDelete = async (e) => { if (!(await confirmDialog(e.name + (e.type === "dir" ? " klasörü ve içindekilerin tümü" : "") + " kalıcı olarak silinsin mi? Geri alınamaz.", { danger: true }))) return; run("Siliniyor…", async () => { await api("/sites/" + fm.site.id + "/files?path=" + encodeURIComponent(joinP(fm.path, e.name)), "DELETE"); await fmLoad(fm.site, fm.path); }); };
 
   // security: vulnerability DB, account, tokens
   const saveKey = () => { setVmsg(""); api("/vuln/key", "PUT", { key }).then(() => { setKey(""); setVmsg("Anahtar kaydedildi."); loadVuln(); }).catch((x) => setVmsg(x.message)); };
@@ -310,29 +339,31 @@ function Dashboard({ user, onLogout }) {
   const disable2fa = () => run("Kapatılıyor…", async () => { await api("/2fa/disable", "POST", { password: secPw, code: secCode }); setSecPw(""); setSecCode(""); setOkMsg("2FA kapatıldı."); refreshMe(); });
   const changePw = () => { if (pw1 !== pw2) { setErr("Yeni parolalar aynı değil."); return; }
     run("Parola değişiyor…", async () => { await api("/password", "POST", { current: secPw, new: pw1, ...(me.totp_enabled ? { code: secCode } : {}) }); setPw1(""); setPw2(""); setSecPw(""); setSecCode(""); setOkMsg("Parola değişti; diğer tüm oturumlar kapatıldı."); }); };
-  const addToken = () => run("Token oluşturuluyor…", async () => { const r = await api("/tokens", "POST", { name: tname, scope: tscope, ...(tscope === "custom" ? { perms: tperms } : {}) }); setNewTok(r.token); setTname(""); setTperms({}); loadTokens(); });
-  const delToken = (t) => { if (!confirm(t.name + " token'ı iptal edilsin mi?")) return; run("İptal ediliyor…", async () => { await api("/tokens/" + t.id, "DELETE"); loadTokens(); }); };
 
   const nav0 = [
-    { id: "home", label: "Anasayfa", icon: I.LayoutGrid, group: "Genel" },
-    { id: "sites", label: "Siteler", icon: I.Server, badge: sites.length, group: "Web" },
-    { id: "apps", label: "Uygulamalar", icon: I.LayoutGrid, group: "Web" },
-    { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Web" },
-    { id: "mail", label: "E-posta", icon: I.FileShield, group: "Web" },
-    { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Web" },
-    { id: "security", label: "Güvenlik", icon: I.Shield, group: "Güvenlik" },
-    { id: "firewall", label: "Güvenlik duvarı", icon: I.FileShield, group: "Güvenlik" },
-    { id: "server", label: "Sunucu", icon: I.Gauge, group: "Sunucu" },
-    { id: "monitor", label: "İzleme", icon: I.Gauge, group: "Sunucu" },
-    { id: "audit", label: "Denetim kaydı", icon: I.FileText, group: "Sunucu" },
-    { id: "users", label: "Kullanıcılar", icon: I.Shield, group: "Hesap" },
-    { id: "assistant", label: "Asistan", icon: I.Bug, group: "Hesap" },
+    { id: "home", label: "Anasayfa", icon: I.LayoutDashboard, group: "Genel", keywords: "ana sayfa özet dashboard" },
+    { id: "sites", label: "Siteler", icon: I.Server, badge: sites.length, group: "Web", keywords: "site wordpress web alan adı" },
+    { id: "apps", label: "Uygulamalar", icon: I.Puzzle, group: "Web", keywords: "uygulama node nextjs next.js" },
+    { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Web", keywords: "dns cloudflare kayıt" },
+    { id: "mail", label: "E-posta", icon: I.Mail, group: "Web", keywords: "eposta e-posta mail posta kutusu webmail" },
+    { id: "backup", label: "Yedekleme", icon: I.CloudServer, group: "Web", keywords: "yedek yedekleme geri yükle" },
+    { id: "security", label: "Güvenlik", icon: I.Shield, group: "Güvenlik", keywords: "güvenlik tarama zafiyet zararlı malware 2fa" },
+    { id: "firewall", label: "Güvenlik duvarı", icon: I.FileShield, group: "Güvenlik", keywords: "güvenlik duvarı waf fail2ban nftables" },
+    { id: "server", label: "Sunucu", icon: I.Gauge, group: "Sunucu", keywords: "sunucu servis güncelleme sistem" },
+    { id: "monitor", label: "İzleme", icon: I.ActivityI, group: "Sunucu", keywords: "izleme cpu bellek disk metrik" },
+    { id: "users", label: "Kullanıcılar", icon: I.Users, group: "Hesap", keywords: "kullanıcı müşteri rol izleyici" },
+    { id: "assistant", label: "Asistan", icon: I.Robot, group: "Hesap", keywords: "asistan yapay zeka ai" },
+    { id: "settings", label: "Ayarlar", icon: I.Settings, group: "Hesap", keywords: "ayarlar hesap parola 2fa iki adımlı api token bildirim webhook" },
   ];
+  Object.entries(SCREENS).forEach(([id, s]) => { const it = { id, label: s.label, icon: s.icon, group: s.group, roles: s.roles, keywords: s.keywords }; const at = s.after ? nav0.findIndex((n) => n.id === s.after) : -1; if (at >= 0) nav0.splice(at + 1, 0, it); else nav0.push(it); });
   // clients see only their sites; viewers everything but user management; admins everything
-  const nav = nav0.filter((n) => me.role === "admin" || (me.role === "viewer" && n.id !== "users" && n.id !== "assistant") || (me.role === "client" && n.id === "sites"));
+  const nav = nav0.filter((n) => me.role === "admin" || (me.role === "viewer" && n.id !== "users" && n.id !== "assistant" && (!SCREENS[n.id] || (n.roles || []).includes("viewer"))) || (me.role === "client" && (n.id === "sites" || n.id === "settings" || (SCREENS[n.id] && (n.roles || []).includes("client")))));
   const footer = [{ id: "settings", label: "Ayarlar", icon: I.Settings }];
-  const sevTone = (s) => (s === "critical" || s === "high" ? "neg" : s === "medium" ? "warn" : "neutral");
-  const statusTone = (s) => (["active", "running", "ok", "ready", "deployed"].includes(String(s).toLowerCase()) ? "pos" : "neutral");
+  useEffect(() => { // sekme başlığı: geri/ileri geçmişinde ve açık sekmeler arasında hangi sayfa olduğu anlaşılsın
+    const label = page === "site" ? sites.find((x) => x.id === siteId)?.domain : page === "newsite" ? "Yeni site" : nav0.find((n) => n.id === page)?.label;
+    document.title = (label ? label + " · " : "") + "bektOS";
+  }, [page, siteId, sites]); // eslint-disable-line react-hooks/exhaustive-deps
+  const statusTone = (s) => (["active", "running", "ok", "ready", "deployed"].includes(String(s).toLowerCase()) ? "pos" : String(s).toLowerCase() === "suspended" ? "warn" : "neutral");
 
   const siteActions = (s) => [
     { label: "Yedekler", icon: I.Download, onClick: () => openBackups(s) },
@@ -351,23 +382,29 @@ function Dashboard({ user, onLogout }) {
     { label: "Git webhook", icon: I.Play, onClick: () => hkOpen(s), hidden: wp(s) || s.kind === "static" },
     { label: "SFTP erişimi", icon: I.Download, onClick: () => sfOpen(s), hidden: s.kind === "static" },
     { label: "Zamanlı görevler", icon: I.Clock, onClick: () => crOpen(s), hidden: s.kind === "static" },
+    { label: "Askıya al", icon: I.Clock, onClick: () => suspend(s), hidden: me.role !== "admin" || s.status === "suspended" },
+    { label: "Geri aç", icon: I.Play, onClick: () => resume(s), hidden: me.role !== "admin" || s.status !== "suspended" },
     { label: "Sil", icon: I.Trash, onClick: () => del(s), danger: true },
   ];
 
   const ui = { Card, PageHeader, Btn, Note, Txt, Field, Pill, FieldRow, Switch };
   const siteH = {
-    run, ok: setOkMsg, goto: setPage,
+    run, ok: setOkMsg, goto: setPage, open: (s) => { setSiteId(Number(s.id)); setPage("site"); }, siteActions, suspend, resume, reload: load,
     backupNow: (s) => run("Yedek alınıyor…", async () => { const r = await api("/sites/" + s.id + "/backups", "POST", {}); if (r.remote_error) setErr("Yedek alındı ama uzağa kopyalanamadı: " + r.remote_error); else setOkMsg("Yedek alındı."); }),
     updateWP, deploy, scan, del,
-    backups: openBackups, db: dbOpen, clone: clOpen, push: puOpen, php: phOpen, cache: caOpen, limits: lmOpen, protect: prOpen, hook: hkOpen, sftp: sfOpen, cron: crOpen, logs: showLogs,
+    backups: openBackups, db: dbOpen, clone: clOpen, push: puOpen, php: phOpen, cache: caOpen, limits: lmOpen, protect: prOpen, hook: hkOpen, sftp: sfOpen, extradb: exOpen, cron: crOpen, logs: showLogs,
     files: (s) => { setEdit(null); fmLoad(s, "/"); },
     malware: (s) => { malScan(s); setPage("security"); }, remove: del,
   };
 
   return (
-    <AppShell brand="bektOS" layout="panel" nav={nav} footer={footer} page={page === "site" || page === "newsite" ? "sites" : page} onNavigate={setPage} user={{ name: me.username, email: "Yönetici", initials: me.username.slice(0, 2).toUpperCase() }}
+    <AppShell brand="bektOS" layout="panel" nav={nav} footer={footer} page={page === "site" || page === "newsite" ? "sites" : page} onNavigate={setPage} user={{ name: me.username, email: ROLE_LABEL[me.role] || me.role, initials: me.username.slice(0, 2).toUpperCase() }}
+      notifications={nfNotices} notifyFeed={me.role === "client" ? undefined : { unread: nf.unread, onRead: (id) => nfRead([id]), onReadAll: () => nfRead(null), onViewAll: () => setPage("notifications") }}
       onSignOut={async () => { await api("/logout", "POST", {}); onLogout(); }}
-      commands={[{ id: "new", label: "Yeni site ekle", icon: I.Plus, run: () => setPage("newsite") }]}>
+      commands={[
+        ...(me.role !== "client" ? [{ id: "new", label: "Yeni site ekle", icon: I.Plus, run: () => setPage("newsite") }] : []),
+        ...sites.map((x) => ({ id: "site-" + x.id, label: x.domain, icon: I.Server, run: () => { setSiteId(Number(x.id)); setPage("site"); } })),
+      ]}>
       {(mon?.alerts || []).map((a) => <div key={a.kind} className="bk-banner" data-tone={a.level === "crit" ? "neg" : "warn"}><span>⚠ {a.message}</span><button className="ig-ghost" onClick={() => setPage("monitor")}>İzleme</button></div>)}
       {busyMsg && <div className="bk-banner" data-tone="info"><span>⏳ {busyMsg}</span></div>}
       {err && <div className="bk-banner" data-tone="neg"><span>{err}</span><button className="ig-ghost" onClick={() => setErr("")}>Kapat</button></div>}
@@ -375,20 +412,20 @@ function Dashboard({ user, onLogout }) {
       {okMsg && <div className="bk-banner" data-tone="pos"><span>{okMsg}</span><button className="ig-ghost" onClick={() => setOkMsg("")}>Kapat</button></div>}
 
       {page === "sites" && <>
-        <PageHeader title="Siteler" sub="Alan adınızın A kaydı bu sunucunun IP'sine yönlenmiş olmalı (SSL için)." actions={<div style={{ display: "flex", gap: 8 }}><Btn onClick={imOpen}>İçe aktar</Btn><button className="ig-primary" onClick={() => setPage("newsite")}><I.Plus size={15} />Yeni site</button></div>} />
+        <PageHeader title="Siteler" sub="Alan adınızın A kaydı bu sunucunun IP'sine yönlenmiş olmalı (SSL için)." actions={me.role === "client" ? undefined : <div style={{ display: "flex", gap: 8 }}><Btn onClick={imOpen}>İçe aktar</Btn><button className="ig-primary" onClick={() => setPage("newsite")}><I.Plus size={15} />Yeni site</button></div>} />
         <Note>Bir alan adına tıklayarak o sitenin yönetim ekranını açın.</Note>
-        <DataTable title="Siteleriniz" rows={sites.map((s) => ({ ...s, id: String(s.id) }))} pageSize={10}
+        <DataTable title="Siteleriniz" rows={sites.map((s) => ({ ...s, id: String(s.id) }))}
           tabs={{ label: "Tür", value: (s) => KINDS[s.kind] || s.kind, options: [...new Set(sites.map((s) => KINDS[s.kind] || s.kind))] }}
           searchText={(s) => s.domain} empty="Henüz site yok. “Yeni site” ile başlayın."
           columns={[{ key: "domain", label: "Alan adı", sort: (s) => s.domain, render: (s) => <button type="button" className="ig-link" style={{ background: "none", border: 0, padding: 0, cursor: "pointer", font: "inherit", fontWeight: 600, color: "inherit", textDecoration: "underline", textUnderlineOffset: 3 }} onClick={() => { setSiteId(Number(s.id)); setPage("site"); }}>{s.domain}</button> },
             { key: "kind", label: "Tür", render: (s) => <Pill>{KINDS[s.kind] || s.kind}</Pill> },
-            { key: "status", label: "Durum", render: (s) => <Pill tone={statusTone(s.status)}>{s.status}</Pill> }]}
+            { key: "status", label: "Durum", render: (s) => <Pill tone={statusTone(s.status)}>{s.status === "suspended" ? "askıda" : s.status}</Pill> }]}
           actions={(s) => siteActions(sites.find((x) => String(x.id) === s.id))} />
       </>}
 
       {page === "newsite" && <NewSite ui={ui} api={api} parseEnv={parseEnv} busy={busyMsg} onRun={run} onCancel={() => setPage("sites")} onDone={siteCreated} />}
 
-      {page === "site" && (() => { const cur = sites.find((x) => x.id === siteId); return cur ? <SitePage ui={ui} api={api} site={cur} busy={busyMsg} canEdit={me.role === "admin"} onBack={() => setPage("sites")} h={siteH} /> : <><PageHeader title="Site bulunamadı" actions={<Btn onClick={() => setPage("sites")}>← Siteler</Btn>} /></>; })()}
+      {page === "site" && (() => { const cur = sites.find((x) => x.id === siteId); return cur ? <SitePage ui={ui} api={api} site={cur} tab={sub} onTab={setSub} busy={busyMsg} canEdit={me.role === "admin"} canScan={me.role !== "viewer"} onBack={() => setPage("sites")} h={siteH} /> : !sitesLoaded ? <Note>Okunuyor…</Note> : <><PageHeader title="Site bulunamadı" sub="Adres eski olabilir ya da bu siteye erişiminiz yok." actions={<Btn onClick={() => setPage("sites")}>← Siteler</Btn>} /></>; })()}
 
       {page === "security" && <>
         <PageHeader title="Güvenlik" sub="Bilinen eklenti ve tema açıklarını sitelerinizde arayın." />
@@ -404,6 +441,7 @@ function Dashboard({ user, onLogout }) {
                 <div style={{ display: "flex", gap: 8 }}><Btn kind="primary" disabled={!key} onClick={saveKey}>Kaydet</Btn><Btn disabled={!vs?.key_set || vs?.updating} onClick={() => updateVuln("wordfence")}>Wordfence'ten yükle</Btn></div></div></details>
           </div>
         </Card>
+        <ScanCenter ui={ui} api={api} sites={sites} canScan={me.role === "admin"} busy={busyMsg} fresh={report} onShown={() => setReport(null)} />
         <Card title="İstek filtresi (temel WAF)" action={<Pill tone={waf?.waf ? "pos" : "neutral"}>{waf?.waf ? "açık" : "kapalı"}</Pill>}
           sub="Tüm sitelerde yol gezintisi (../), SQL enjeksiyonu (union select), <script> ve /etc/passwd denemelerini ve sqlmap/nikto/wpscan gibi tarayıcıları 403 ile durdurur. Tam bir WAF değildir; tanınmış saldırı denemelerini eler. Nadiren meşru bir isteği engelleyebilir; sorun olursa kapatın.">
           <Switch on={!!waf?.waf} onChange={wafSet} label="İstek filtresi" />
@@ -419,16 +457,6 @@ function Dashboard({ user, onLogout }) {
           {mal.findings.map((f, i) => <div className="ig-list-row" key={"f" + i} style={{ alignItems: "flex-start" }}><div style={{ flex: 1, minWidth: 0 }}><code style={{ wordBreak: "break-all" }}>{f.file}{f.line ? ":" + f.line : ""}</code> <Pill tone={f.severity === "medium" ? "warn" : "neg"}>{f.rule}</Pill>{f.snippet && <Note>{f.snippet}</Note>}</div><Btn disabled={!!busyMsg} onClick={() => quar(f.file)}>Karantinaya al</Btn></div>)}
           {mal.core_modified.map((f) => <div className="ig-list-row" key={"c" + f}><div style={{ flex: 1 }}><code>{f}</code> <Pill tone="neg">çekirdek dosyası değişmiş ya da fazladan</Pill></div><Btn disabled={!!busyMsg} onClick={() => quar(f)}>Karantinaya al</Btn></div>)}
           {mal.core_modified.length > 0 && <div style={{ marginTop: 8 }}><Btn kind="primary" disabled={!!busyMsg} onClick={coreFix}>Çekirdeği onar (yeniden indir)</Btn></div>}
-        </Card>}
-        <Card title="Site taraması" sub="WordPress sitelerinin çekirdek, eklenti ve temalarını zafiyet veritabanıyla karşılaştırır.">
-          {sites.filter(wp).length === 0 && <Note>Taranacak WordPress sitesi yok.</Note>}
-          {sites.filter(wp).map((s) => (<div className="ig-list-row" key={s.id}><span className="ig-strong" style={{ flex: 1 }}>{s.domain}</span><Btn disabled={!!busyMsg} onClick={() => scan(s)}>Tara</Btn></div>))}
-        </Card>
-        {report && <Card title={"Tarama: " + report.domain} sub={"WordPress " + report.core + " · " + report.plugins + " eklenti · " + report.themes + " tema · zafiyet veritabanı: " + (report.vuln_db === "ok" ? "var" : "yok")}
-          action={<div style={{ display: "flex", gap: 8, alignItems: "center" }}><Pill tone={report.score >= 80 ? "pos" : report.score >= 50 ? "warn" : "neg"}>puan {report.score}/100</Pill><button className="ig-ghost" onClick={() => setReport(null)}>Kapat</button></div>}>
-          {report.findings.length === 0 && <Note>Sorun bulunamadı. 🎉</Note>}
-          {report.findings.map((x, i) => (<div className="ig-list-row" key={i} style={{ alignItems: "flex-start" }}><div style={{ flex: 1 }}><span className="ig-strong">{x.subject}</span> <Pill tone={sevTone(x.severity)}>{x.severity}</Pill>{x.cve && <> <Pill>{x.cve}</Pill></>}
-            <div>{x.title}</div>{x.fix && <Note>{x.fix}</Note>}</div></div>))}
         </Card>}
       </>}
 
@@ -457,13 +485,14 @@ function Dashboard({ user, onLogout }) {
       </>}
 
       {page === "users" && me.role === "admin" && <>
-        <PageHeader title="Kullanıcılar" sub="Müşteri ya da ekip arkadaşlarınız için hesap açın. Müşteri yalnızca kendisine verdiğiniz siteleri görür ve yönetir." />
+        <PageHeader title="Kullanıcılar" sub="Müşteri ya da ekip arkadaşlarınız için hesap açın. Müşteri yalnızca kendisine verdiğiniz siteleri görür ve yönetir." actions={<Btn onClick={() => setPage("user_access")}>Erişim, oturumlar ve giriş geçmişi</Btn>} />
         <Card title="Roller" sub="Yönetici: her şey. İzleyici: her şeyi görür, hiçbir şeyi değiştiremez (dosya içeriklerini göremez). Müşteri: yalnızca atanan sitelerin yedek, dosya, veritabanı, PHP, zamanlı görev işlemleri; site oluşturamaz/silemez, sunucu ayarlarına giremez." />
         <Card title="Yeni kullanıcı">
           <div className="bk-stack">
             <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
               <div style={{ flex: "1 1 160px" }}><Txt v={nu.username} set={(v) => setNu({ ...nu, username: v })} placeholder="kullanıcı adı" /></div>
               <div style={{ flex: "1 1 180px" }}><Txt v={nu.password} set={(v) => setNu({ ...nu, password: v })} type="password" placeholder="parola (en az 10)" autoComplete="new-password" /></div>
+              <div style={{ flex: "1 1 200px" }}><Txt v={nu.email} set={(v) => setNu({ ...nu, email: v })} type="email" placeholder="e-posta (isteğe bağlı)" autoComplete="off" /></div>
               <select className="ig-field" style={{ width: 160 }} value={nu.role} onChange={(e) => setNu({ ...nu, role: e.target.value })}><option value="client">Müşteri</option><option value="viewer">İzleyici</option><option value="admin">Yönetici</option></select>
             </div>
             {nu.role === "client" && <div><Note>Erişebileceği siteler:</Note>{sites.map((s) => <label key={s.id} style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="checkbox" checked={nu.sites.includes(s.id)} onChange={(e) => setNu({ ...nu, sites: e.target.checked ? [...nu.sites, s.id] : nu.sites.filter((x) => x !== s.id) })} />{s.domain}</label>)}</div>}
@@ -480,7 +509,7 @@ function Dashboard({ user, onLogout }) {
         </Card>
         <Card title="Hesaplar">
           {us.map((u) => <div key={u.id} className="bk-stack" style={{ borderTop: "1px solid var(--ig-border, #e5e5e5)", padding: "10px 0" }}>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}><span className="ig-strong" style={{ flex: 1 }}>{u.username}</span><Pill tone={u.role === "admin" ? "pos" : "neutral"}>{u.role === "admin" ? "yönetici" : u.role === "viewer" ? "izleyici" : "müşteri"}</Pill>{u.totp_enabled && <Pill>2FA</Pill>}{u.role === "client" && <Btn disabled={!!busyMsg} onClick={() => usImp(u)}>Müşteri olarak gir</Btn>}{u.id !== me.id && <Btn disabled={!!busyMsg} onClick={() => usDel(u)}>Sil</Btn>}</div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}><span className="ig-strong" style={{ flex: 1 }}>{u.username}{u.email && <span className="ig-muted"> · {u.email}</span>}</span><Pill tone={u.role === "admin" ? "pos" : "neutral"}>{u.role === "admin" ? "yönetici" : u.role === "viewer" ? "izleyici" : "müşteri"}</Pill>{u.disabled && <Pill tone="warn">askıda</Pill>}{u.totp_enabled && <Pill>2FA</Pill>}{u.role === "client" && !u.disabled && <Btn disabled={!!busyMsg} onClick={() => usImp(u)}>Müşteri olarak gir</Btn>}{u.id !== me.id && <Btn disabled={!!busyMsg} onClick={() => usDel(u)}>Sil</Btn>}</div>
             {u.role === "client" && pk.length > 0 && <div style={{ display: "flex", gap: 8, alignItems: "center" }}><Note>Paket:</Note><select className="ig-field" style={{ width: 220 }} value={u.package_id || 0} disabled={!!busyMsg} onChange={(e) => usPkg(u, e.target.value)}><option value={0}>Paket yok</option>{pk.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
             {u.role === "client" && <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>{sites.map((s) => <label key={s.id} style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" disabled={!!busyMsg} checked={(u.sites || []).includes(s.id)} onChange={(e) => usSites(u, s.id, e.target.checked)} />{s.domain}</label>)}{sites.length === 0 && <Note>Site yok.</Note>}</div>}
           </div>)}
@@ -525,7 +554,7 @@ function Dashboard({ user, onLogout }) {
         return <>
           <PageHeader title={"İyi günler, " + me.username} sub="Sunucunuzun ve sitelerinizin genel durumu." />
           <div className="bk-form">
-            {kpi("Siteler", sites.length, sites.filter((x) => x.status === "active").length + " etkin")}
+            {kpi("Siteler", sites.length, sites.filter((x) => x.status === "active").length + " etkin" + (sites.some((x) => x.status === "suspended") ? " · " + sites.filter((x) => x.status === "suspended").length + " askıda" : ""))}
             {kpi("İşlemci", L ? "%" + L.cpu.toFixed(0) : "–", L ? "Yük " + L.load1.toFixed(2) : "ölçüm yok")}
             {kpi("Bellek", L ? "%" + mp.toFixed(0) : "–", L ? gb(L.mem_used) + " / " + gb(L.mem_total) : "")}
             {kpi("Disk", L ? "%" + dp.toFixed(0) : "–", L ? gb(L.disk_used) + " / " + gb(L.disk_total) : "")}
@@ -553,15 +582,6 @@ function Dashboard({ user, onLogout }) {
           </Card>
         </>; })()}
 
-      {page === "audit" && <>
-        <PageHeader title="Denetim kaydı" sub="Kim, ne zaman, neyi değiştirdi. Son 100 kayıt." />
-        <Card title="Kayıtlar">
-          <div style={{ display: "flex", gap: 8, marginBottom: 8, alignItems: "center" }}><Txt v={auditQ} set={setAuditQ} placeholder="Ara: kullanıcı, işlem, alan adı…" /><label style={{ display: "flex", gap: 6, alignItems: "center", whiteSpace: "nowrap" }}><input type="checkbox" checked={auditFail} onChange={(e) => setAuditFail(e.target.checked)} />Yalnızca başarısızlar</label></div>
-          {(hm?.audit || []).filter((a) => (!auditFail || a.action.endsWith(".failed")) && (a.actor + " " + a.action + " " + a.detail).toLowerCase().includes(auditQ.toLowerCase())).map((a) => <div className="ig-list-row" key={a.id}><span style={{ flex: 1 }}><span className="ig-strong">{a.actor}</span> · <code>{a.action}</code> <Note>{a.detail}</Note></span><Pill tone={a.action.endsWith(".failed") ? "neg" : "pos"}>{a.action.endsWith(".failed") ? "başarısız" : "tamam"}</Pill><span>{new Date(a.at).toLocaleString()}</span></div>)}
-          {hm?.audit && hm.audit.length === 0 && <Note>Kayıt yok.</Note>}
-        </Card>
-      </>}
-
       {page === "server" && <>
         <PageHeader title="Sunucu" sub="İşletim sistemi güvenlik güncellemeleri ve SSL sertifikalarının durumu." />
         <Card title="Güvenlik güncellemeleri" sub="Yalnızca güvenlik yamaları kurulur; diğer paket güncellemelerine dokunulmaz. Listeyi yenilemek paket depolarına bağlanır.">
@@ -570,7 +590,7 @@ function Dashboard({ user, onLogout }) {
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
               <Pill tone={su.pending.some((p) => p.security) ? "neg" : "pos"}>{su.pending.filter((p) => p.security).length} güvenlik · {su.pending.filter((p) => !p.security).length} diğer</Pill>
               <Btn disabled={!!busyMsg} onClick={() => suCall("Paket listeleri yenileniyor…", "/updates/check")}>Listeyi yenile</Btn>
-              <Btn kind="primary" disabled={!!busyMsg || !su.pending.some((p) => p.security)} onClick={() => confirm("Bekleyen güvenlik güncellemeleri kurulsun mu? Bazı servisler kısa süre yeniden başlayabilir.") && suCall("Güvenlik güncellemeleri kuruluyor… (birkaç dakika sürebilir)", "/updates/apply")}>Güvenlik güncellemelerini kur</Btn>
+              <Btn kind="primary" disabled={!!busyMsg || !su.pending.some((p) => p.security)} onClick={async () => (await confirmDialog("Bekleyen güvenlik güncellemeleri kurulsun mu? Bazı servisler kısa süre yeniden başlayabilir.", { okLabel: "Kur" })) && suCall("Güvenlik güncellemeleri kuruluyor… (birkaç dakika sürebilir)", "/updates/apply")}>Güvenlik güncellemelerini kur</Btn>
             </div>
             {su.pending.length === 0 && <Note>Bekleyen güncelleme yok (ya da liste henüz yenilenmedi).</Note>}
             {su.pending.slice(0, 50).map((p) => <div className="ig-list-row" key={p.name}><code style={{ flex: 1 }}>{p.name}</code><span>{p.from} → {p.to}</span><Pill tone={p.security ? "neg" : "neutral"}>{p.security ? "güvenlik" : "normal"}</Pill></div>)}
@@ -682,7 +702,7 @@ function Dashboard({ user, onLogout }) {
             <div className="bk-stack">
               <select className="ig-field" value={zone} onChange={(e) => dnsPick(e.target.value)}>{zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}</select>
               {recs.length === 0 && <Note>Kayıt yok.</Note>}
-              {recs.map((r) => <div className="ig-list-row" key={r.id}><Pill>{r.type}</Pill><code style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{r.name} → {r.content}</code>{r.proxied && <Pill tone="warn">proxy</Pill>}<Btn disabled={!!busyMsg} onClick={() => confirm(r.name + " kaydı silinsin mi?") && dnsDel(r.id)}>Sil</Btn></div>)}
+              {recs.map((r) => <div className="ig-list-row" key={r.id}><Pill>{r.type}</Pill><code style={{ flex: 1, overflow: "hidden", textOverflow: "ellipsis" }}>{r.name} → {r.content}</code>{r.proxied && <Pill tone="warn">proxy</Pill>}<Btn disabled={!!busyMsg} onClick={async () => (await confirmDialog(r.name + " kaydı silinsin mi?", { danger: true })) && dnsDel(r.id)}>Sil</Btn></div>)}
               <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                 <select className="ig-field" style={{ width: 100 }} value={nr.type} onChange={(e) => setNr({ ...nr, type: e.target.value })}>{["A", "AAAA", "CNAME", "TXT", "MX", "CAA"].map((t) => <option key={t}>{t}</option>)}</select>
                 <div style={{ flex: "1 1 140px" }}><Txt v={nr.name} set={(v) => setNr({ ...nr, name: v })} placeholder="ad (blog.alan.com)" /></div>
@@ -746,7 +766,7 @@ function Dashboard({ user, onLogout }) {
           <Card title="Yük (1 dk)" sub="İşlemci çekirdeği başına 1.0 civarı tam doluluktur" action={<Pill>{mon.latest.load1.toFixed(2)}</Pill>}>
             <Chart points={mon.samples.map((x) => x.load1)} max={Math.max(2, ...mon.samples.map((x) => x.load1))} label="Sistem yükü" /></Card>
         </div>}
-        <DataTable title="Site başına kullanım" rows={(usage?.sites || []).map((u) => ({ ...u, id: u.domain }))} pageSize={10} searchText={(u) => u.domain}
+        <DataTable title="Site başına kullanım" rows={(usage?.sites || []).map((u) => ({ ...u, id: u.domain }))} searchText={(u) => u.domain}
           empty="Henüz site yok ya da ölçülmedi."
           toolbar={<>{usage && <span className="ig-card-sub" style={{ margin: 0 }}>{dt(usage.at * 1000)}</span>}<button className="ig-btn" disabled={!!busyMsg} onClick={() => loadUsage(true)}>Yenile</button></>}
           columns={[{ key: "domain", label: "Alan adı", sort: (u) => u.domain, render: (u) => <span className="ig-strong">{u.domain}</span> },
@@ -758,18 +778,20 @@ function Dashboard({ user, onLogout }) {
         <Note>Dosya ve yedek boyutları sitenin klasöründen ölçülür (5 dakika önbellekli; büyük sitelerde ölçüm birkaç saniye sürebilir). İşlemci yüzdesi her sürecin ömrü boyunca ortalamasıdır, anlık değil. PHP siteleri yalnızca istek işlenirken süreç taşır; boşta "—" görünür.</Note>
       </>}
 
-      {page === "settings" && <>
+      {SCREENS[page] && screenAllowed(page, me.role) && (() => { const C = SCREENS[page].Component; return <C ui={ui} api={api} sites={sites} me={me} h={siteH} busy={busyMsg} run={run} />; })()}
+
+      {page === "settings" && (() => {
+        // Ayarlar sekmeleri adreste tutulur (#/settings/api); rolün göremediği bir sekme adı "Güvenlik"e düşer.
+        const tabs = [{ id: "security", label: "Güvenlik" }, { id: "sessions", label: "Oturumlar" }, ...(me.role !== "client" ? [{ id: "notifications", label: "Bildirimler" }] : []), { id: "api", label: me.role === "admin" ? "API ve entegrasyon" : "API ve sistem" }];
+        const tab = tabs.some((t) => t.id === sub) ? sub : "security";
+        return <>
         <PageHeader title="Ayarlar" sub={"Oturum: " + me.username} />
-        {me.role === "admin" && <Card title="Bildirimler" action={<Pill tone={nt?.configured ? "pos" : "neutral"}>{nt?.configured ? nt.host : "bağlı değil"}</Pill>}
-          sub="Sunucu uyarıları (disk dolu, CPU/bellek yüksek) anında Slack, Discord, Mattermost ya da başka bir webhook adresine gönderilir. Adres yalnızca https olabilir; iç ağ adresleri reddedilir.">
-          <div className="bk-stack">
-            <Field label="Webhook adresi"><Txt v={ntUrl} set={setNtUrl} placeholder="https://hooks.slack.com/services/…" /></Field>
-            <div style={{ display: "flex", gap: 8 }}><Btn kind="primary" disabled={!!busyMsg || !ntUrl.trim()} onClick={ntSave}>Kaydet ve test et</Btn>
-              {nt?.configured && <><Btn disabled={!!busyMsg} onClick={ntTest}>Test gönder</Btn><Btn disabled={!!busyMsg} onClick={ntClear}>Kaldır</Btn></>}</div>
-            <Note>Adresin sonundaki gizli kısım kaydedildikten sonra bir daha gösterilmez.</Note>
-          </div>
+        <div className="ig-tabs-scroll"><Tabs label="Ayar bölümleri" value={tab} onChange={setSub} items={tabs} /></div>
+        {tab === "notifications" && me.role !== "client" && <Card title="Bildirimler" sub="Webhook ve e-posta kanalları, hangi olayın nereye gideceği ve sessiz saatler artık Bildirimler sayfasında.">
+          <div><Btn kind="primary" onClick={() => setPage("notifications")}>Bildirimler sayfasını aç</Btn></div>
         </Card>}
-        <Card title="Hesap güvenliği" action={<Pill tone={me.totp_enabled ? "pos" : "warn"}>2FA {me.totp_enabled ? "açık" : "kapalı"}</Pill>}
+        {tab === "sessions" && <MySessionCards ui={ui} api={api} />}
+        {tab === "security" && <Card title="Hesap güvenliği" action={<Pill tone={me.totp_enabled ? "pos" : "warn"}>2FA {me.totp_enabled ? "açık" : "kapalı"}</Pill>}
           sub="İki adımlı doğrulama (2FA): parola çalınsa bile panele girilemez. Google Authenticator, Authy, 1Password gibi bir uygulama gerekir.">
           <div className="bk-stack">
             {!me.totp_enabled && !sec && <div><Btn kind="primary" onClick={start2fa}>2FA'yı kur</Btn></div>}
@@ -789,25 +811,15 @@ function Dashboard({ user, onLogout }) {
               <div style={{ display: "flex", gap: 8, marginTop: 10 }}><Btn kind="primary" disabled={!secPw || !pw1} onClick={changePw}>Parolayı değiştir</Btn>
                 {me.totp_enabled && <Btn kind="danger" disabled={!secPw || !secCode} onClick={disable2fa}>2FA'yı kapat</Btn>}</div></details>
           </div>
-        </Card>
-        {me.role === "admin" && <Card title="API token'ları (AI ajanlar için)" sub="Claude gibi yapay zekâ ajanları paneli bu token ile yönetebilir. Salt okunur token yalnızca bakar ve tarama yapar; tam yetki site oluşturup silebilir. Token yalnızca bir kez gösterilir.">
+        </Card>}
+        {tab === "api" && me.role === "admin" && <Card title="API anahtarları (AI ajanlar için)" sub="Claude gibi yapay zekâ ajanları ve betikler paneli bir API anahtarıyla yönetir. Kapsam, kaynak bazında izin matrisi, site kısıtı, son kullanma tarihi ve IP kısıtı ayrı ekranda yönetilir.">
           <div className="bk-stack">
-            <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-              <div style={{ flex: "1 1 200px" }}><Txt v={tname} set={setTname} placeholder="Token adı (ör. claude)" /></div>
-              <select className="ig-field" style={{ width: 160 }} value={tscope} onChange={(e) => setTscope(e.target.value)}><option value="read">Salt okunur</option><option value="full">Tam yetki</option><option value="custom">Özel (ayrıntılı izinler)</option></select>
-              <Btn kind="primary" disabled={!tname || (tscope === "custom" && !Object.values(tperms).some((v) => v === "read" || v === "write"))} onClick={addToken}>Oluştur</Btn></div>
-            {tscope === "custom" && <div className="bk-stack" style={{ borderTop: "1px solid var(--ig-border, #e5e5e5)", paddingTop: 8 }}>
-              <Note>Her kaynak için izin seçin. Kullanıcılar, token'lar, parola ve 2FA hiçbir özel token'la erişilemez.</Note>
-              {[["sites", "Siteler (oluşturma, yayın, PHP, cron, önbellek…)"], ["files", "Dosyalar"], ["database", "Veritabanı"], ["backups", "Yedekler"], ["security", "Güvenlik taramaları"], ["firewall", "Güvenlik duvarı"], ["mail", "E-posta"], ["dns", "Alan adı / DNS"], ["apps", "Uygulamalar"], ["server", "Sunucu (izleme, güncellemeler, SSL, denetim kaydı)"]].map(([k, label]) => <div className="ig-list-row" key={k}><span style={{ flex: 1 }}>{label}</span>
-                {[["none", "Yok"], ["read", "Okuma"], ["write", "Okuma + yazma"]].map(([v, l]) => <label key={v} style={{ display: "flex", gap: 4, alignItems: "center", whiteSpace: "nowrap" }}><input type="radio" name={"perm-" + k} checked={(tperms[k] || "none") === v} onChange={() => setTperms({ ...tperms, [k]: v })} />{l}</label>)}</div>)}
-            </div>}
-            {newTok && <div className="bk-stack"><span className="ig-strong">Yeni token (şimdi kopyalayın):</span><code>{newTok}</code>
-              <Note>MCP için: <code>BEKTOS_URL=http://127.0.0.1:8443 BEKTOS_TOKEN=… bektos-mcp</code></Note><div><Btn onClick={() => setNewTok(null)}>Kapat</Btn></div></div>}
-            <div>{tokens.map((t) => (<div className="ig-list-row" key={t.id}><div style={{ flex: 1 }}><span className="ig-strong">{t.name}</span> <Pill tone={t.scope === "full" ? "warn" : "neutral"}>{t.scope === "full" ? "tam yetki" : t.scope === "custom" ? "özel" : "salt okunur"}</Pill>{t.scope === "custom" && <Note>{Object.entries(t.perms || {}).filter(([, v]) => v !== "none").map(([k, v]) => k + ": " + (v === "write" ? "yazma" : "okuma")).join(" · ")}</Note>}
-              <Note>{t.last_used ? "son kullanım " + dt(t.last_used) : "hiç kullanılmadı"}</Note></div><Btn kind="danger" onClick={() => delToken(t)}>İptal et</Btn></div>))}</div>
+            <Note>{tokens.length} anahtar{tokens.some((t) => t.expired) ? " · " + tokens.filter((t) => t.expired).length + " tanesinin süresi dolmuş" : ""}{tokens.some((t) => t.scope === "full" && !t.expires_at && !(t.allowed_ips || []).length) ? " · süresiz ve IP kısıtsız tam yetkili anahtar var" : ""}</Note>
+            <div><Btn kind="primary" onClick={() => setPage("api_tokens")}>API anahtarlarını yönet</Btn></div>
           </div>
         </Card>}
-      </>}
+        {tab === "api" && <ApiDocsCard role={me.role} />}
+      </>; })()}
 
 
       {res && <Modal title={res.title} onClose={() => setRes(null)} footer={<Btn kind="primary" onClick={() => setRes(null)}>Tamam</Btn>}>
@@ -915,7 +927,7 @@ function Dashboard({ user, onLogout }) {
         </div>
       </Drawer>}
 
-      {hk && <Drawer title={"Git webhook: " + hk.site.domain} sub="Depoya her push yapıldığında site otomatik yeniden yayınlanır." onClose={() => setHk(null)}>
+      {hk && <Drawer title={"Git webhook: " + hk.site.domain} sub="Depoya her push yapıldığında site otomatik yeniden yayınlanır." onClose={() => { setHk(null); const f = hkDone.current; hkDone.current = null; if (f) f(); }}>
         <div className="bk-stack">
           <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">Otomatik yayın</span><Note>Yalnızca {hk.branch || "varsayılan"} dalına yapılan push'lar yayın başlatır.</Note></div>
             <Switch on={!!hk.enabled} onChange={(on) => on ? hkOn() : hkOff()} label="Otomatik yayın" /></div>
@@ -927,7 +939,7 @@ function Dashboard({ user, onLogout }) {
         </div>
       </Drawer>}
 
-      {sf && <Drawer title={"SFTP erişimi: " + sf.site.domain} sub="FileZilla, Cyberduck ya da WinSCP ile dosya yükleyin. Yalnızca dosya aktarımı: terminal ve tünel yok." onClose={() => { setSf(null); setSfPw(""); }}>
+      {sf && <Drawer title={"SFTP erişimi: " + sf.site.domain} sub="FileZilla, Cyberduck ya da WinSCP ile dosya yükleyin. Yalnızca dosya aktarımı: terminal ve tünel yok." onClose={() => { setSf(null); setSfPw(""); const f = sfDone.current; sfDone.current = null; if (f) f(); }}>
         {!sf.ssh_installed && <div className="bk-banner" data-tone="warn"><span>Sunucuda SSH (openssh-server) kurulu değil; kurmak için <code>apt install openssh-server</code> çalıştırın.</span></div>}
         <div className="bk-stack">
           <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">SFTP</span><Note>Açıkken bu siteye özel bir kullanıcı adı ve parola oluşturulur.</Note></div>
@@ -943,6 +955,19 @@ function Dashboard({ user, onLogout }) {
             <Field label={sf.has_key ? "SSH anahtarı kayıtlı (değiştirmek için yenisini yapıştırın)" : "İsteğe bağlı: SSH ortak anahtarı (.pub dosyasının içeriği)"}><Txt v={sfKey} set={setSfKey} placeholder="ssh-ed25519 AAAA… ben@laptop" /></Field>
             <div style={{ display: "flex", gap: 8 }}><Btn disabled={!!busyMsg || !sfKey.trim()} onClick={sfSaveKey}>Anahtarı kaydet</Btn>{sf.has_key && <Btn disabled={!!busyMsg} onClick={sfDelKey}>Anahtarı sil</Btn>}</div>
           </>}
+        </div>
+      </Drawer>}
+
+      {ex && <Drawer title={"Ek veritabanları: " + ex.site.domain} sub={"Siteniz için ek MariaDB veritabanı ve kullanıcı (en çok " + ex.max + "). Sunucu: localhost, bağlantı noktası 3306; uzaktan erişim yok."} onClose={() => { setEx(null); setExPw(null); setExName(""); }}>
+        <div className="bk-stack">
+          {exPw && <div className="bk-banner" data-tone="warn" style={{ flexDirection: "column", alignItems: "flex-start" }}><span>Bu parolayı şimdi kopyalayın, bir daha gösterilmez.</span>
+            <span>Veritabanı ve kullanıcı: <code style={{ userSelect: "all" }}>{exPw.db}</code></span><code style={{ fontSize: 16, userSelect: "all" }}>{exPw.password}</code></div>}
+          {ex.dbs.length === 0 && <Note>Henüz ek veritabanı yok.</Note>}
+          {ex.dbs.map((d) => <div className="ig-list-row" key={d.db}><div style={{ flex: 1 }}><span className="ig-strong">{d.db}</span><Note>{fmtSize(d.size_kb * 1024) + " · " + d.tables + " tablo"}</Note></div>
+            <Btn disabled={!!busyMsg} onClick={() => exReset(d)}>Parolayı sıfırla</Btn><Btn kind="danger" disabled={!!busyMsg} onClick={() => exDelete(d)}>Sil</Btn></div>)}
+          {ex.dbs.length < ex.max && <Field label={"Yeni veritabanı adı (önek: " + ex.prefix + ")"}><Txt v={exName} set={(v) => setExName(v.replace(/[^a-z0-9]/g, "").slice(0, 16))} placeholder="magaza" /></Field>}
+          {ex.dbs.length < ex.max && <div><Btn kind="primary" disabled={!!busyMsg || !/^[a-z][a-z0-9]{0,15}$/.test(exName)} onClick={exCreate}>Oluştur</Btn></div>}
+          <Note>Ad küçük harf ve rakamdan oluşur; veritabanı ve kullanıcı aynı adı taşır ve yalnızca kendi veritabanına erişir. Mevcut parola saklanmaz; kaybolursa sıfırlayın. Ana WordPress veritabanı buradan silinemez. Ek veritabanları yedeğe girer ama klonlama ve canlıya aktarmaya dahil edilmez.</Note>
         </div>
       </Drawer>}
 
@@ -977,7 +1002,7 @@ function Dashboard({ user, onLogout }) {
 
       {fm && <Drawer title={"Dosyalar: " + fm.site.domain} onClose={() => { setFm(null); setEdit(null); }}
         sub={<span className="bk-crumbs"><a onClick={() => fmLoad(fm.site, "/")}>site kökü</a>{fm.path.split("/").filter(Boolean).map((seg, i, a) => <span key={i}> / <a onClick={() => fmLoad(fm.site, "/" + a.slice(0, i + 1).join("/"))}>{seg}</a></span>)}</span>}
-        footer={edit ? <><Btn onClick={() => setEdit(null)}>Vazgeç</Btn><Btn kind="primary" disabled={!!busyMsg} onClick={fmSave}>Kaydet</Btn></> :
+        footer={me.role === "viewer" ? null : edit ? <><Btn onClick={() => setEdit(null)}>Vazgeç</Btn><Btn kind="primary" disabled={!!busyMsg} onClick={fmSave}>Kaydet</Btn></> :
           <><Btn onClick={fmMkdir}>Yeni klasör</Btn><label className="ig-btn" style={{ cursor: "pointer" }}>Dosya yükle<input type="file" onChange={fmUpload} style={{ display: "none" }} /></label></>}>
         {edit ? <div className="bk-stack"><span className="ig-strong" style={{ wordBreak: "break-all" }}>{edit.path}</span>
           <textarea className="ig-field" rows={18} spellCheck={false} value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} style={{ font: "13px ui-monospace,monospace" }} />
@@ -987,8 +1012,8 @@ function Dashboard({ user, onLogout }) {
             {fm.entries.map((e) => (<div className="ig-list-row" key={e.name} style={{ flexWrap: "wrap" }}><div style={{ flex: 1, minWidth: 160, wordBreak: "break-all" }}>
               {e.type === "dir" ? <a style={{ cursor: "pointer" }} className="ig-strong" onClick={() => fmLoad(fm.site, joinP(fm.path, e.name))}>📁 {e.name}</a> : <span className="ig-strong">{e.type === "link" ? "🔗 " : "📄 "}{e.name}</span>}
               <Note>{e.type === "dir" ? "" : fmSize(e.size) + " · "}{dt(e.mod_time * 1000)}</Note></div>
-              {e.type === "file" && <><button className="ig-ghost" onClick={() => fmEdit(e)}>Düzenle</button><a className="ig-ghost" href={fmUrl(joinP(fm.path, e.name))}>İndir</a></>}
-              <button className="ig-ghost" onClick={() => fmRename(e)}>Ad değiştir</button><button className="ig-ghost ig-danger" onClick={() => fmDelete(e)}>Sil</button></div>))}</div>}
+              {e.type === "file" && <>{me.role !== "viewer" && <button className="ig-ghost" onClick={() => fmEdit(e)}>Düzenle</button>}<a className="ig-ghost" href={fmUrl(joinP(fm.path, e.name))}>İndir</a></>}
+              {me.role !== "viewer" && <><button className="ig-ghost" onClick={() => fmRename(e)}>Ad değiştir</button><button className="ig-ghost ig-danger" onClick={() => fmDelete(e)}>Sil</button></>}</div>))}</div>}
       </Drawer>}
     </AppShell>
   );
@@ -996,11 +1021,23 @@ function Dashboard({ user, onLogout }) {
 
 export default function Home() {
   const [state, setState] = useState({ loading: true });
+  const authed = useRef(false); // giriş yapılmış mı (oturum düşmesi yalnızca bu durumda bildirilir)
   const check = useCallback(async () => {
-    try { const user = await api("/me"); setState({ user }); }
-    catch { try { const s = await api("/setup"); setState({ needsSetup: s.needs_setup }); } catch { setState({ needsSetup: false, offline: true }); } }
+    try { const user = await api("/me"); authed.current = true; setState({ user }); }
+    catch { authed.current = false; try { const s = await api("/setup"); setState({ needsSetup: s.needs_setup }); } catch { setState({ needsSetup: false, offline: true }); } }
   }, []);
   useEffect(() => { check(); }, [check]);
-  const body = state.loading ? null : state.user ? <Dashboard user={state.user} onLogout={check} /> : <Auth needsSetup={state.needsSetup} onDone={check} />;
-  return <>{body}<LangSwitch /></>;
+  // Herhangi bir istek 401 dönerse (süre doldu, oturum başka yerden kapatıldı, parola değişti) giriş ekranına dön.
+  // Adres çubuğundaki sayfa korunur: yeniden girişten sonra kullanıcı kaldığı yere döner.
+  useEffect(() => onSessionExpired(() => { if (!authed.current) return; authed.current = false; cancelDialogs(); setState({ needsSetup: false, expired: true }); }), []);
+  // Sekmeye geri dönüldüğünde oturumu sessizce doğrula (arka planda düşmüş olabilir).
+  useEffect(() => {
+    const on = () => { if (document.visibilityState === "visible" && authed.current) api("/me").catch(() => {}); };
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
+  const logout = () => { authed.current = false; check(); };
+  const body = state.loading ? null : state.user ? <Dashboard user={state.user} onLogout={logout} /> : <Auth needsSetup={state.needsSetup} expired={state.expired} onDone={check} />;
+  // Pencere sarmalayıcısı .ig-app: tema değişkenleri (--ig-*) ve sıfırlamalar bu sınıfa bağlı; display: contents düzeni etkilemez.
+  return <>{body}<div className="ig-app" style={{ display: "contents" }}><DialogHost /></div><LangSwitch /></>;
 }

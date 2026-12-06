@@ -25,7 +25,7 @@ var assistantTools = map[string]bool{
 	"get_system_info": true, "list_sites": true, "get_site_logs": true, "scan_site": true, "get_last_scan": true,
 	"get_vulnerability_db_status": true, "get_database_info": true, "list_backups": true, "get_remote_backup_status": true,
 	"get_firewall_status": true, "get_resource_usage": true, "get_php_settings": true, "list_cron_jobs": true,
-	"get_cron_log": true, "get_audit_log": true,
+	"get_cron_log": true, "get_audit_log": true, "list_notifications": true,
 }
 
 const assistantSystem = `Sen bektOS hosting panelinin yardımcısısın. Yöneticiye sunucusu ve siteleri hakkında sade, teknik olmayan bir dille Türkçe yardım edersin (kullanıcı başka dilde yazarsa o dilde yanıtla).
@@ -114,7 +114,7 @@ func (s *Server) assistantSet(w http.ResponseWriter, r *http.Request) {
 	_ = s.st.SetSetting(asProvKey, b.Provider)
 	_ = s.st.SetSetting(asModelKey, b.Model)
 	_ = s.st.SetSetting(asBaseKey, b.BaseURL)
-	s.st.Audit(userOf(r).Username, "assistant.set", b.Provider+" "+b.Model) // never the key
+	s.audit(r, "assistant.set", b.Provider+" "+b.Model) // never the key
 	s.assistantGet(w, r)
 }
 
@@ -125,7 +125,7 @@ func (s *Server) assistantClear(w http.ResponseWriter, r *http.Request) {
 	for _, k := range []string{asProvKey, asModelKey, asBaseKey, asKeyKey} {
 		_ = s.st.DeleteSetting(k)
 	}
-	s.st.Audit(userOf(r).Username, "assistant.clear", "")
+	s.audit(r, "assistant.clear", "")
 	writeJSON(w, 200, map[string]any{"configured": false})
 }
 
@@ -199,10 +199,10 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 		return srv.Call(name, args)
 	}, 8)
 	if err != nil {
-		s.st.Audit(userOf(r).Username, "assistant.chat.failed", "")
+		s.audit(r, "assistant.chat.failed", "")
 		writeErr(w, 502, err.Error())
 		return
 	}
-	s.st.Audit(userOf(r).Username, "assistant.chat", strings.Join(used, ","))
+	s.audit(r, "assistant.chat", strings.Join(used, ","))
 	writeJSON(w, 200, map[string]any{"reply": reply, "tools": used})
 }

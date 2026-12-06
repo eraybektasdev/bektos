@@ -12,13 +12,13 @@ func (s *Server) mailDo(w http.ResponseWriter, r *http.Request, op sites.MailOp,
 	res, err := s.prov.Mail(op)
 	if err != nil {
 		if audit != "" {
-			s.st.Audit(userOf(r).Username, audit+".failed", op.Op+" "+op.Domain+" "+op.Local)
+			s.audit(r, audit+".failed", op.Op+" "+op.Domain+" "+op.Local)
 		}
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if audit != "" {
-		s.st.Audit(userOf(r).Username, audit, op.Domain+" "+op.Local+" "+op.Hostname) // never the password
+		s.audit(r, audit, op.Domain+" "+op.Local+" "+op.Hostname) // never the password
 	}
 	ip, _ := s.st.GetSetting(dnsIPKey)
 	for i := range res.Domains {
@@ -182,7 +182,7 @@ func (s *Server) mailDNS(w http.ResponseWriter, r *http.Request) {
 		}
 		steps = append(steps, rec.Type+" "+rec.Name+" eklendi")
 	}
-	s.st.Audit(userOf(r).Username, "mail.dns", dom.Name)
+	s.audit(r, "mail.dns", dom.Name)
 	writeJSON(w, 200, map[string]any{"steps": steps})
 }
 

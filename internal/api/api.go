@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -32,16 +34,25 @@ type Server struct {
 	prov     sites.Provisioner
 	mu       sync.Mutex
 	createMu sync.Mutex
+	userMu   sync.Mutex // kullanıcı rol/askı/silme işlemlerini sıralar: "son yönetici" denetimi yarışmasın
 	mon      monitorState
 	fails    map[string][]time.Time // login rate limiting by IP
+	tokDeny  map[string]time.Time   // reddedilen token isteklerinin denetim kaydı kısıtı (s.mu ile korunur)
 	// Secure cookie flag; true when served over HTTPS.
 	SecureCookies bool
 	// TrustProxy: take the client IP from X-Forwarded-For when the peer is loopback (Caddy in front).
 	TrustProxy bool
 	// PanelPort: TCP port the panel itself listens on when it is reachable from outside (0 = loopback only).
-	notifyAllowLocal bool   // tests only
-	cfBase           string // tests only: Cloudflare API base URL
-	ImportDir        string // where uploaded site archives wait for the agent (default /var/lib/bektos/incoming)
+	notifyAllowLocal bool           // tests only
+	notifyWG         sync.WaitGroup // arka plan bildirim gönderimleri (testler bekler)
+	dedupeMu         sync.Mutex
+	dedupeSeen       map[string]time.Time
+	watch            watchState
+	cfBase           string                                                   // tests only: Cloudflare API base URL
+	dnsMu            sync.Mutex                                               // toplu DNS yazımını sıralar (çift tıklamada yinelenen kayıt olmasın)
+	lookupHost       func(ctx context.Context, host string) ([]string, error) // tests only: DNS çözümleyici
+	localIPs         func() []net.IP                                          // tests only: sunucunun kendi genel adresleri
+	ImportDir        string                                                   // where uploaded site archives wait for the agent (default /var/lib/bektos/incoming)
 	PanelPort        int
 	self             http.Handler // the full handler, for in-process calls (assistant)
 	// Vulnerability feed (WordPress security scans)
@@ -65,6 +76,9 @@ func New(st *store.Store, prov sites.Provisioner) *Server {
 type ctxKey struct{}
 type scopeKey struct{}
 
+// tokenSitesKey: site kısıtlı token'ın izinli site kümesi (map[int64]bool, kısıtlıysa nil değil).
+type tokenSitesKey struct{}
+
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.DefaultCost)
 
 func (s *Server) Handler() http.Handler {
@@ -86,8 +100,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/vuln/update", s.auth(http.HandlerFunc(s.vulnUpdate)))
 	mux.Handle("POST /api/v1/sites/{id}/scan", s.auth(http.HandlerFunc(s.scanSite)))
 	mux.Handle("GET /api/v1/sites/{id}/scan", s.auth(http.HandlerFunc(s.lastScan)))
+	mux.Handle("GET /api/v1/security/scans", s.auth(http.HandlerFunc(s.scanOverview)))
 	mux.Handle("GET /api/v1/tokens", s.auth(s.sessionOnly(http.HandlerFunc(s.listTokens))))
 	mux.Handle("POST /api/v1/tokens", s.auth(s.sessionOnly(http.HandlerFunc(s.createToken))))
+	mux.Handle("GET /api/v1/tokens/resources", s.auth(s.sessionOnly(http.HandlerFunc(s.tokenResources))))
+	mux.Handle("PATCH /api/v1/tokens/{id}", s.auth(s.sessionOnly(http.HandlerFunc(s.updateToken))))
 	mux.Handle("DELETE /api/v1/tokens/{id}", s.auth(s.sessionOnly(http.HandlerFunc(s.deleteToken))))
 	mux.Handle("GET /api/v1/sites/{id}/backups", s.auth(http.HandlerFunc(s.listBackups)))
 	mux.Handle("POST /api/v1/sites/{id}/backups", s.auth(http.HandlerFunc(s.createBackup)))
@@ -113,13 +130,22 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/notify", s.auth(s.sessionOnly(http.HandlerFunc(s.notifySet))))
 	mux.Handle("DELETE /api/v1/notify", s.auth(s.sessionOnly(http.HandlerFunc(s.notifyClear))))
 	mux.Handle("POST /api/v1/notify/test", s.auth(s.sessionOnly(http.HandlerFunc(s.notifyTest))))
+	mux.Handle("PUT /api/v1/notify/email", s.auth(s.sessionOnly(http.HandlerFunc(s.notifyEmailSet))))
+	mux.Handle("DELETE /api/v1/notify/email", s.auth(s.sessionOnly(http.HandlerFunc(s.notifyEmailClear))))
+	mux.Handle("PUT /api/v1/notify/prefs", s.auth(s.sessionOnly(http.HandlerFunc(s.notifyPrefsSet))))
+	mux.Handle("GET /api/v1/notifications", s.auth(http.HandlerFunc(s.notificationsList)))
+	mux.Handle("POST /api/v1/notifications/read", s.auth(s.sessionOnly(http.HandlerFunc(s.notificationsRead))))
+	mux.Handle("DELETE /api/v1/notifications", s.auth(s.sessionOnly(http.HandlerFunc(s.notificationsClear))))
 	mux.Handle("GET /api/v1/dns", s.auth(http.HandlerFunc(s.dnsStatus)))
 	mux.Handle("PUT /api/v1/dns", s.auth(s.sessionOnly(http.HandlerFunc(s.dnsSet))))
 	mux.Handle("DELETE /api/v1/dns", s.auth(s.sessionOnly(http.HandlerFunc(s.dnsClear))))
 	mux.Handle("GET /api/v1/dns/zones", s.auth(http.HandlerFunc(s.dnsZones)))
 	mux.Handle("GET /api/v1/dns/zones/{zone}/records", s.auth(http.HandlerFunc(s.dnsRecords)))
 	mux.Handle("POST /api/v1/dns/zones/{zone}/records", s.auth(s.sessionOnly(http.HandlerFunc(s.dnsAdd))))
+	mux.Handle("PUT /api/v1/dns/zones/{zone}/records/{id}", s.auth(s.sessionOnly(s.adminOnly(http.HandlerFunc(s.dnsUpdate)))))
+	mux.Handle("POST /api/v1/dns/zones/{zone}/bulk", s.auth(s.sessionOnly(s.adminOnly(http.HandlerFunc(s.dnsBulk)))))
 	mux.Handle("DELETE /api/v1/dns/zones/{zone}/records/{id}", s.auth(s.sessionOnly(http.HandlerFunc(s.dnsDelete))))
+	mux.Handle("GET /api/v1/sites/{id}/dns-check", s.auth(http.HandlerFunc(s.siteDNSCheck)))
 	mux.Handle("POST /api/v1/dns/point", s.auth(s.sessionOnly(http.HandlerFunc(s.dnsPoint))))
 	mux.Handle("GET /api/v1/mail", s.auth(http.HandlerFunc(s.mailStatus)))
 	mux.Handle("POST /api/v1/mail/setup", s.auth(s.sessionOnly(http.HandlerFunc(s.mailSetup))))
@@ -148,6 +174,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/sites/{id}/domains", s.auth(s.domainsExt("domains.list")))
 	mux.Handle("POST /api/v1/sites/{id}/domains", s.auth(s.sessionOnly(s.adminOnly(s.domainsExt("domains.add")))))
 	mux.Handle("DELETE /api/v1/sites/{id}/domains", s.auth(s.sessionOnly(s.adminOnly(s.domainsExt("domains.del")))))
+	mux.Handle("POST /api/v1/sites/{id}/suspend", s.auth(s.adminOrToken(s.siteSuspend)))
+	mux.Handle("POST /api/v1/sites/{id}/resume", s.auth(s.adminOrToken(s.siteResume)))
 	mux.Handle("GET /api/v1/sites/{id}/logs/site", s.auth(http.HandlerFunc(s.siteLogsExt)))
 	mux.Handle("GET /api/v1/adminer", s.auth(s.sessionOnly(s.adminOnly(s.adminerStatus))))
 	mux.Handle("POST /api/v1/adminer", s.auth(s.sessionOnly(s.adminOnly(s.adminerEnable))))
@@ -162,6 +190,18 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/users", s.auth(s.sessionOnly(http.HandlerFunc(s.createUser))))
 	mux.Handle("PUT /api/v1/users/{uid}/sites", s.auth(s.sessionOnly(http.HandlerFunc(s.setUserSites))))
 	mux.Handle("DELETE /api/v1/users/{uid}", s.auth(s.sessionOnly(http.HandlerFunc(s.deleteUser))))
+	mux.Handle("PATCH /api/v1/users/{uid}", s.auth(s.sessionOnly(s.adminOnly(s.updateUser))))
+	mux.Handle("POST /api/v1/users/{uid}/suspend", s.auth(s.sessionOnly(s.adminOnly(s.suspendUser))))
+	mux.Handle("POST /api/v1/users/{uid}/resume", s.auth(s.sessionOnly(s.adminOnly(s.resumeUser))))
+	mux.Handle("GET /api/v1/users/{uid}/sessions", s.auth(s.sessionOnly(s.adminOnly(s.userSessions))))
+	mux.Handle("DELETE /api/v1/users/{uid}/sessions", s.auth(s.sessionOnly(s.adminOnly(s.userSessionsRevokeAll))))
+	mux.Handle("DELETE /api/v1/users/{uid}/sessions/{sid}", s.auth(s.sessionOnly(s.adminOnly(s.userSessionRevoke))))
+	mux.Handle("GET /api/v1/users/{uid}/logins", s.auth(s.sessionOnly(s.adminOnly(s.userLogins))))
+	mux.Handle("GET /api/v1/logins", s.auth(s.sessionOnly(s.adminOnly(s.allLogins))))
+	mux.Handle("GET /api/v1/me/sessions", s.auth(s.sessionOnly(http.HandlerFunc(s.mySessions))))
+	mux.Handle("DELETE /api/v1/me/sessions", s.auth(s.sessionOnly(http.HandlerFunc(s.mySessionsRevokeOthers))))
+	mux.Handle("DELETE /api/v1/me/sessions/{sid}", s.auth(s.sessionOnly(http.HandlerFunc(s.mySessionRevoke))))
+	mux.Handle("GET /api/v1/me/logins", s.auth(s.sessionOnly(http.HandlerFunc(s.myLogins))))
 	mux.Handle("GET /api/v1/import/files", s.auth(http.HandlerFunc(s.importList)))
 	mux.Handle("PUT /api/v1/import/files/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.importUpload))))
 	mux.Handle("DELETE /api/v1/import/files/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.importDelete))))
@@ -181,6 +221,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /api/v1/sites/{id}/limits", s.auth(s.sessionOnly(http.HandlerFunc(s.limitsSet))))
 	mux.Handle("GET /api/v1/traffic", s.auth(http.HandlerFunc(s.trafficGet)))
 	mux.Handle("GET /api/v1/services", s.auth(http.HandlerFunc(s.servicesGet)))
+	mux.Handle("POST /api/v1/sites/{id}/ssl/retry", s.auth(s.sessionOnly(s.adminOnly(http.HandlerFunc(s.sslRetry)))))
 	mux.Handle("GET /api/v1/ssl", s.auth(http.HandlerFunc(s.sslList)))
 	mux.Handle("GET /api/v1/updates", s.auth(http.HandlerFunc(s.updList)))
 	mux.Handle("POST /api/v1/updates/check", s.auth(s.sessionOnly(http.HandlerFunc(s.updCheck))))
@@ -194,6 +235,10 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/cache", s.auth(s.sessionOnly(http.HandlerFunc(s.cacheEnable))))
 	mux.Handle("DELETE /api/v1/sites/{id}/cache", s.auth(s.sessionOnly(http.HandlerFunc(s.cacheDisable))))
 	mux.Handle("POST /api/v1/sites/{id}/cache/flush", s.auth(s.sessionOnly(http.HandlerFunc(s.cacheFlush))))
+	mux.Handle("GET /api/v1/sites/{id}/db/extra", s.auth(http.HandlerFunc(s.extraDBList)))
+	mux.Handle("POST /api/v1/sites/{id}/db/extra", s.auth(s.sessionOnly(http.HandlerFunc(s.extraDBCreate))))
+	mux.Handle("POST /api/v1/sites/{id}/db/extra/{name}/password", s.auth(s.sessionOnly(http.HandlerFunc(s.extraDBReset))))
+	mux.Handle("DELETE /api/v1/sites/{id}/db/extra/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.extraDBDelete))))
 	mux.Handle("GET /api/v1/sites/{id}/sftp", s.auth(http.HandlerFunc(s.sftpStatus)))
 	mux.Handle("POST /api/v1/sites/{id}/sftp", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpEnable))))
 	mux.Handle("DELETE /api/v1/sites/{id}/sftp", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpDisable))))
@@ -309,6 +354,11 @@ func (s *Server) auth(next http.Handler) http.Handler {
 				writeErr(w, 401, "token geçersiz")
 				return
 			}
+			// Süre ve IP denetimi kapsam denetiminden önce: reddedilen istek hiçbir ayrıntıyı (403/404 farkı) sızdırmaz.
+			if code, msg := s.tokenGate(r, t, ip); code != 0 {
+				writeErr(w, code, msg)
+				return
+			}
 			if t.Scope == "read" && !readOnlyOK(r) {
 				writeErr(w, 403, "bu token salt okunur")
 				return
@@ -317,8 +367,24 @@ func (s *Server) auth(next http.Handler) http.Handler {
 				writeErr(w, 403, "bu token bu kaynak veya işlem için yetkili değil")
 				return
 			}
+			if t.SiteScoped && !siteScopeAllows(t.Sites, r) {
+				writeErr(w, 403, "bu token bu siteye veya uca erişemez")
+				return
+			}
+			s.st.TouchToken(t.ID)
 			u := &store.User{Username: "token:" + t.Name, Role: t.Scope}
 			ctx := context.WithValue(r.Context(), ctxKey{}, u)
+			if t.SiteScoped {
+				set := map[int64]bool{}
+				for _, id := range t.Sites {
+					set[id] = true
+				}
+				u.Sites = t.Sites
+				if u.Sites == nil {
+					u.Sites = []int64{}
+				}
+				ctx = context.WithValue(ctx, tokenSitesKey{}, set)
+			}
 			next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, scopeKey{}, "token")))
 			return
 		}
@@ -360,9 +426,36 @@ func (s *Server) sessionOnly(next http.Handler) http.Handler {
 
 func userOf(r *http.Request) *store.User { return r.Context().Value(ctxKey{}).(*store.User) }
 
-func (s *Server) startSession(w http.ResponseWriter, u *store.User) error {
+// audit: isteği yapan kullanıcı/token adına, istemci IP'siyle denetim kaydı yazar.
+func (s *Server) audit(r *http.Request, action, detail string) {
+	s.st.AuditIP(userOf(r).Username, action, detail, s.clientIP(r))
+}
+
+// auditAs: eylemi yapan kimlik istek bağlamından farklıysa (giriş, kurulum, geçiş sonu) açıkça belirtilir.
+func (s *Server) auditAs(r *http.Request, actor, action, detail string) {
+	s.st.AuditIP(actor, action, detail, s.clientIP(r))
+}
+
+// uaOf: oturum ve giriş kaydı için tarayıcı bilgisi (denetim amaçlı; kırpılır, denetim karakterleri atılır).
+func uaOf(r *http.Request) string { return clip(r.UserAgent(), 200) }
+
+// clip: kontrol karakterlerini boşluğa çevirip en çok n karakter bırakır (günlüğe yazılan kullanıcı girdisi için).
+func clip(v string, n int) string {
+	v = strings.Map(func(c rune) rune {
+		if c < 32 || c == 127 {
+			return ' '
+		}
+		return c
+	}, v)
+	if r := []rune(v); len(r) > n {
+		v = string(r[:n])
+	}
+	return strings.TrimSpace(v)
+}
+
+func (s *Server) startSession(w http.ResponseWriter, r *http.Request, u *store.User) error {
 	tok := newToken()
-	if err := s.st.CreateSession(hashToken(tok), u.ID, sessionTTL); err != nil {
+	if err := s.st.CreateSessionMeta(hashToken(tok), u.ID, sessionTTL, s.clientIP(r), uaOf(r)); err != nil {
 		return err
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", HttpOnly: true,
@@ -410,8 +503,9 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "kullanıcı oluşturulamadı")
 		return
 	}
-	s.st.Audit(u.Username, "setup", "ilk yönetici oluşturuldu")
-	if err := s.startSession(w, u); err != nil {
+	s.auditAs(r, u.Username, "setup", "ilk yönetici oluşturuldu")
+	s.st.RecordLogin(u.ID, u.Username, s.clientIP(r), uaOf(r), "", true)
+	if err := s.startSession(w, r, u); err != nil {
 		writeErr(w, 500, "oturum açılamadı")
 		return
 	}
@@ -432,10 +526,27 @@ func (s *Server) rateLimited(ip string) bool {
 	return len(kept) >= 10
 }
 
+// loginFailAlert: aynı IP'den 10 dakikada bu kadar başarısız deneme olunca bir kez bildirilir.
+const loginFailAlert = 5
+
 func (s *Server) recordFail(ip string) {
 	s.mu.Lock()
-	s.fails[ip] = append(s.fails[ip], time.Now())
+	now := time.Now()
+	cut := now.Add(-10 * time.Minute)
+	kept := s.fails[ip][:0]
+	for _, t := range s.fails[ip] {
+		if t.After(cut) {
+			kept = append(kept, t)
+		}
+	}
+	s.fails[ip] = append(kept, now)
+	n := len(s.fails[ip])
 	s.mu.Unlock()
+	if n == loginFailAlert {
+		s.emit(Event{Kind: "login_failed", Level: "warn",
+			Title: fmt.Sprintf("Çok sayıda başarısız giriş denemesi: %s", clip(ip, 45)),
+			Body:  fmt.Sprintf("Son 10 dakikada %d başarısız giriş ya da geçersiz token denemesi. %d denemede bu adres geçici olarak engellenir.", n, 10)})
+	}
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -449,6 +560,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "geçersiz istek")
 		return
 	}
+	typed := clip(strings.TrimSpace(c.Username), 64)
+	ua := uaOf(r)
 	u, err := s.st.UserByName(strings.TrimSpace(c.Username))
 	hash := string(dummyHash) // equalize timing when the user does not exist
 	if err == nil {
@@ -456,7 +569,19 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(c.Password)) != nil || err != nil {
 		s.recordFail(ip)
+		if err != nil {
+			s.st.RecordLogin(0, typed, ip, ua, "unknown_user", false)
+		} else {
+			s.st.RecordLogin(u.ID, u.Username, ip, ua, "bad_password", false)
+		}
 		writeErr(w, 401, "kullanıcı adı veya parola hatalı")
+		return
+	}
+	// Askıdaki hesap: parola doğruysa nedeni söylenir (parolayı bilmeyen hesabın varlığını öğrenemez).
+	if u.Disabled {
+		s.st.RecordLogin(u.ID, u.Username, ip, ua, "disabled", false)
+		s.auditAs(r, u.Username, "login.failed", "hesap askıda: "+ip)
+		writeJSON(w, 403, map[string]any{"error": "hesabınız askıya alınmış; yöneticinizle görüşün", "disabled": true})
 		return
 	}
 	if u.TOTPEnabled {
@@ -466,15 +591,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		}
 		if !s.checkSecondFactor(u, c.Code) {
 			s.recordFail(ip)
+			s.st.RecordLogin(u.ID, u.Username, ip, ua, "bad_code", false)
 			writeErr(w, 401, "doğrulama kodu hatalı")
 			return
 		}
 	}
-	if err := s.startSession(w, u); err != nil {
+	if err := s.startSession(w, r, u); err != nil {
 		writeErr(w, 500, "oturum açılamadı")
 		return
 	}
-	s.st.Audit(u.Username, "login", ip)
+	s.st.RecordLogin(u.ID, u.Username, ip, ua, "", true)
+	s.auditAs(r, u.Username, "login", ip)
 	writeJSON(w, 200, u)
 }
 
@@ -511,13 +638,9 @@ func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
 		for _, id := range own {
 			set[id] = true
 		}
-		kept := l[:0:0]
-		for _, x := range l {
-			if set[x.ID] {
-				kept = append(kept, x)
-			}
-		}
-		l = kept
+		l = filterSites(l, set)
+	} else if set, ok := r.Context().Value(tokenSitesKey{}).(map[int64]bool); ok {
+		l = filterSites(l, set) // site kısıtlı token yalnızca izinli siteleri görür
 	}
 	writeJSON(w, 200, l)
 }
@@ -620,7 +743,7 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "site kaydedilemedi")
 		return
 	}
-	s.st.Audit(userOf(r).Username, "site.create", domain+" ("+req.Kind+")")
+	s.audit(r, "site.create", domain+" ("+req.Kind+")")
 	writeJSON(w, 201, map[string]any{"site": site, "steps": steps, "credentials": res.Credentials})
 }
 
@@ -643,17 +766,27 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.DeleteSite(id)
-	s.st.Audit(userOf(r).Username, "site.delete", site.Domain)
+	s.audit(r, "site.delete", site.Domain)
 	writeJSON(w, 200, map[string]string{"status": "deleted"})
 }
 
-func (s *Server) listAudit(w http.ResponseWriter, r *http.Request) {
-	l, err := s.st.ListAudit(100)
-	if err != nil {
-		writeErr(w, 500, "hata")
-		return
+// mentionsDomain: alan adı yalnızca tam sözcük olarak geçiyorsa true (önünde/ardında alan adı karakteri yok).
+func mentionsDomain(text, dom string) bool {
+	text = strings.ToLower(text)
+	isDom := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' }
+	for i := 0; ; {
+		j := strings.Index(text[i:], dom)
+		if j < 0 {
+			return false
+		}
+		a, b := i+j, i+j+len(dom)
+		okL := a == 0 || !(isDom(text[a-1]) || text[a-1] == '.')
+		okR := b == len(text) || !(isDom(text[b]) || (text[b] == '.' && b+1 < len(text) && isDom(text[b+1])))
+		if okL && okR {
+			return true
+		}
+		i = a + 1
 	}
-	writeJSON(w, 200, l)
 }
 
 type deployReq struct {
@@ -686,6 +819,10 @@ func (s *Server) deploySite(w http.ResponseWriter, r *http.Request) {
 	if site == nil {
 		return
 	}
+	if site.Status == "suspended" {
+		writeErr(w, 400, "site askıda; önce geri açın")
+		return
+	}
 	var body deployReq
 	if r.ContentLength != 0 {
 		if err := decode(r, &body); err != nil {
@@ -702,11 +839,11 @@ func (s *Server) deploySite(w http.ResponseWriter, r *http.Request) {
 	res, err := s.prov.Deploy(sites.Request{Domain: site.Domain, Kind: site.Kind, Port: site.Port,
 		RepoURL: site.RepoURL, Branch: site.Branch, Env: body.Env})
 	if err != nil {
-		s.st.Audit(userOf(r).Username, "site.deploy.failed", site.Domain)
+		s.audit(r, "site.deploy.failed", site.Domain)
 		writeErr(w, 500, "yayın başarısız: "+err.Error())
 		return
 	}
-	s.st.Audit(userOf(r).Username, "site.deploy", site.Domain)
+	s.audit(r, "site.deploy", site.Domain)
 	writeJSON(w, 200, map[string]any{"steps": res.Steps})
 }
 

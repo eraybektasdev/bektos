@@ -40,6 +40,9 @@ func (l *Linux) WPUpdate(domain, target, slug string) (res sites.Result, err err
 	if k, e := l.siteKind(ctx, home); e != nil || k != "wordpress" {
 		return res, fmt.Errorf("bu bir WordPress sitesi değil")
 	}
+	if err = l.guardSuspended(ctx, domain); err != nil {
+		return res, err
+	}
 	add := func(m string) { res.Steps = append(res.Steps, m) }
 	wp := func(skip bool, args ...string) (string, error) {
 		a := []string{"-u", id, "--", "wp", "--path=" + public}

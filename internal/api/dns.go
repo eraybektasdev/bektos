@@ -28,7 +28,11 @@ func (s *Server) cf() *cloudflare.Client {
 }
 
 func dnsCtx(r *http.Request) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(r.Context(), 20*time.Second)
+	return dnsCtxFor(r, 20*time.Second)
+}
+
+func dnsCtxFor(r *http.Request, d time.Duration) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(r.Context(), d)
 }
 
 func (s *Server) dnsStatus(w http.ResponseWriter, r *http.Request) {
@@ -75,13 +79,13 @@ func (s *Server) dnsSet(w http.ResponseWriter, r *http.Request) {
 	if b.ServerIP != "" {
 		_ = s.st.SetSetting(dnsIPKey, b.ServerIP)
 	}
-	s.st.Audit(userOf(r).Username, "dns.set", "")
+	s.audit(r, "dns.set", "")
 	s.dnsStatus(w, r)
 }
 
 func (s *Server) dnsClear(w http.ResponseWriter, r *http.Request) {
 	_ = s.st.DeleteSetting(dnsTokenKey)
-	s.st.Audit(userOf(r).Username, "dns.clear", "")
+	s.audit(r, "dns.clear", "")
 	s.dnsStatus(w, r)
 }
 
@@ -146,7 +150,7 @@ func (s *Server) dnsAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	s.st.Audit(userOf(r).Username, "dns.add", rec.Type+" "+rec.Name)
+	s.audit(r, "dns.add", rec.Type+" "+rec.Name)
 	writeJSON(w, 200, out)
 }
 
@@ -162,7 +166,7 @@ func (s *Server) dnsDelete(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	s.st.Audit(userOf(r).Username, "dns.delete", r.PathValue("id"))
+	s.audit(r, "dns.delete", r.PathValue("id"))
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
@@ -234,6 +238,6 @@ func (s *Server) dnsPoint(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.st.Audit(userOf(r).Username, "dns.point", dom+" → "+ip)
+	s.audit(r, "dns.point", dom+" → "+ip)
 	writeJSON(w, 200, map[string]any{"steps": steps})
 }

@@ -51,6 +51,11 @@ func (l *Linux) Push(src, dst, what string) (res sites.Result, err error) {
 			return res, fmt.Errorf("her iki site de WordPress olmalı")
 		}
 	}
+	for _, d := range []string{src, dst} {
+		if err = l.guardSuspended(ctx, d); err != nil {
+			return res, err
+		}
+	}
 	prefix := func(pub string) string {
 		if out, e := l.H.Run(ctx, "", "cat", "--", pub+"/wp-config.php"); e == nil {
 			if m := tablePrefixRe.FindStringSubmatch(out); m != nil {

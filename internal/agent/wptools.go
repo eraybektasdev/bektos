@@ -29,6 +29,9 @@ func (l *Linux) extWP(op sites.ExtOp) (sites.ExtResult, error) {
 	if k, e := l.siteKind(ctx, home); e != nil || k != "wordpress" {
 		return sites.ExtResult{}, fmt.Errorf("bu işlem yalnızca WordPress siteleri için")
 	}
+	if err := l.guardSuspended(ctx, domain); err != nil {
+		return sites.ExtResult{}, err
+	}
 	id, public := ident(domain), home+"/public"
 	wp := func(args ...string) (string, error) {
 		a := append([]string{"-u", id, "--", "wp", "--path=" + public, "--skip-plugins", "--skip-themes"}, args...)

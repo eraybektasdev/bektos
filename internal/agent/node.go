@@ -117,6 +117,9 @@ func (l *Linux) Deploy(req sites.Request) (res sites.Result, err error) {
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
+	if err = l.guardSuspended(ctx, domain); err != nil {
+		return res, err
+	}
 	if req.Env != nil {
 		if err = l.writeEnv(ctx, id, home, req.Port, req.Env); err != nil {
 			return res, err

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strconv"
@@ -41,7 +42,7 @@ func (s *Server) vulnSetKey(w http.ResponseWriter, r *http.Request) {
 	b.Key = strings.TrimSpace(b.Key)
 	if b.Key == "" {
 		_ = s.st.DeleteSetting(keySetting)
-		s.st.Audit(userOf(r).Username, "vuln.key.remove", "")
+		s.audit(r, "vuln.key.remove", "")
 		writeJSON(w, 200, map[string]string{"status": "removed"})
 		return
 	}
@@ -53,7 +54,7 @@ func (s *Server) vulnSetKey(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "kaydedilemedi")
 		return
 	}
-	s.st.Audit(userOf(r).Username, "vuln.key.set", "")
+	s.audit(r, "vuln.key.set", "")
 	writeJSON(w, 200, map[string]string{"status": "saved"})
 }
 
@@ -86,7 +87,7 @@ func (s *Server) vulnUpdate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "güncelleme zaten sürüyor")
 		return
 	}
-	s.st.Audit(userOf(r).Username, "vuln.update.start", b.Source)
+	s.audit(r, "vuln.update.start", b.Source)
 	writeJSON(w, 202, map[string]string{"status": "started"})
 }
 
@@ -206,7 +207,8 @@ func (s *Server) scanSite(w http.ResponseWriter, r *http.Request) {
 	rep := scan.Build(site.Domain, info, s.Vuln.Get(), time.Now())
 	b, _ := json.Marshal(rep)
 	_ = s.st.SaveScan(site.ID, string(b))
-	s.st.Audit(userOf(r).Username, "site.scan", site.Domain)
+	s.audit(r, "site.scan", site.Domain)
+	s.notifyScan(site.Domain, rep)
 	writeJSON(w, 200, rep)
 }
 
@@ -222,4 +224,28 @@ func (s *Server) lastScan(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(b))
+}
+
+// notifyScan: taramada orta ve üstü bulgu varsa "security_scan" olayı üretir. Aynı site ve aynı bulgu sayısı için 24 saatte bir.
+func (s *Server) notifyScan(domain string, rep scan.Report) {
+	var crit, med int
+	for _, f := range rep.Findings {
+		switch f.Severity {
+		case "critical", "high":
+			crit++
+		case "medium":
+			med++
+		}
+	}
+	if crit+med == 0 {
+		return
+	}
+	lvl := "warn"
+	if crit > 0 {
+		lvl = "crit"
+	}
+	s.emit(Event{Kind: "security_scan", Level: lvl, Site: domain,
+		Title:  fmt.Sprintf("Güvenlik taraması: %s sitesinde %d bulgu", domain, crit+med),
+		Body:   fmt.Sprintf("%d kritik/yüksek, %d orta önemde bulgu; güvenlik puanı %d/100. Siteler > Güvenlik'ten ayrıntıya bakın.", crit, med, rep.Score),
+		Dedupe: fmt.Sprintf("scan:%s:%d:%d", domain, crit, med), DedupeFor: 24 * time.Hour})
 }

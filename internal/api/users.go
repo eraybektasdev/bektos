@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -23,16 +24,23 @@ var ownAccountPaths = map[string]bool{
 // roleAllows is the single gate for browser sessions; handlers behind it can assume the caller may act on
 // the site named in the path.
 func (s *Server) roleAllows(u *store.User, r *http.Request) bool {
-	if u.Role == "admin" || ownAccountPaths[r.URL.Path] {
+	if u.Role == "admin" || ownAccountPaths[r.URL.Path] || strings.HasPrefix(r.URL.Path, "/api/v1/me/") {
 		return true
 	}
 	switch u.Role {
 	case "viewer":
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/notifications/read" {
+			return true // izleyici yalnızca kendi okundu durumunu değiştirir
+		}
 		return (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasSuffix(r.URL.Path, "/files/content") &&
-			!strings.HasPrefix(r.URL.Path, "/api/v1/users") && !strings.HasPrefix(r.URL.Path, "/api/v1/tokens")
+			!strings.HasPrefix(r.URL.Path, "/api/v1/users") && !strings.HasPrefix(r.URL.Path, "/api/v1/tokens") &&
+			!strings.HasPrefix(r.URL.Path, "/api/v1/logins")
 	case "client":
 		if r.URL.Path == "/api/v1/sites" && r.Method == http.MethodGet {
 			return true // the handler filters the list
+		}
+		if r.URL.Path == "/api/v1/ssl" && r.Method == http.MethodGet {
+			return true // sslList yalnızca müşterinin kendi sitelerini döndürür
 		}
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || !strings.HasPrefix(r.URL.Path, "/api/v1/sites/") {
@@ -40,15 +48,12 @@ func (s *Server) roleAllows(u *store.User, r *http.Request) bool {
 		}
 		p := r.URL.Path
 		if r.Method == http.MethodDelete && p == "/api/v1/sites/"+r.PathValue("id") ||
-			strings.HasSuffix(p, "/clone") || strings.HasSuffix(p, "/push") {
+			strings.HasSuffix(p, "/clone") || strings.HasSuffix(p, "/push") ||
+			strings.HasSuffix(p, "/suspend") || strings.HasSuffix(p, "/resume") {
 			return false // creating or removing sites is the host's decision
 		}
 		own, _ := s.st.UserSites(u.ID)
-		for _, x := range own {
-			if x == id {
-				return true
-			}
-		}
+		return containsID(own, id)
 	}
 	return false
 }
@@ -74,6 +79,7 @@ type newUserReq struct {
 	Password string  `json:"password"`
 	Role     string  `json:"role"`
 	Sites    []int64 `json:"sites"`
+	Email    string  `json:"email"`
 }
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
@@ -95,9 +101,20 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "rol admin, viewer veya client olmalı")
 		return
 	}
+	email, err := cleanEmail(b.Email)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	if _, err := s.st.UserByName(b.Username); err == nil {
 		writeErr(w, 409, "bu kullanıcı adı zaten var")
 		return
+	}
+	if email != "" {
+		if _, err := s.st.UserIDByEmail(email); err == nil {
+			writeErr(w, 409, "bu e-posta başka bir hesapta kayıtlı")
+			return
+		}
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(b.Password), bcrypt.DefaultCost)
 	if err != nil {
@@ -109,11 +126,23 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "kullanıcı oluşturulamadı")
 		return
 	}
+	if email != "" {
+		if err := s.st.SetUserEmail(u.ID, email); err != nil {
+			_ = s.st.DeleteUser(u.ID) // yarım hesap bırakma
+			if errors.Is(err, store.ErrEmailTaken) {
+				writeErr(w, 409, "bu e-posta başka bir hesapta kayıtlı")
+				return
+			}
+			writeErr(w, 500, "kullanıcı oluşturulamadı")
+			return
+		}
+		u.Email = email
+	}
 	if b.Role == "client" {
 		_ = s.st.SetUserSites(u.ID, b.Sites)
 		u.Sites, _ = s.st.UserSites(u.ID)
 	}
-	s.st.Audit(userOf(r).Username, "user.create", b.Username+" "+b.Role)
+	s.audit(r, "user.create", b.Username+" "+b.Role)
 	writeJSON(w, 201, u)
 }
 
@@ -155,7 +184,7 @@ func (s *Server) setUserSites(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "kaydedilemedi")
 		return
 	}
-	s.st.Audit(userOf(r).Username, "user.sites", u.Username)
+	s.audit(r, "user.sites", u.Username)
 	s.applyPackage(id, pkg)
 	u.Sites, _ = s.st.UserSites(id)
 	writeJSON(w, 200, u)
@@ -176,8 +205,10 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "kendi hesabınızı silemezsiniz")
 		return
 	}
-	if u.Role == "admin" {
-		if n, _ := s.st.CountRole("admin"); n <= 1 {
+	s.userMu.Lock()
+	defer s.userMu.Unlock()
+	if u.Role == "admin" && !u.Disabled {
+		if n, _ := s.st.CountActiveRoleExcept("admin", u.ID); n < 1 {
 			writeErr(w, 400, "son yönetici silinemez")
 			return
 		}
@@ -186,6 +217,6 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "silinemedi")
 		return
 	}
-	s.st.Audit(me.Username, "user.delete", u.Username)
+	s.audit(r, "user.delete", u.Username)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }

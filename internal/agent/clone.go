@@ -46,6 +46,9 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 	if k, e := l.siteKind(ctx, shome); e != nil || k != "wordpress" {
 		return res, fmt.Errorf("kaynak bir WordPress sitesi değil")
 	}
+	if l.isSuspended(ctx, src) { // kopyalama wp-cli (PHP) kullanır; askıdaki kaynak önce geri açılmalı
+		return res, errSuspended
+	}
 	if _, e := l.H.Run(ctx, "", "test", "-e", dhome); e == nil {
 		return res, fmt.Errorf("hedef alan adı için sunucuda zaten bir klasör var")
 	}

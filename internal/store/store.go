@@ -25,6 +25,13 @@ type User struct {
 	Sites        []int64 `json:"sites,omitempty"` // client users: the site ids they manage
 	PackageID    int64   `json:"package_id,omitempty"`
 	Impersonated bool    `json:"impersonating,omitempty"` // an admin is signed in as this user
+	Email        string  `json:"email,omitempty"`
+	// Disabled: hesap askıda; giriş yapamaz, oturumları kapatılmıştır. Veri ve site atamaları korunur.
+	Disabled       bool       `json:"disabled,omitempty"`
+	DisabledReason string     `json:"disabled_reason,omitempty"`
+	DisabledAt     *time.Time `json:"disabled_at,omitempty"`
+	LastLogin      *time.Time `json:"last_login,omitempty"`
+	Sessions       int        `json:"sessions,omitempty"` // açık (süresi dolmamış) oturum sayısı; yalnızca kullanıcı listesinde
 }
 
 type Site struct {
@@ -43,6 +50,7 @@ type AuditEntry struct {
 	Actor  string    `json:"actor"`
 	Action string    `json:"action"`
 	Detail string    `json:"detail"`
+	IP     string    `json:"ip,omitempty"`
 	At     time.Time `json:"at"`
 }
 
@@ -67,6 +75,10 @@ CREATE TABLE IF NOT EXISTS site_users(
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
   PRIMARY KEY(user_id, site_id));
+CREATE TABLE IF NOT EXISTS token_sites(
+  token_id INTEGER NOT NULL REFERENCES tokens(id) ON DELETE CASCADE,
+  site_id INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  PRIMARY KEY(token_id, site_id));
 CREATE TABLE IF NOT EXISTS sessions(
   token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   expires_at INTEGER NOT NULL);
@@ -100,7 +112,44 @@ CREATE TABLE IF NOT EXISTS packages(
 	if _, err := s.db.Exec("ALTER TABLE users ADD COLUMN package_id INTEGER NOT NULL DEFAULT 0"); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return err
 	}
+	if _, err := s.db.Exec("ALTER TABLE audit ADD COLUMN ip TEXT NOT NULL DEFAULT ''"); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS audit_at ON audit(at); CREATE INDEX IF NOT EXISTS audit_actor ON audit(actor)`); err != nil {
+		return err
+	}
 	if _, err := s.db.Exec("ALTER TABLE tokens ADD COLUMN perms TEXT NOT NULL DEFAULT ''"); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+	// site_scoped: token tek siteye (veya listeye) kısıtlı; boş liste kısıtsız demek değildir.
+	if _, err := s.db.Exec("ALTER TABLE tokens ADD COLUMN site_scoped INTEGER NOT NULL DEFAULT 0"); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+		return err
+	}
+	// Token erişim sınırları: son kullanma (unix sn, 0 = süresiz) ve IP kısıtı (normalize CIDR listesi, JSON; boş = kısıtsız).
+	for _, col := range []string{"expires_at INTEGER NOT NULL DEFAULT 0", "allowed_ips TEXT NOT NULL DEFAULT ''"} {
+		if _, err := s.db.Exec("ALTER TABLE tokens ADD COLUMN " + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	// Kullanıcı yönetimi: e-posta, askıya alma, son giriş; oturum ve giriş geçmişi ayrıntıları.
+	for _, col := range []string{"email TEXT NOT NULL DEFAULT ''", "disabled INTEGER NOT NULL DEFAULT 0", "disabled_reason TEXT NOT NULL DEFAULT ''",
+		"disabled_at INTEGER NOT NULL DEFAULT 0", "last_login INTEGER NOT NULL DEFAULT 0"} {
+		if _, err := s.db.Exec("ALTER TABLE users ADD COLUMN " + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	for _, col := range []string{"created_at INTEGER NOT NULL DEFAULT 0", "ip TEXT NOT NULL DEFAULT ''", "ua TEXT NOT NULL DEFAULT ''"} {
+		if _, err := s.db.Exec("ALTER TABLE sessions ADD COLUMN " + col); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			return err
+		}
+	}
+	if _, err := s.db.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(lower(email)) WHERE email<>'';
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+CREATE TABLE IF NOT EXISTS logins(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL DEFAULT 0, username TEXT NOT NULL, at INTEGER NOT NULL,
+  ip TEXT NOT NULL DEFAULT '', ok INTEGER NOT NULL, reason TEXT NOT NULL DEFAULT '', ua TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS logins_user ON logins(user_id, id);
+CREATE INDEX IF NOT EXISTS logins_at ON logins(at)`); err != nil {
 		return err
 	}
 	for _, col := range []string{"port INTEGER NOT NULL DEFAULT 0", "repo_url TEXT NOT NULL DEFAULT ''", "branch TEXT NOT NULL DEFAULT ''"} {
@@ -108,7 +157,7 @@ CREATE TABLE IF NOT EXISTS packages(
 			return err
 		}
 	}
-	return nil
+	return s.migrateNotifications()
 }
 
 // NextPort returns the lowest free loopback port in [min,max].
@@ -159,10 +208,29 @@ func (s *Store) CreateUser(username, hash, role string) (*User, error) {
 	return &User{ID: id, Username: username, Role: role}, nil
 }
 
+// userCols / scanUser: kullanıcı satırının tek okunuş biçimi (tüm sorgular aynı sütunları ister).
+const userCols = `id,username,password_hash,role,totp_enabled,email,disabled,disabled_reason,disabled_at,last_login`
+
+func scanUser(sc interface{ Scan(...any) error }, u *User) error {
+	var dis, dat, ll int64
+	if err := sc.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.TOTPEnabled, &u.Email, &dis, &u.DisabledReason, &dat, &ll); err != nil {
+		return err
+	}
+	u.Disabled = dis != 0
+	if u.Disabled && dat > 0 {
+		t := time.Unix(dat, 0)
+		u.DisabledAt = &t
+	}
+	if ll > 0 {
+		t := time.Unix(ll, 0)
+		u.LastLogin = &t
+	}
+	return nil
+}
+
 func (s *Store) UserByName(name string) (*User, error) {
 	u := &User{}
-	err := s.db.QueryRow(`SELECT id,username,password_hash,role,totp_enabled FROM users WHERE username=?`, name).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.TOTPEnabled)
+	err := scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE username=?`, name), u)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -170,15 +238,24 @@ func (s *Store) UserByName(name string) (*User, error) {
 }
 
 func (s *Store) CreateSession(tokenHash string, userID int64, ttl time.Duration) error {
-	_, err := s.db.Exec(`INSERT INTO sessions VALUES(?,?,?)`, tokenHash, userID, time.Now().Add(ttl).Unix())
+	return s.CreateSessionMeta(tokenHash, userID, ttl, "", "")
+}
+
+// CreateSessionMeta: oturumu açıldığı adres ve tarayıcı bilgisiyle kaydeder (aktif oturum listesi için).
+// Süresi dolmuş oturumlar burada temizlenir.
+func (s *Store) CreateSessionMeta(tokenHash string, userID int64, ttl time.Duration, ip, ua string) error {
+	now := time.Now().Unix()
+	_, _ = s.db.Exec(`DELETE FROM sessions WHERE expires_at<=?`, now)
+	_, err := s.db.Exec(`INSERT INTO sessions(token_hash,user_id,expires_at,created_at,ip,ua) VALUES(?,?,?,?,?,?)`,
+		tokenHash, userID, now+int64(ttl.Seconds()), now, ip, ua)
 	return err
 }
 
+// UserBySession: geçerli oturumun sahibi. Askıdaki hesabın oturumu geçersizdir.
 func (s *Store) UserBySession(tokenHash string) (*User, error) {
 	u := &User{}
-	err := s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.totp_enabled FROM sessions s
-JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHash, time.Now().Unix()).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.TOTPEnabled)
+	err := scanUser(s.db.QueryRow(`SELECT u.id,u.username,u.password_hash,u.role,u.totp_enabled,u.email,u.disabled,u.disabled_reason,u.disabled_at,u.last_login FROM sessions s
+JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>? AND u.disabled=0`, tokenHash, time.Now().Unix()), u)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -188,7 +265,7 @@ JOIN users u ON u.id=s.user_id WHERE s.token_hash=? AND s.expires_at>?`, tokenHa
 // ---- users with roles ----
 
 func (s *Store) ListUsers() ([]User, error) {
-	rows, err := s.db.Query(`SELECT id,username,role,totp_enabled FROM users ORDER BY id`)
+	rows, err := s.db.Query(`SELECT ` + userCols + ` FROM users ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -196,18 +273,26 @@ func (s *Store) ListUsers() ([]User, error) {
 	out := []User{}
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.TOTPEnabled); err != nil {
+		if err := scanUser(rows, &u); err != nil {
 			return nil, err
 		}
+		u.PasswordHash = "" // listelerde hiçbir zaman taşınmaz
 		out = append(out, u)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	cnt, _ := s.SessionCounts()
+	for i := range out {
+		out[i].Sessions = cnt[out[i].ID]
+	}
+	return out, nil
 }
 
 func (s *Store) UserByID(id int64) (*User, error) {
 	u := &User{}
-	err := s.db.QueryRow(`SELECT id,username,password_hash,role,totp_enabled FROM users WHERE id=?`, id).
-		Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.TOTPEnabled)
+	err := scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE id=?`, id), u)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -216,6 +301,13 @@ func (s *Store) UserByID(id int64) (*User, error) {
 
 func (s *Store) CountRole(role string) (n int, err error) {
 	err = s.db.QueryRow(`SELECT COUNT(*) FROM users WHERE role=?`, role).Scan(&n)
+	return
+}
+
+// CountActiveRoleExcept: askıda olmayan, verilen roldeki kullanıcı sayısı (exceptID hariç).
+// "Son yöneticiyi düşürme" korumasının temeli: askıdaki yönetici giriş yapamadığı için sayılmaz.
+func (s *Store) CountActiveRoleExcept(role string, exceptID int64) (n int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*) FROM users WHERE role=? AND disabled=0 AND id<>?`, role, exceptID).Scan(&n)
 	return
 }
 
@@ -393,27 +485,149 @@ func (s *Store) DeleteSite(id int64) error {
 
 // ---- audit ----
 
-func (s *Store) Audit(actor, action, detail string) {
-	_, _ = s.db.Exec(`INSERT INTO audit(actor,action,detail,at) VALUES(?,?,?,?)`, actor, action, detail, time.Now().Unix())
+func (s *Store) Audit(actor, action, detail string) { s.AuditIP(actor, action, detail, "") }
+
+// AuditIP: işlemi isteği yapan istemci adresiyle (boş olabilir: zamanlayıcı/izleme gibi arka plan işleri) kaydeder.
+func (s *Store) AuditIP(actor, action, detail, ip string) {
+	_, _ = s.db.Exec(`INSERT INTO audit(actor,action,detail,ip,at) VALUES(?,?,?,?,?)`, actor, action, detail, ip, time.Now().Unix())
 }
 
-func (s *Store) ListAudit(limit int) ([]AuditEntry, error) {
-	rows, err := s.db.Query(`SELECT id,actor,action,detail,at FROM audit ORDER BY id DESC LIMIT ?`, limit)
+func (s *Store) ListAudit(limit int) ([]AuditEntry, error) { return s.ListAuditLike("", limit) }
+
+// ListAuditLike: detail/action alanında (büyük/küçük harf duyarsız) alt dizgi geçen en yeni kayıtlar.
+func (s *Store) ListAuditLike(sub string, limit int) ([]AuditEntry, error) {
+	l, _, err := s.QueryAudit(AuditFilter{Sub: sub, Limit: limit})
+	return l, err
+}
+
+// AuditFilter: denetim kaydı sorgusu. Boş alan süzgeç uygulamaz.
+type AuditFilter struct {
+	Q      string // detail/action/actor/ip içinde alt dizgi (büyük/küçük harf duyarsız)
+	Sub    string // yalnızca detail/action içinde alt dizgi (alan adı ön süzgeci)
+	Actor  string // tam eşleşme (büyük/küçük harf duyarsız)
+	Action string // tam eşleşme; sonu "*" ise önek ("site.*")
+	Status string // "ok" | "failed" (işlem adı ".failed" ile bitenler)
+	IP     string // tam eşleşme
+	From   int64  // unix sn (dahil); 0 = sınırsız
+	To     int64  // unix sn (dahil); 0 = sınırsız
+	Asc    bool   // eskiden yeniye
+	Limit  int    // 0 = sınırsız
+	Offset int
+}
+
+func likeEscape(s string) string {
+	return strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(s))
+}
+
+func (f AuditFilter) where() (string, []any) {
+	var cond []string
+	var args []any
+	if f.Q != "" {
+		cond = append(cond, `lower(detail||' '||action||' '||actor||' '||ip) LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+likeEscape(f.Q)+"%")
+	}
+	if f.Sub != "" {
+		cond = append(cond, `lower(detail||' '||action) LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+likeEscape(f.Sub)+"%")
+	}
+	if f.Actor != "" {
+		cond = append(cond, `lower(actor)=?`)
+		args = append(args, strings.ToLower(f.Actor))
+	}
+	if f.Action != "" {
+		if strings.HasSuffix(f.Action, "*") {
+			cond = append(cond, `lower(action) LIKE ? ESCAPE '\'`)
+			args = append(args, likeEscape(strings.TrimSuffix(f.Action, "*"))+"%")
+		} else {
+			cond = append(cond, `lower(action)=?`)
+			args = append(args, strings.ToLower(f.Action))
+		}
+	}
+	switch f.Status {
+	case "failed":
+		cond = append(cond, `action LIKE '%.failed'`)
+	case "ok":
+		cond = append(cond, `action NOT LIKE '%.failed'`)
+	}
+	if f.IP != "" {
+		cond = append(cond, `ip=?`)
+		args = append(args, f.IP)
+	}
+	if f.From > 0 {
+		cond = append(cond, `at>=?`)
+		args = append(args, f.From)
+	}
+	if f.To > 0 {
+		cond = append(cond, `at<=?`)
+		args = append(args, f.To)
+	}
+	if len(cond) == 0 {
+		return "", args
+	}
+	return "WHERE " + strings.Join(cond, " AND ") + " ", args
+}
+
+// QueryAudit: süzgece uyan kayıtlar (sayfalı) ve süzgece uyan toplam kayıt sayısı.
+func (s *Store) QueryAudit(f AuditFilter) ([]AuditEntry, int, error) {
+	w, args := f.where()
+	var total int
+	if err := s.db.QueryRow(`SELECT count(*) FROM audit `+w, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	order := "DESC"
+	if f.Asc {
+		order = "ASC"
+	}
+	q := `SELECT id,actor,action,detail,ip,at FROM audit ` + w + `ORDER BY id ` + order
+	qa := append([]any{}, args...)
+	if f.Limit > 0 {
+		q += ` LIMIT ? OFFSET ?`
+		qa = append(qa, f.Limit, f.Offset)
+	}
+	rows, err := s.db.Query(q, qa...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	out := []AuditEntry{}
 	for rows.Next() {
 		var e AuditEntry
 		var ts int64
-		if err := rows.Scan(&e.ID, &e.Actor, &e.Action, &e.Detail, &ts); err != nil {
-			return nil, err
+		if err := rows.Scan(&e.ID, &e.Actor, &e.Action, &e.Detail, &e.IP, &ts); err != nil {
+			return nil, 0, err
 		}
 		e.At = time.Unix(ts, 0)
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
+}
+
+// AuditFacets: süzgeç seçenekleri için ayrık kullanıcı, işlem ve IP listeleri (en çok 200'er).
+func (s *Store) AuditFacets() (actors, actions, ips []string, err error) {
+	col := func(c string) ([]string, error) {
+		rows, e := s.db.Query(`SELECT DISTINCT ` + c + ` FROM audit WHERE ` + c + ` <> '' ORDER BY ` + c + ` LIMIT 200`)
+		if e != nil {
+			return nil, e
+		}
+		defer rows.Close()
+		out := []string{}
+		for rows.Next() {
+			var v string
+			if e := rows.Scan(&v); e != nil {
+				return nil, e
+			}
+			out = append(out, v)
+		}
+		return out, rows.Err()
+	}
+	if actors, err = col("actor"); err != nil {
+		return
+	}
+	if actions, err = col("action"); err != nil {
+		return
+	}
+	ips, err = col("ip")
+	return
 }
 
 // ---- settings / scans ----
@@ -452,6 +666,33 @@ func (s *Store) LastScan(siteID int64) (string, error) {
 	return r, err
 }
 
+// ScanRow: bir sitenin kayıtlı son tarama raporu (ham JSON) ve kayıt zamanı.
+type ScanRow struct {
+	SiteID int64
+	Report string
+	At     time.Time
+}
+
+// ListScans: kayıtlı son tarama raporları (site başına en fazla bir satır).
+func (s *Store) ListScans() ([]ScanRow, error) {
+	rows, err := s.db.Query(`SELECT site_id,report,at FROM scans ORDER BY site_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ScanRow{}
+	for rows.Next() {
+		var x ScanRow
+		var ts int64
+		if err := rows.Scan(&x.SiteID, &x.Report, &ts); err != nil {
+			return nil, err
+		}
+		x.At = time.Unix(ts, 0)
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
 // ---- API tokens ----
 
 type Token struct {
@@ -461,6 +702,83 @@ type Token struct {
 	Perms    map[string]string `json:"perms,omitempty"` // custom: resource -> none | read | write
 	Created  time.Time         `json:"created_at"`
 	LastUsed time.Time         `json:"last_used,omitempty"`
+	// SiteScoped: yalnızca Sites listesindeki sitelere erişir (liste boşalsa bile kısıtlı kalır).
+	SiteScoped bool    `json:"site_scoped,omitempty"`
+	Sites      []int64 `json:"sites,omitempty"`
+	// Expires: son kullanma anı (nil = süresiz). AllowedIPs: yalnızca bu IP/CIDR'lerden kullanılabilir (boş = kısıtsız).
+	Expires    *time.Time `json:"expires_at,omitempty"`
+	AllowedIPs []string   `json:"allowed_ips,omitempty"`
+	Expired    bool       `json:"expired,omitempty"` // yalnızca liste yanıtında hesaplanır
+}
+
+// Expiry: token'ın son kullanma anı geçti mi.
+func (t *Token) ExpiredAt(now time.Time) bool { return t.Expires != nil && !now.Before(*t.Expires) }
+
+// TokenUpdate: PATCH ile değişecek alanlar (nil = dokunma). ExpiresUnix 0 = süre sınırını kaldır; IPs boş = IP kısıtını kaldır.
+type TokenUpdate struct {
+	ExpiresUnix *int64
+	IPs         *[]string
+	Perms       *map[string]string
+}
+
+// UpdateToken token'ın son kullanma tarihini, IP kısıtını ve (özel token için) izin matrisini tek işlemde günceller.
+func (s *Store) UpdateToken(id int64, u TokenUpdate) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM tokens WHERE id=?`, id).Scan(&n); err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrNotFound
+	}
+	if u.ExpiresUnix != nil {
+		if _, err := tx.Exec(`UPDATE tokens SET expires_at=? WHERE id=?`, *u.ExpiresUnix, id); err != nil {
+			return err
+		}
+	}
+	if u.IPs != nil {
+		raw := ""
+		if len(*u.IPs) > 0 {
+			b, _ := json.Marshal(*u.IPs)
+			raw = string(b)
+		}
+		if _, err := tx.Exec(`UPDATE tokens SET allowed_ips=? WHERE id=?`, raw, id); err != nil {
+			return err
+		}
+	}
+	if u.Perms != nil {
+		b, _ := json.Marshal(*u.Perms)
+		if _, err := tx.Exec(`UPDATE tokens SET perms=? WHERE id=?`, string(b), id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// TouchToken son kullanım zamanını yazar (yalnızca tüm denetimleri geçen istekler için çağrılır).
+func (s *Store) TouchToken(id int64) {
+	_, _ = s.db.Exec(`UPDATE tokens SET last_used=? WHERE id=?`, time.Now().Unix(), id)
+}
+
+func parseIPList(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	var l []string
+	_ = json.Unmarshal([]byte(raw), &l)
+	return l
+}
+
+func (t *Token) setAccess(expires int64, rawIPs string) {
+	if expires > 0 {
+		e := time.Unix(expires, 0)
+		t.Expires = &e
+	}
+	t.AllowedIPs = parseIPList(rawIPs)
 }
 
 func (s *Store) CreateToken(name, hash, scope string) (*Token, error) {
@@ -480,6 +798,45 @@ func (s *Store) SetTokenPerms(id int64, perms map[string]string) error {
 	return err
 }
 
+// SetTokenSites token'ı verilen sitelere kısıtlar (var olmayan id sessizce atlanır; API katmanı önce doğrular).
+func (s *Store) SetTokenSites(id int64, siteIDs []int64) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM token_sites WHERE token_id=?`, id); err != nil {
+		return err
+	}
+	for _, sid := range siteIDs {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO token_sites(token_id,site_id) SELECT ?,id FROM sites WHERE id=?`, id, sid); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE tokens SET site_scoped=1 WHERE id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// TokenSites token'ın izinli site id'lerini döndürür.
+func (s *Store) TokenSites(id int64) ([]int64, error) {
+	rows, err := s.db.Query(`SELECT site_id FROM token_sites WHERE token_id=? ORDER BY site_id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []int64{}
+	for rows.Next() {
+		var x int64
+		if err := rows.Scan(&x); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
 func parsePerms(raw string) map[string]string {
 	if raw == "" {
 		return nil
@@ -490,7 +847,7 @@ func parsePerms(raw string) map[string]string {
 }
 
 func (s *Store) ListTokens() ([]Token, error) {
-	rows, err := s.db.Query(`SELECT id,name,scope,created_at,last_used,perms FROM tokens ORDER BY id DESC`)
+	rows, err := s.db.Query(`SELECT id,name,scope,created_at,last_used,perms,site_scoped,expires_at,allowed_ips FROM tokens ORDER BY id DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -498,19 +855,30 @@ func (s *Store) ListTokens() ([]Token, error) {
 	out := []Token{}
 	for rows.Next() {
 		var t Token
-		var c, l int64
-		var raw string
-		if err := rows.Scan(&t.ID, &t.Name, &t.Scope, &c, &l, &raw); err != nil {
+		var c, l, exp int64
+		var raw, ips string
+		if err := rows.Scan(&t.ID, &t.Name, &t.Scope, &c, &l, &raw, &t.SiteScoped, &exp, &ips); err != nil {
 			return nil, err
 		}
 		t.Perms = parsePerms(raw)
+		t.setAccess(exp, ips)
+		t.Expired = t.ExpiredAt(time.Now())
 		t.Created = time.Unix(c, 0)
 		if l > 0 {
 			t.LastUsed = time.Unix(l, 0)
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		if out[i].SiteScoped {
+			out[i].Sites, _ = s.TokenSites(out[i].ID)
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) DeleteToken(id int64) error {
@@ -518,21 +886,41 @@ func (s *Store) DeleteToken(id int64) error {
 	return err
 }
 
-// TokenByHash returns the token and records its use.
+// TokenByHash returns the token. It does not record use: the API layer calls TouchToken only after the
+// expiry, IP and scope checks passed, so rejected requests do not look like activity.
 func (s *Store) TokenByHash(hash string) (*Token, error) {
+	return s.tokenWhere(`hash=?`, hash)
+}
+
+// TokenByID token'ı kimliğiyle döndürür (yoksa ErrNotFound).
+func (s *Store) TokenByID(id int64) (*Token, error) {
+	return s.tokenWhere(`id=?`, id)
+}
+
+func (s *Store) tokenWhere(cond string, arg any) (*Token, error) {
 	var t Token
-	var c int64
-	var raw string
-	err := s.db.QueryRow(`SELECT id,name,scope,created_at,perms FROM tokens WHERE hash=?`, hash).Scan(&t.ID, &t.Name, &t.Scope, &c, &raw)
-	t.Perms = parsePerms(raw)
+	var c, l, exp int64
+	var raw, ips string
+	err := s.db.QueryRow(`SELECT id,name,scope,created_at,last_used,perms,site_scoped,expires_at,allowed_ips FROM tokens WHERE `+cond, arg).
+		Scan(&t.ID, &t.Name, &t.Scope, &c, &l, &raw, &t.SiteScoped, &exp, &ips)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
+	t.Perms = parsePerms(raw)
 	t.Created = time.Unix(c, 0)
-	_, _ = s.db.Exec(`UPDATE tokens SET last_used=? WHERE id=?`, time.Now().Unix(), t.ID)
+	if l > 0 {
+		t.LastUsed = time.Unix(l, 0)
+	}
+	t.setAccess(exp, ips)
+	t.Expired = t.ExpiredAt(time.Now())
+	if t.SiteScoped {
+		if t.Sites, err = s.TokenSites(t.ID); err != nil {
+			return nil, err
+		}
+	}
 	return &t, nil
 }
 

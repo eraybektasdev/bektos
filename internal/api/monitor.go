@@ -58,7 +58,11 @@ func (s *Server) sampleOnce(now time.Time) {
 		now2[a.Kind] = a.Level
 		if s.mon.alerted[a.Kind] != a.Level {
 			s.st.Audit("izleme", "alert."+a.Kind+"."+a.Level, a.Message)
-			s.notify(a.Message)
+			kind, title := "disk_full", "Disk dolu"
+			if a.Kind == "memory" {
+				kind, title = "memory_high", "Bellek yüksek"
+			}
+			s.emit(Event{Kind: kind, Level: a.Level, Title: title, Body: a.Message})
 		}
 	}
 	s.mon.alerted = now2

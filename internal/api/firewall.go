@@ -27,13 +27,13 @@ func (s *Server) fwDo(w http.ResponseWriter, r *http.Request, op sites.FirewallO
 	res, err := s.prov.Firewall(op)
 	if err != nil {
 		if audit != "" {
-			s.st.Audit(userOf(r).Username, audit+".failed", op.Op)
+			s.audit(r, audit+".failed", op.Op)
 		}
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if audit != "" {
-		s.st.Audit(userOf(r).Username, audit, op.Op+" "+op.IP+" "+op.Jail)
+		s.audit(r, audit, op.Op+" "+op.IP+" "+op.Jail)
 	}
 	writeJSON(w, 200, res)
 }

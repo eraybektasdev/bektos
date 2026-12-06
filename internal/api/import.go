@@ -72,7 +72,7 @@ func (s *Server) importUpload(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "dosya kaydedilemedi")
 		return
 	}
-	s.st.Audit(userOf(r).Username, "import.upload", name)
+	s.audit(r, "import.upload", name)
 	writeJSON(w, 200, importFile{name, n})
 }
 
@@ -135,7 +135,7 @@ func (s *Server) importSite(w http.ResponseWriter, r *http.Request) {
 	ires, err := s.prov.Import(domain, sites.ImportOp{File: req.File})
 	if err != nil {
 		_ = s.prov.Deprovision(domain)
-		s.st.Audit(userOf(r).Username, "site.import.failed", domain)
+		s.audit(r, "site.import.failed", domain)
 		writeErr(w, 400, "içe aktarma başarısız, yeni site geri alındı: "+err.Error())
 		return
 	}
@@ -145,6 +145,6 @@ func (s *Server) importSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = os.Remove(filepath.Join(s.importDir(), req.File))
-	s.st.Audit(userOf(r).Username, "site.import", domain)
+	s.audit(r, "site.import", domain)
 	writeJSON(w, 201, map[string]any{"site": site, "steps": append(pres.Steps, ires.Steps...), "credentials": pres.Credentials})
 }

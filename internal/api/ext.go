@@ -50,11 +50,11 @@ func (s *Server) limitsSet(w http.ResponseWriter, r *http.Request) {
 	res, err := s.prov.Ext(sites.ExtOp{Op: "limits.set", Domain: site.Domain, Num: map[string]int{
 		"max_children": b.MaxChildren, "db_connections": b.DBConnections, "memory_mb": b.MemoryMB, "cpu_percent": b.CPUPercent, "io_weight": b.IOWeight}})
 	if err != nil {
-		s.st.Audit(userOf(r).Username, "limits.set.failed", site.Domain)
+		s.audit(r, "limits.set.failed", site.Domain)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	s.st.Audit(userOf(r).Username, "limits.set", site.Domain)
+	s.audit(r, "limits.set", site.Domain)
 	s.extWrite(w, res, true)
 }
 

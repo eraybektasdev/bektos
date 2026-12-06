@@ -89,6 +89,11 @@ func (l *Linux) Protect(domain string, op sites.ProtectOp) (res sites.ProtectRes
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	ctx := context.Background()
+	if op.Op != "list" {
+		if err = l.guardSuspended(ctx, domain); err != nil {
+			return res, err
+		}
+	}
 	path := caddyDir + "/" + domain + ".caddy"
 	conf, e := l.H.Run(ctx, "", "cat", "--", path)
 	if e != nil {

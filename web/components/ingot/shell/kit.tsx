@@ -10,9 +10,11 @@ import * as I from "./icons";
 
 export { I as Icons };
 export type IconC = (p: { size?: number; style?: React.CSSProperties; className?: string }) => ReactNode;
-export type NavItem = { id: string; label: string; icon: IconC; badge?: number; group?: string };
-export type Command = { id: string; label: string; icon?: IconC; run: () => void };
-export type Notice = { id: string | number; title: string; body: string; time: string; tone?: "pos" | "neg" | "warn" | "info" };
+export type NavItem = { id: string; label: string; icon: IconC; badge?: number; group?: string; keywords?: string };
+export type Command = { id: string; label: string; icon?: IconC; run: () => void; keywords?: string };
+export type Notice = { id: string | number; title: string; body: string; time: string; tone?: "pos" | "neg" | "warn" | "info"; unread?: boolean };
+/** Sunucu kaynaklı bildirim kutusu: verilirse zilin sayacı ve okundu durumu dışarıdan yönetilir. */
+export type NotifyFeed = { unread: number; onOpen?: () => void; onRead?: (id: string | number) => void; onReadAll?: () => void; onViewAll?: () => void };
 export type Tone = "pos" | "neg" | "warn" | "info" | "neutral";
 
 /* ---------- small hooks ---------- */
@@ -29,6 +31,18 @@ export function useDismiss(open: boolean, close: () => void) {
     return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };
   }, [open, close]);
   return ref;
+}
+/** matchMedia tabanlı: dar ekranda true (mobil menü çekmecesi için). */
+function useNarrow(query = "(max-width: 760px)") {
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const m = window.matchMedia(query);
+    const f = () => setOn(m.matches);
+    f();
+    m.addEventListener("change", f);
+    return () => m.removeEventListener("change", f);
+  }, [query]);
+  return on;
 }
 function useEscape(fn: () => void) {
   useEffect(() => { const k = (e: KeyboardEvent) => e.key === "Escape" && fn(); window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [fn]);
@@ -51,6 +65,7 @@ export interface AppShellProps {
   onNavigate: (id: string) => void;
   user: { name: string; email: string; initials: string };
   notifications?: Notice[];
+  notifyFeed?: NotifyFeed;
   /** Extra ⌘K actions (pages and nav are added for you). */
   commands?: Command[];
   workspace?: string;
@@ -58,17 +73,28 @@ export interface AppShellProps {
   children: ReactNode;
 }
 
-export function AppShell({ brand, layout, rail, nav, footer = [], page, onNavigate, user, notifications = [], commands = [], workspace = "bektOS", onSignOut, children }: AppShellProps) {
-  const [collapsed, setCollapsed] = useState(false);
+export function AppShell({ brand, layout, rail, nav, footer = [], page, onNavigate, user, notifications = [], notifyFeed, commands = [], workspace = "bektOS", onSignOut, children }: AppShellProps) {
+  const [collapsedPref, setCollapsed] = useState(false);
+  const narrow = useNarrow();
+  const collapsed = collapsedPref && !narrow; // mobilde menü her zaman tam genişlikte açılır
+  const [menuOpen, setMenuOpen] = useState(false); // mobil: soldan açılan menü çekmecesi
   const [palette, setPalette] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   useEffect(() => { if (!toast) return; const t = setTimeout(() => setToast(null), 2600); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => { setMenuOpen(false); }, [page, narrow]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false); };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [menuOpen]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((p) => !p); } };
     window.addEventListener("keydown", k);
     return () => window.removeEventListener("keydown", k);
   }, []);
-  const all = [...nav, ...footer];
+  const footerOnly = footer.filter((f) => !nav.some((n) => n.id === f.id)); // nav'da zaten varsa tekrar gösterme
+  const all = [...nav, ...footerOnly];
   const current = all.find((n) => n.id === page);
   const groups = nav.reduce<Record<string, NavItem[]>>((g, n) => ((g[n.group ?? "Main"] ??= []).push(n), g), {});
   const NavBtn = ({ n }: { n: NavItem }) => (
@@ -92,12 +118,13 @@ export function AppShell({ brand, layout, rail, nav, footer = [], page, onNaviga
           </aside>
         )}
         <div className="ig-frame">
-          <nav className="ig-sidebar" data-collapsed={collapsed} aria-label="Main">
+          <nav id="ig-sidebar" className="ig-sidebar" data-collapsed={collapsed} data-open={menuOpen} aria-label="Main">
             <div className="ig-sb-head">
               <span className="ig-brand ig-hide-c"><span className="ig-brand-mark" aria-hidden>{brand.slice(0, 1)}</span>{brand}</span>
-              <button className="ig-sq" aria-label={collapsed ? "Menüyü aç" : "Menüyü daralt"} onClick={() => setCollapsed((c) => !c)}>
+              <button className="ig-sq ig-collapse-btn" aria-label={collapsed ? "Menüyü aç" : "Menüyü daralt"} onClick={() => setCollapsed((c) => !c)}>
                 {collapsed ? <I.ChevronsRight size={16} /> : <I.ChevronsLeft size={16} />}
               </button>
+              <button className="ig-sq ig-close-btn" aria-label="Menüyü kapat" onClick={() => setMenuOpen(false)}><I.X size={15} /></button>
             </div>
             {Object.entries(groups).map(([g, items]) => (
               <div className="ig-sb-group" key={g}>
@@ -105,19 +132,17 @@ export function AppShell({ brand, layout, rail, nav, footer = [], page, onNaviga
                 {items.map((n) => <NavBtn key={n.id} n={n} />)}
               </div>
             ))}
-            {footer.length > 0 && <div className="ig-sb-foot">{footer.map((n) => <NavBtn key={n.id} n={n} />)}</div>}
+            {footerOnly.length > 0 && <div className="ig-sb-foot">{footerOnly.map((n) => <NavBtn key={n.id} n={n} />)}</div>}
           </nav>
+          {menuOpen && <div className="ig-scrim" onClick={() => setMenuOpen(false)} aria-hidden />}
           <div className="ig-main">
-            <Topbar workspace={workspace} title={current?.label ?? ""} user={user} notifications={notifications} onSearch={() => setPalette(true)} onNavigate={onNavigate} onSignOut={onSignOut} hasSettings={all.some((n) => n.id === "settings")} />
-            <div className="ig-mobile-nav" role="tablist" aria-label="Pages">
-              {all.map((n) => <button key={n.id} role="tab" aria-selected={n.id === page} className="ig-tab" onClick={() => onNavigate(n.id)}>{n.label}</button>)}
-            </div>
+            <Topbar onMenu={() => setMenuOpen((o) => !o)} menuOpen={menuOpen} workspace={workspace} title={current?.label ?? ""} user={user} notifications={notifications} feed={notifyFeed} onSearch={() => setPalette(true)} onNavigate={onNavigate} onSignOut={onSignOut} hasSettings={all.some((n) => n.id === "settings")} />
             <main className="ig-content">{children}</main>
           </div>
         </div>
         {palette && (
           <Palette onClose={() => setPalette(false)} items={[
-            ...all.map((n) => ({ id: "go-" + n.id, label: n.label + " sayfasına git", icon: n.icon, run: () => onNavigate(n.id) })),
+            ...all.map((n) => ({ id: "go-" + n.id, label: n.label + " sayfasına git", icon: n.icon, keywords: n.keywords, run: () => onNavigate(n.id) })),
             ...commands,
           ]} />
         )}
@@ -127,41 +152,46 @@ export function AppShell({ brand, layout, rail, nav, footer = [], page, onNaviga
   );
 }
 
-function Topbar({ workspace, title, user, notifications, onSearch, onNavigate, onSignOut, hasSettings }: { onSignOut?: () => void; workspace: string; title: string; user: AppShellProps["user"]; notifications: Notice[]; onSearch: () => void; onNavigate: (id: string) => void; hasSettings: boolean }) {
+function Topbar({ workspace, title, user, notifications, feed, onSearch, onNavigate, onSignOut, hasSettings, onMenu, menuOpen }: { onMenu?: () => void; menuOpen?: boolean; onSignOut?: () => void; workspace: string; title: string; user: AppShellProps["user"]; notifications: Notice[]; feed?: NotifyFeed; onSearch: () => void; onNavigate: (id: string) => void; hasSettings: boolean }) {
   const toast = useToast();
   const [bell, setBell] = useState(false);
   const [me, setMe] = useState(false);
-  const [unread, setUnread] = useState(notifications.length);
+  const [localUnread, setUnread] = useState(notifications.length);
+  const unread = feed ? feed.unread : localUnread;
   const closeBell = useCallback(() => setBell(false), []);
   const closeMe = useCallback(() => setMe(false), []);
   const bellRef = useDismiss(bell, closeBell);
   const meRef = useDismiss(me, closeMe);
   return (
     <header className="ig-topbar">
-      <div style={{ display: "flex", alignItems: "center", gap: 13, minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 13, minWidth: 0, flex: "0 1 auto" }} className="ig-topbar-left">
+        <button className="ig-icon-btn ig-menu-btn" aria-label="Menüyü aç" aria-expanded={!!menuOpen} aria-controls="ig-sidebar" onClick={onMenu}><I.Menu size={16} /></button>
         <div className="ig-crumbs"><I.LayoutGrid size={14} /><span>{workspace}</span><I.ChevronRight size={14} /><span className="ig-crumb-now">{title}</span></div>
         <button className="ig-search" onClick={onSearch} aria-label="Ara (Ctrl K)"><I.Search size={16} />Ara…<span className="ig-kbd">⌘ K</span></button>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <div ref={bellRef} style={{ position: "relative" }}>
-          <button className="ig-icon-btn" aria-label={"Notifications, " + unread + " unread"} aria-expanded={bell} onClick={() => setBell((b) => !b)}>
+          <button className="ig-icon-btn" aria-label={"Notifications, " + unread + " unread"} aria-expanded={bell} onClick={() => { if (!bell) feed?.onOpen?.(); setBell((b) => !b); }}>
             <I.Bell size={16} />
-            {unread > 0 && <span className="ig-count">{unread}</span>}
+            {unread > 0 && <span className="ig-count">{unread > 99 ? "99+" : unread}</span>}
           </button>
           {bell && (
             <div className="ig-pop" style={{ top: 40, right: 0, width: 340 }}>
-              <div className="ig-pop-head">Bildirimler<button className="ig-ghost" style={{ height: 24 }} disabled={!unread} onClick={() => { setUnread(0); toast("Tamam"); }}>Hepsini okundu say</button></div>
+              <div className="ig-pop-head">Bildirimler<button className="ig-ghost" style={{ height: 24 }} disabled={!unread} onClick={() => { if (feed) feed.onReadAll?.(); else setUnread(0); toast("Tamam"); }}>Hepsini okundu say</button></div>
               {notifications.length === 0 && <p className="ig-empty">Yeni bildirim yok.</p>}
               {notifications.map((n, i) => (
-                <div key={n.id} style={{ display: "flex", gap: 10, padding: 10, borderRadius: 8, background: i < unread ? "var(--ig-hover)" : "transparent" }}>
+                <div key={n.id} role={feed?.onRead ? "button" : undefined} tabIndex={feed?.onRead ? 0 : undefined} onClick={() => { if (feed?.onRead && n.unread) feed.onRead(n.id); }}
+                  onKeyDown={(e) => { if (feed?.onRead && n.unread && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); feed.onRead(n.id); } }}
+                  style={{ display: "flex", gap: 10, padding: 10, borderRadius: 8, cursor: feed?.onRead && n.unread ? "pointer" : "default", background: (feed ? n.unread : i < unread) ? "var(--ig-hover)" : "transparent" }}>
                   <Pill tone={n.tone ?? "info"} style={{ width: 26, height: 26, padding: 0, justifyContent: "center", flexShrink: 0 }}>{n.tone === "neg" ? <I.X size={13} /> : n.tone === "warn" ? <I.Pause size={13} /> : <I.Bell size={13} />}</Pill>
                   <div>
-                    <p style={{ margin: 0, fontSize: 13, fontWeight: 500, color: "var(--ig-ink)" }}>{n.title}</p>
+                    <p style={{ margin: 0, fontSize: 13, fontWeight: feed && !n.unread ? 400 : 500, color: "var(--ig-ink)" }}>{n.title}</p>
                     <p style={{ margin: "2px 0 0", fontSize: 12, color: "var(--ig-muted)" }}>{n.body}</p>
                     <p style={{ margin: "4px 0 0", fontSize: 11, color: "var(--ig-faint)" }}>{n.time}</p>
                   </div>
                 </div>
               ))}
+              {feed?.onViewAll && <><div className="ig-pop-sep" /><button className="ig-pop-item" onClick={() => { setBell(false); feed.onViewAll?.(); }}><I.Bell size={15} /> Tüm bildirimler ve ayarlar</button></>}
             </div>
           )}
         </div>
@@ -184,7 +214,8 @@ function Topbar({ workspace, title, user, notifications, onSearch, onNavigate, o
 function Palette({ items, onClose }: { items: Command[]; onClose: () => void }) {
   const [q, setQ] = useState("");
   const [i, setI] = useState(0);
-  const list = items.filter((x) => x.label.toLowerCase().includes(q.toLowerCase()));
+  const needle = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const list = items.filter((x) => { const hay = (x.label + " " + (x.keywords ?? "")).toLowerCase(); return needle.every((w) => hay.includes(w)); });
   useEffect(() => setI(0), [q]);
   const pick = (n: number) => { const it = list[n]; if (!it) return; onClose(); it.run(); };
   return (
@@ -271,17 +302,37 @@ export function Switch({ on, onChange, label }: { on: boolean; onChange: (v: boo
   return <button role="switch" aria-checked={on} aria-label={label} className="ig-switch" onClick={() => onChange(!on)} />;
 }
 
-export type RowAction = { label: string; icon: IconC; onClick: () => void; danger?: boolean; hidden?: boolean };
+export type RowAction = { label: string; icon?: IconC; onClick: () => void; danger?: boolean; hidden?: boolean };
 export function RowMenu({ items }: { items: RowAction[] }) {
   const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; right: number; maxHeight: number } | null>(null);
+  const btn = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
   const ref = useDismiss(open, close);
+  // Menü fixed konumlanır: tablonun kaydırma kutusu tarafından kırpılmaz; yer yoksa yukarı açılır, ekrana sığmazsa kaydırılır.
+  const toggle = () => {
+    if (open) return setOpen(false);
+    const r = btn.current?.getBoundingClientRect();
+    if (r) {
+      const below = window.innerHeight - r.bottom - 12, above = r.top - 12, want = items.filter((x) => !x.hidden).length * 34 + 16;
+      const down = below >= want || below >= above;
+      setPos({ right: Math.max(8, window.innerWidth - r.right), ...(down ? { top: r.bottom + 4 } : { bottom: window.innerHeight - r.top + 4 }), maxHeight: Math.max(120, down ? below : above) });
+    }
+    setOpen(true);
+  };
+  useEffect(() => {
+    if (!open) return;
+    const off = (e: Event) => { if (e.type === "scroll" && ref.current?.contains(e.target as Node)) return; setOpen(false); }; // menünün kendi içindeki kaydırma kapatmaz
+    window.addEventListener("resize", off);
+    window.addEventListener("scroll", off, true);
+    return () => { window.removeEventListener("resize", off); window.removeEventListener("scroll", off, true); };
+  }, [open]);
   return (
     <div ref={ref} style={{ position: "relative", display: "inline-block" }}>
-      <button className="ig-ghost" aria-label="Diğer işlemler" aria-expanded={open} onClick={() => setOpen((o) => !o)}><I.Dots size={16} /></button>
-      {open && (
-        <div className="ig-pop" style={{ top: 32, right: 0, minWidth: 170 }}>
-          {items.filter((x) => !x.hidden).map((x) => <button key={x.label} className={"ig-pop-item" + (x.danger ? " ig-danger" : "")} onClick={() => { setOpen(false); x.onClick(); }}><x.icon size={15} />{x.label}</button>)}
+      <button ref={btn} className="ig-ghost" aria-label="Diğer işlemler" aria-haspopup="menu" aria-expanded={open} onClick={toggle}><I.Dots size={16} /></button>
+      {open && pos && (
+        <div className="ig-pop" role="menu" style={{ position: "fixed", ...pos, overflowY: "auto", minWidth: 170 }}>
+          {items.filter((x) => !x.hidden).map((x) => <button key={x.label} role="menuitem" className={"ig-pop-item" + (x.danger ? " ig-danger" : "")} onClick={() => { setOpen(false); x.onClick(); }}>{x.icon ? <x.icon size={15} /> : <I.ChevronRight size={15} />}{x.label}</button>)}
         </div>
       )}
     </div>
@@ -297,9 +348,9 @@ export type Column<T> = { key: string; label: string; render: (row: T) => ReactN
  * Data table with everything wired: optional status tabs (counts included), search, a sortable column, pagination,
  * a row menu and row click. Keep pageSize at 5 for a small table on an overview.
  */
-export function DataTable<T extends { id: string }>({ title, rows, columns, tabs, searchText, pageSize = 8, actions, onRowClick, empty = "Henüz bir şey yok.", toolbar }: {
+export function DataTable<T extends { id: string }>({ title, rows, columns, tabs, searchText, pageSize = 15, actions, onRowClick, empty = "Henüz bir şey yok.", toolbar, onView, loading = false }: {
   title?: string; rows: T[]; columns: Column<T>[]; tabs?: { label: string; value: (row: T) => string; options: string[] }; searchText?: (row: T) => string;
-  pageSize?: number; actions?: (row: T) => RowAction[]; onRowClick?: (row: T) => void; empty?: string; toolbar?: ReactNode;
+  pageSize?: number; actions?: (row: T) => RowAction[]; onRowClick?: (row: T) => void; empty?: string; toolbar?: ReactNode; onView?: (page: T[], filtered: T[]) => void; loading?: boolean;
 }) {
   const [tab, setTab] = useState("Tümü");
   const [q, setQ] = useState("");
@@ -315,7 +366,9 @@ export function DataTable<T extends { id: string }>({ title, rows, columns, tabs
   }, [rows, tab, q, sortKey, asc, columns, tabs, searchText]);
   useEffect(() => setP(0), [tab, q]);
   const pages = Math.max(1, Math.ceil(view.length / pageSize));
-  const shown = view.slice(p * pageSize, p * pageSize + pageSize);
+  const cur = Math.min(p, pages - 1); // satırlar azalınca (silme, süzgeç) geçersiz sayfada kalma
+  const shown = view.slice(cur * pageSize, cur * pageSize + pageSize);
+  useEffect(() => { onView?.(shown, view); }, [onView, view, cur, pageSize]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <section aria-label={title}>
       {(title || tabs || searchText || toolbar) && (
@@ -333,7 +386,7 @@ export function DataTable<T extends { id: string }>({ title, rows, columns, tabs
             <thead>
               <tr>
                 {columns.map((c) => (
-                  <th key={c.key} style={c.width ? { width: c.width } : undefined}>
+                  <th key={c.key} style={c.width ? { width: c.width } : undefined} aria-sort={c.sort && sortKey === c.key ? (asc ? "ascending" : "descending") : undefined}>
                     {c.sort ? <button className="ig-sort" onClick={() => { if (sortKey === c.key) setAsc((a) => !a); else { setSortKey(c.key); setAsc(true); } }}>{c.label}<I.ChevronDown size={12} style={{ transform: sortKey === c.key && !asc ? "rotate(180deg)" : undefined, opacity: sortKey === c.key ? 1 : 0.5 }} /></button> : c.label}
                   </th>
                 ))}
@@ -347,16 +400,17 @@ export function DataTable<T extends { id: string }>({ title, rows, columns, tabs
                   {actions && <td><RowMenu items={actions(r)} /></td>}
                 </tr>
               ))}
-              {!shown.length && <tr><td colSpan={columns.length + (actions ? 1 : 0)} className="ig-empty">{empty}</td></tr>}
+              {!shown.length && <tr><td colSpan={columns.length + (actions ? 1 : 0)} className="ig-empty" role="status">{loading ? "Okunuyor…" : empty}</td></tr>}
             </tbody>
           </table>
         </div>
         <div className="ig-table-foot">
-          <span>Gösterilen {view.length ? p * pageSize + 1 : 0}–{Math.min(view.length, p * pageSize + pageSize)} / {view.length}</span>
-          <span style={{ display: "flex", gap: 6 }}>
-            <button className="ig-btn" style={{ height: 30 }} disabled={p === 0} onClick={() => setP((n) => n - 1)}>Önceki</button>
-            <button className="ig-btn" style={{ height: 30 }} disabled={p >= pages - 1} onClick={() => setP((n) => n + 1)}>Sonraki</button>
-          </span>
+          <span>Gösterilen {view.length ? cur * pageSize + 1 : 0}–{Math.min(view.length, cur * pageSize + pageSize)} / {view.length}</span>
+          {pages > 1 && <span className="ig-pager">
+            <span className="ig-muted">Sayfa {cur + 1} / {pages}</span>
+            <button className="ig-btn" style={{ height: 30 }} disabled={cur === 0} onClick={() => setP(cur - 1)}>Önceki</button>
+            <button className="ig-btn" style={{ height: 30 }} disabled={cur >= pages - 1} onClick={() => setP(cur + 1)}>Sonraki</button>
+          </span>}
         </div>
       </div>
       {sortable ? null : null}

@@ -95,7 +95,7 @@ func (s *Server) twoFAEnable(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "hata")
 		return
 	}
-	s.st.Audit(u.Username, "2fa.enable", "")
+	s.auditAs(r, u.Username, "2fa.enable", "")
 	writeJSON(w, 200, map[string]any{"recovery_codes": plain})
 }
 
@@ -121,7 +121,7 @@ func (s *Server) twoFADisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.DisableTOTP(u.ID)
-	s.st.Audit(u.Username, "2fa.disable", "")
+	s.auditAs(r, u.Username, "2fa.disable", "")
 	writeJSON(w, 200, map[string]string{"status": "disabled"})
 }
 
@@ -163,10 +163,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.DeleteUserSessions(u.ID)
-	if err := s.startSession(w, u); err != nil {
+	if err := s.startSession(w, r, u); err != nil {
 		writeErr(w, 500, "oturum açılamadı")
 		return
 	}
-	s.st.Audit(u.Username, "password.change", ip)
+	s.auditAs(r, u.Username, "password.change", ip)
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }

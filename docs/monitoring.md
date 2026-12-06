@@ -12,5 +12,5 @@ Panelde **İzleme** sayfası: sunucunun işlemci, bellek, disk ve yük grafikler
 - İşlemci yüzdesi dakikalık ortalamadır; saniyelik tepeleri göstermez. Site başına işlemci, her sürecin ömrü boyunca ortalamasıdır (`ps pcpu`), anlık değil.
 - PHP siteleri yalnızca istek işlenirken süreç taşır (`ondemand`); boştayken bellek/işlemci "—" görünür.
 - Yalnızca kök disk (`/`) izlenir; ayrı bir diske bağlanmış `/srv` ya da `/var/backups` varsa o ayrıca ölçülmez.
-- Uyarılar e-posta/bildirim göndermez; panel açıkken görünür ve günlüğe düşer.
+- Uyarılar panel açıkken görünür ve günlüğe düşer; ayrıca **Bildirimler** sayfasındaki kutuya, seçtiyseniz webhook ve e-postaya da gider (bkz. notifications.md).
 - 1 dakikalık örnekleme nedeniyle panel yeniden başlayınca o dakikalık ölçüm kaybolabilir.

@@ -40,10 +40,10 @@ func (s *Server) phpSet(w http.ResponseWriter, r *http.Request) {
 	defer s.createMu.Unlock()
 	res, err := s.prov.PHP(site.Domain, sites.PHPOp{Op: "set", Version: b.Version, Settings: &b.Settings})
 	if err != nil {
-		s.st.Audit(userOf(r).Username, "php.failed", site.Domain)
+		s.audit(r, "php.failed", site.Domain)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	s.st.Audit(userOf(r).Username, "php.set", site.Domain+" php"+res.Version)
+	s.audit(r, "php.set", site.Domain+" php"+res.Version)
 	writeJSON(w, 200, res)
 }

@@ -57,12 +57,12 @@ func (s *Server) adminerEnable(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := s.prov.Ext(sites.ExtOp{Op: "adminer.enable", Str: map[string]string{"host": host, "user": "dbadmin", "hash": string(h)}})
 	if err != nil {
-		s.st.Audit(userOf(r).Username, "adminer.enable.failed", host)
+		s.audit(r, "adminer.enable.failed", host)
 		writeErr(w, 400, err.Error())
 		return
 	}
 	_ = s.st.SetSetting(adminerHostKey, host)
-	s.st.Audit(userOf(r).Username, "adminer.enable", host)
+	s.audit(r, "adminer.enable", host)
 	writeJSON(w, 200, map[string]any{"enabled": true, "host": host, "user": "dbadmin", "password": pw, "steps": res.Steps})
 }
 
@@ -78,6 +78,6 @@ func (s *Server) adminerDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.SetSetting(adminerHostKey, "")
-	s.st.Audit(userOf(r).Username, "adminer.disable", strings.TrimSpace(host))
+	s.audit(r, "adminer.disable", strings.TrimSpace(host))
 	writeJSON(w, 200, map[string]any{"enabled": false, "steps": res.Steps})
 }

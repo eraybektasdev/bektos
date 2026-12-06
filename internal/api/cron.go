@@ -41,7 +41,7 @@ func (s *Server) cronDo(w http.ResponseWriter, r *http.Request, op sites.CronOp,
 		return
 	}
 	if audit != "" {
-		s.st.Audit(userOf(r).Username, audit, site.Domain+" "+op.ID)
+		s.audit(r, audit, site.Domain+" "+op.ID)
 	}
 	writeJSON(w, 200, res)
 }
@@ -54,8 +54,21 @@ func (s *Server) cronLog(w http.ResponseWriter, r *http.Request) {
 	s.cronDo(w, r, sites.CronOp{Op: "log"}, "")
 }
 
+// cronAdminOnly: roleAllows lets a client reach every /sites/{id}/... path of their own site, so changing jobs
+// (arbitrary commands as the site user) must be checked here.
+func cronAdminOnly(w http.ResponseWriter, r *http.Request) bool {
+	if userOf(r).Role != "admin" {
+		writeErr(w, 403, "zamanlı görevleri yalnızca yönetici değiştirebilir")
+		return false
+	}
+	return true
+}
+
 // Adding a job runs a command as the site user, so like secrets it needs a signed-in admin, not a token.
 func (s *Server) cronAdd(w http.ResponseWriter, r *http.Request) {
+	if !cronAdminOnly(w, r) {
+		return
+	}
 	var j sites.CronJob
 	if err := decode(r, &j); err != nil {
 		writeErr(w, 400, "geçersiz istek")
@@ -66,10 +79,16 @@ func (s *Server) cronAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) cronDelete(w http.ResponseWriter, r *http.Request) {
+	if !cronAdminOnly(w, r) {
+		return
+	}
 	s.cronDo(w, r, sites.CronOp{Op: "delete", ID: r.PathValue("jid")}, "cron.delete")
 }
 
 func (s *Server) cronWP(w http.ResponseWriter, r *http.Request) {
+	if !cronAdminOnly(w, r) {
+		return
+	}
 	var b struct {
 		Enabled bool `json:"enabled"`
 	}

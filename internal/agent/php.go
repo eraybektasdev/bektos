@@ -126,6 +126,9 @@ func (l *Linux) PHP(domain string, op sites.PHPOp) (res sites.PHPResult, err err
 	if k, e := l.siteKind(ctx, home); e != nil || k != "wordpress" {
 		return res, fmt.Errorf("PHP ayarları yalnızca WordPress siteleri için")
 	}
+	if err = l.guardSuspended(ctx, domain); err != nil {
+		return res, err
+	}
 	cur := l.poolVersion(ctx, id)
 	if cur == "" {
 		return res, fmt.Errorf("sitenin PHP havuzu bulunamadı")

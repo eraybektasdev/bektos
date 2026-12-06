@@ -101,3 +101,35 @@ func (l *Linux) SSL() ([]sites.CertInfo, error) {
 	sort.Slice(res, func(i, j int) bool { return res[i].Domain < res[j].Domain })
 	return res, nil
 }
+
+// extSSLRetry: ssl.retry. Caddy'yi doğrulayıp yeniden yükler; bu, bekleyen alan adları için sertifika
+// edinmeyi yeniden tetikler. Mevcut sertifika deposuna dokunulmaz. Alan adı doğrulanır, kabuk kullanılmaz.
+func (l *Linux) extSSLRetry(op sites.ExtOp) (sites.ExtResult, error) {
+	domain, err := sites.ValidateDomain(op.Domain)
+	if err != nil {
+		return sites.ExtResult{}, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	ctx := context.Background()
+	if _, e := l.H.Run(ctx, "", "test", "-f", caddyDir+"/"+domain+".caddy"); e != nil {
+		return sites.ExtResult{}, fmt.Errorf("site bulunamadı")
+	}
+	if err := l.guardSuspended(ctx, domain); err != nil {
+		return sites.ExtResult{}, err
+	}
+	steps := []string{"Caddy yapılandırması doğrulanıyor"}
+	if err := l.caddyReload(ctx); err != nil {
+		return sites.ExtResult{}, err
+	}
+	steps = append(steps, "Caddy yeniden yüklendi; sertifika doğrulaması yeniden tetiklendi")
+	info := sites.CertInfo{Domain: domain, Status: "pending"}
+	if all, e := l.SSL(); e == nil {
+		for _, c := range all {
+			if c.Domain == domain {
+				info = c
+			}
+		}
+	}
+	return jsonResult(info, steps...)
+}

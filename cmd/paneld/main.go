@@ -60,6 +60,7 @@ func main() {
 	}
 
 	srv.StartMetrics()
+	srv.StartWatch()
 
 	mux := http.NewServeMux()
 	mux.Handle("/api/", srv.Handler())

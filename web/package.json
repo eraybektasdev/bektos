@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "dev": "next dev -p 3000",
-    "build": "next build"
+    "build": "next build",
+    "test": "node --test app/route.test.mjs && node scripts/check-nav-icons.mjs"
   },
   "dependencies": {
     "next": "^15.5.29",

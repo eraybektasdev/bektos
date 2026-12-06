@@ -92,3 +92,82 @@ func TestTokens(t *testing.T) {
 	}
 	_ = sites.DryRun{}
 }
+
+func TestSiteScopedToken(t *testing.T) {
+	st, _ := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	h := New(st, scanProv{}).Handler()
+	ck := do(t, h, "POST", "/api/v1/setup", `{"username":"admin","password":"correct-horse-battery"}`, nil).Result().Cookies()
+	for _, d := range []string{"a.com", "b.com"} {
+		if rr := do(t, h, "POST", "/api/v1/sites", `{"domain":"`+d+`","kind":"static"}`, ck); rr.Code != 201 {
+			t.Fatalf("site: %d %s", rr.Code, rr.Body)
+		}
+	}
+	mk := func(body string, want int) string {
+		rr := do(t, h, "POST", "/api/v1/tokens", body, ck)
+		if rr.Code != want {
+			t.Fatalf("%s -> %d %s", body, rr.Code, rr.Body)
+		}
+		var out struct{ Token string }
+		_ = json.Unmarshal(rr.Body.Bytes(), &out)
+		return out.Token
+	}
+	mk(`{"name":"x","scope":"full","sites":[]}`, 400)
+	mk(`{"name":"x","scope":"full","sites":[9999]}`, 400)
+	full := mk(`{"name":"k","scope":"full","sites":[1,1]}`, 201)
+	read := mk(`{"name":"r","scope":"read","sites":[1]}`, 201)
+	custom := mk(`{"name":"c","scope":"custom","perms":{"sites":"read","server":"read"},"sites":[1]}`, 201)
+	open := mk(`{"name":"o","scope":"full"}`, 201)
+
+	if rr := bearer(h, "GET", "/api/v1/sites", "", full); !strings.Contains(rr.Body.String(), "a.com") || strings.Contains(rr.Body.String(), "b.com") {
+		t.Fatalf("yalnızca a.com görünmeli: %s", rr.Body)
+	}
+	if rr := bearer(h, "GET", "/api/v1/sites", "", open); !strings.Contains(rr.Body.String(), "b.com") {
+		t.Fatalf("kısıtsız token tüm siteleri görmeli: %s", rr.Body)
+	}
+	for _, p := range []string{"files", "backups", "cron", "db", "scan", "php"} {
+		if rr := bearer(h, "GET", "/api/v1/sites/2/"+p, "", full); rr.Code != 403 {
+			t.Errorf("site 2 %s 403 olmalı: %d", p, rr.Code)
+		}
+	}
+	if rr := bearer(h, "GET", "/api/v1/sites/1/backups", "", full); rr.Code != 200 {
+		t.Errorf("site 1 backups: %d %s", rr.Code, rr.Body)
+	}
+	for _, c := range []struct{ m, p string }{{"POST", "/api/v1/sites"}, {"DELETE", "/api/v1/sites/1"}, {"GET", "/api/v1/system/usage"}, {"GET", "/api/v1/audit"}} {
+		if rr := bearer(h, c.m, c.p, `{}`, full); rr.Code != 403 {
+			t.Errorf("%s %s 403 olmalı: %d", c.m, c.p, rr.Code)
+		}
+	}
+	if rr := bearer(h, "GET", "/api/v1/sites/1/backups", "", read); rr.Code != 200 {
+		t.Errorf("read izinli site: %d", rr.Code)
+	}
+	if rr := bearer(h, "POST", "/api/v1/sites/1/backups", `{}`, read); rr.Code != 403 {
+		t.Errorf("read yazamaz: %d", rr.Code)
+	}
+	if rr := bearer(h, "GET", "/api/v1/updates", "", custom); rr.Code != 403 {
+		t.Errorf("custom+kısıt global uç 403: %d", rr.Code)
+	}
+	if rr := bearer(h, "GET", "/api/v1/me", "", full); !strings.Contains(rr.Body.String(), `"sites":[1]`) {
+		t.Errorf("me sites: %s", rr.Body)
+	}
+	lst := do(t, h, "GET", "/api/v1/tokens", "", ck).Body.String()
+	if !strings.Contains(lst, `"sites":[1]`) || strings.Contains(lst, full) {
+		t.Errorf("token listesi: %s", lst)
+	}
+
+	// site silinince token hiçbir siteye erişemez (boş liste != kısıtsız)
+	if rr := do(t, h, "DELETE", "/api/v1/sites/1", "", ck); rr.Code != 200 {
+		t.Fatalf("site silme: %d %s", rr.Code, rr.Body)
+	}
+	if rr := bearer(h, "GET", "/api/v1/sites", "", full); strings.Contains(rr.Body.String(), "domain") {
+		t.Errorf("boş kapsam site göstermemeli: %s", rr.Body)
+	}
+	if rr := bearer(h, "GET", "/api/v1/sites/2/files", "", full); rr.Code != 403 {
+		t.Errorf("boş kapsam 403: %d", rr.Code)
+	}
+	if rr := do(t, h, "POST", "/api/v1/sites", `{"domain":"c.com","kind":"static"}`, ck); rr.Code != 201 {
+		t.Fatalf("yeni site: %d", rr.Code)
+	}
+	if rr := bearer(h, "GET", "/api/v1/sites/1/backups", "", full); rr.Code != 403 {
+		t.Errorf("yeniden kullanılan id erişim vermemeli: %d", rr.Code)
+	}
+}

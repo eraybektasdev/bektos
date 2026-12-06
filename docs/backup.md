@@ -49,6 +49,7 @@ ile yapılamaz: ele geçirilmiş bir token yedeklerin akacağı yeri değiştire
 (`get_remote_backup_status`), listeyi görebilir ve geri yükleme isteyebilir.
 
 **Sınırlar (dürüstçe).**
+- WordPress yedeği ek veritabanlarını da içerir (`extra-<ad>.sql`); geri yüklemede silinmiş ek veritabanı yeniden oluşturulmaz, atlanır.
 - Yalnızca S3 uyumlu depo; SFTP/Google Drive yok.
 - Tek PUT ile yükleme (en çok ~5 GB arşiv); şifreleme için geçici olarak arşiv boyutunda ek disk gerekir.
 - Panel ele geçirilirse saldırgan oturumla ayarı başka depoya yönlendirebilir; bu yüzden yönetici hesabında 2FA açın.

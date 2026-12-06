@@ -26,7 +26,7 @@ func (s *Server) fileOp(w http.ResponseWriter, r *http.Request, op sites.FileOp,
 		if op.To != "" {
 			d += " → " + op.To
 		}
-		s.st.Audit(userOf(r).Username, audit, site.Domain+" "+d)
+		s.audit(r, audit, site.Domain+" "+d)
 	}
 	return res, true
 }

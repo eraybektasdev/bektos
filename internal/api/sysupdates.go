@@ -1,22 +1,24 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/bektos/bektos/internal/sites"
+	"github.com/bektos/bektos/internal/store"
 )
 
 func (s *Server) updDo(w http.ResponseWriter, r *http.Request, op, audit string) {
 	res, err := s.prov.SysUpdates(sites.UpdOp{Op: op})
 	if err != nil {
 		if audit != "" {
-			s.st.Audit(userOf(r).Username, audit+".failed", "")
+			s.audit(r, audit+".failed", "")
 		}
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if audit != "" {
-		s.st.Audit(userOf(r).Username, audit, "")
+		s.audit(r, audit, "")
 	}
 	writeJSON(w, 200, res)
 }
@@ -36,5 +38,37 @@ func (s *Server) sslList(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		c = []sites.CertInfo{}
 	}
+	if u, ok := r.Context().Value(ctxKey{}).(*store.User); ok && u.Role == "client" {
+		c = s.clientCerts(u.ID, c)
+	}
 	writeJSON(w, 200, c)
+}
+
+// clientCerts müşterinin yalnızca kendi sitelerine (ve yönlendirme takma adlarına) ait sertifikaları bırakır.
+func (s *Server) clientCerts(uid int64, all []sites.CertInfo) []sites.CertInfo {
+	own, _ := s.st.UserSites(uid)
+	allow := map[string]bool{}
+	for _, id := range own {
+		site, err := s.st.SiteByID(id)
+		if err != nil {
+			continue
+		}
+		allow[site.Domain], allow["www."+site.Domain] = true, true
+		if res, err := s.prov.Ext(sites.ExtOp{Op: "domains.list", Domain: site.Domain}); err == nil {
+			var al []struct {
+				Alias string `json:"alias"`
+			}
+			_ = json.Unmarshal(res.Data, &al)
+			for _, a := range al {
+				allow[a.Alias], allow["www."+a.Alias] = true, true
+			}
+		}
+	}
+	out := []sites.CertInfo{}
+	for _, c := range all {
+		if allow[c.Domain] {
+			out = append(out, c)
+		}
+	}
+	return out
 }
