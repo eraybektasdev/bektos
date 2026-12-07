@@ -56,6 +56,8 @@ export const useToast = () => useContext(ToastCtx);
 
 export interface AppShellProps {
   brand: string;
+  /** Beyaz etiket logosu (yalnızca https adresi; sunucu doğrular). Yüklenemezse baş harf rozeti gösterilir. */
+  brandLogo?: string;
   layout: "frame" | "panel" | "flat";
   rail?: boolean;
   nav: NavItem[];
@@ -73,7 +75,14 @@ export interface AppShellProps {
   children: ReactNode;
 }
 
-export function AppShell({ brand, layout, rail, nav, footer = [], page, onNavigate, user, notifications = [], notifyFeed, commands = [], workspace = "bektOS", onSignOut, children }: AppShellProps) {
+/** Marka rozeti: logo (varsa) ya da baş harf. Adres yalnızca <img src> olarak kullanılır; yönlendiren (referrer) bilgisi gönderilmez. */
+function BrandMark({ brand, logo }: { brand: string; logo?: string }) {
+  const [bad, setBad] = useState(false);
+  if (logo && !bad) return <img className="ig-brand-logo" src={logo} alt="" referrerPolicy="no-referrer" onError={() => setBad(true)} />;
+  return <span className="ig-brand-mark" aria-hidden>{Array.from(brand)[0]}</span>;
+}
+
+export function AppShell({ brand, brandLogo, layout, rail, nav, footer = [], page, onNavigate, user, notifications = [], notifyFeed, commands = [], workspace = "bektOS", onSignOut, children }: AppShellProps) {
   const [collapsedPref, setCollapsed] = useState(false);
   const narrow = useNarrow();
   const collapsed = collapsedPref && !narrow; // mobilde menü her zaman tam genişlikte açılır
@@ -120,7 +129,7 @@ export function AppShell({ brand, layout, rail, nav, footer = [], page, onNaviga
         <div className="ig-frame">
           <nav id="ig-sidebar" className="ig-sidebar" data-collapsed={collapsed} data-open={menuOpen} aria-label="Main">
             <div className="ig-sb-head">
-              <span className="ig-brand ig-hide-c"><span className="ig-brand-mark" aria-hidden>{brand.slice(0, 1)}</span>{brand}</span>
+              <span className="ig-brand ig-hide-c" data-no-i18n translate="no"><BrandMark key={brandLogo || ""} brand={brand} logo={brandLogo} />{brand}</span>
               <button className="ig-sq ig-collapse-btn" aria-label={collapsed ? "Menüyü aç" : "Menüyü daralt"} onClick={() => setCollapsed((c) => !c)}>
                 {collapsed ? <I.ChevronsRight size={16} /> : <I.ChevronsLeft size={16} />}
               </button>
@@ -166,7 +175,7 @@ function Topbar({ workspace, title, user, notifications, feed, onSearch, onNavig
     <header className="ig-topbar">
       <div style={{ display: "flex", alignItems: "center", gap: 13, minWidth: 0, flex: "0 1 auto" }} className="ig-topbar-left">
         <button className="ig-icon-btn ig-menu-btn" aria-label="Menüyü aç" aria-expanded={!!menuOpen} aria-controls="ig-sidebar" onClick={onMenu}><I.Menu size={16} /></button>
-        <div className="ig-crumbs"><I.LayoutGrid size={14} /><span>{workspace}</span><I.ChevronRight size={14} /><span className="ig-crumb-now">{title}</span></div>
+        <div className="ig-crumbs"><I.LayoutGrid size={14} /><span data-no-i18n translate="no">{workspace}</span><I.ChevronRight size={14} /><span className="ig-crumb-now">{title}</span></div>
         <button className="ig-search" onClick={onSearch} aria-label="Ara (Ctrl K)"><I.Search size={16} />Ara…<span className="ig-kbd">⌘ K</span></button>
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

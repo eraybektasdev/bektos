@@ -65,6 +65,7 @@ type mailBoxReq struct {
 	Domain   string `json:"domain"`
 	Local    string `json:"local"`
 	Password string `json:"password"`
+	QuotaMB  int    `json:"quota_mb"` // yalnız oluştururken (0 = sınırsız); sonradan PUT /mail/boxes/quota
 }
 
 func (s *Server) mailBox(op string) http.HandlerFunc {
@@ -74,7 +75,7 @@ func (s *Server) mailBox(op string) http.HandlerFunc {
 			writeErr(w, 400, "geçersiz istek")
 			return
 		}
-		s.mailDo(w, r, sites.MailOp{Op: op, Domain: b.Domain, Local: b.Local, Password: b.Password}, "mail.box."+strings.TrimPrefix(op, "box_"))
+		s.mailDo(w, r, sites.MailOp{Op: op, Domain: b.Domain, Local: b.Local, Password: b.Password, QuotaMB: b.QuotaMB}, "mail.box."+strings.TrimPrefix(op, "box_"))
 	}
 }
 
@@ -161,14 +162,22 @@ func (s *Server) mailDNS(w http.ResponseWriter, r *http.Request) {
 			}
 			rec.Content = ip
 		}
-		dup := false
+		dup, other := false, false
 		for _, e := range existing {
 			if e.Type == rec.Type && e.Name == rec.Name && strings.Trim(e.Content, `"`) == rec.Content {
 				dup = true
 			}
+			if e.Type == "TXT" && rec.Type == "TXT" && e.Name == rec.Name && singleTXT(rec.Content) != "" &&
+				strings.HasPrefix(strings.ToLower(strings.Trim(e.Content, `"`)), singleTXT(rec.Content)) {
+				other = true
+			}
 		}
 		if dup {
 			steps = append(steps, rec.Type+" "+rec.Name+" zaten var")
+			continue
+		}
+		if other { // a second SPF/DMARC record would invalidate both
+			steps = append(steps, rec.Type+" "+rec.Name+" eklenmedi: bu adda başka bir "+strings.ToUpper(strings.TrimSuffix(strings.TrimPrefix(singleTXT(rec.Content), "v="), "1"))+" kaydı var, ikincisi ikisini de geçersiz kılar; elle birleştirin")
 			continue
 		}
 		nr := cloudflare.Record{Type: rec.Type, Name: rec.Name, Content: rec.Content, TTL: 1, Priority: rec.Priority}
@@ -194,4 +203,15 @@ func (s *Server) mailWebmail(on bool) http.HandlerFunc {
 		}
 		s.mailDo(w, r, sites.MailOp{Op: "webmail_disable"}, "mail.webmail.disable")
 	}
+}
+
+// singleTXT: bir alan adında yalnız bir tane olabilen TXT kaydının (SPF, DMARC) küçük harfli öneki; başka kayıt için "".
+func singleTXT(content string) string {
+	c := strings.ToLower(content)
+	for _, p := range []string{"v=spf1", "v=dmarc1"} {
+		if strings.HasPrefix(c, p) {
+			return p
+		}
+	}
+	return ""
 }

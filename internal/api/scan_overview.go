@@ -61,13 +61,8 @@ func (s *Server) scanOverview(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "liste alınamadı")
 		return
 	}
-	if u := userOf(r); u.Role == "client" {
-		own, _ := s.st.UserSites(u.ID)
-		set := map[int64]bool{}
-		for _, id := range own {
-			set[id] = true
-		}
-		list = filterSites(list, set)
+	if own, scoped := s.scopedSiteIDs(userOf(r)); scoped {
+		list = filterSites(list, idSet(own))
 	} else if set, ok := r.Context().Value(tokenSitesKey{}).(map[int64]bool); ok {
 		list = filterSites(list, set)
 	}

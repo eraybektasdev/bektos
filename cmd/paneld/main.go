@@ -23,7 +23,7 @@ func main() {
 	agentSock := flag.String("agent-socket", "", "panel-agent unix socket (boşsa dry-run: sunucuda hiçbir şey değişmez)")
 	autoUpdate := flag.Bool("auto-update", true, "zafiyet veritabanını (bektoswp/NVD) günde bir otomatik güncelle")
 	trustProxy := flag.Bool("trust-proxy", false, "Caddy arkasındaysa true: istemci IP'sini X-Forwarded-For'dan al (yalnızca loopback'ten gelen istekte)")
-	autoBackup := flag.Bool("auto-backup", true, "tüm siteleri günde bir otomatik yedekle (son 7 yedek saklanır)")
+	autoBackup := flag.Bool("auto-backup", true, "zamanlaması olmayan tüm siteleri günde bir otomatik yedekle (site başına ayar yoksa son 7 yedek saklanır)")
 	flag.Parse()
 
 	st, err := store.Open(*db)
@@ -55,8 +55,13 @@ func main() {
 		srv.StartAutoUpdate(24 * time.Hour)
 	}
 
-	if *autoBackup && *agentSock != "" {
+	srv.AutoBackup = *autoBackup && *agentSock != ""
+	if srv.AutoBackup {
 		srv.StartBackupSchedule(24 * time.Hour)
+	}
+	if *agentSock != "" {
+		srv.StartWPPolicyScheduler() // WordPress güncelleme politikaları (her dakika bakar): yedek, güncelle, sağlık denetimi, bozulursa geri yükle
+		srv.StartBackupScheduler()   // site başına zamanlamalar (her dakika bakar); kendi satırı olan site genel günlük yedeğe girmez
 	}
 
 	srv.StartMetrics()

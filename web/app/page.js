@@ -7,8 +7,9 @@ import { parseHash, buildHash } from "./route.mjs";
 import NewSite from "./wizard";
 import SitePage from "./sitepage";
 import { SCREENS } from "./screens";
-import { ROLE_LABEL, safePage, screenAllowed } from "./screens/shared";
+import { ROLE_LABEL, isScoped, safePage, screenAllowed } from "./screens/shared";
 import ApiDocsCard from "./screens/apidocs";
+import { openFileManagerFor } from "./screens/file_manager";
 import { MySessionCards } from "./screens/my_sessions";
 import { ScanCenter } from "./screens/scan_report";
 import { AppShell, PageHeader, Card, DataTable, Pill, Modal, Drawer, FieldRow, Switch, Tabs, Icons as I } from "../components/ingot/shell/kit";
@@ -19,12 +20,9 @@ function parseEnv(t) {
   return o;
 }
 
-const KINDS = { wordpress: "WordPress", nextjs: "Next.js", node: "Node.js", static: "Statik site" };
+const KINDS = { wordpress: "WordPress", nextjs: "Next.js", node: "Node.js", static: "Statik site", php: "PHP uygulaması" };
 const dt = (v) => new Date(v).toLocaleString("tr-TR");
 const fmtSize = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB";
-const fmSize = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + " MB" : n > 1024 ? Math.round(n / 1024) + " KB" : n + " B";
-const joinP = (a, b) => (a === "/" ? "" : a) + "/" + b;
-const b64 = (buf) => { let s = ""; const u = new Uint8Array(buf); for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); };
 
 const Field = ({ label, children }) => <label className="ig-label">{label}{children}</label>;
 const Txt = ({ v, set, ...p }) => <input className="ig-field" value={v} onChange={(e) => set(e.target.value)} {...p} />;
@@ -64,7 +62,7 @@ function Auth({ needsSetup, expired, onDone }) {
 function Dashboard({ user, onLogout }) {
   // Sayfa durumu adres çubuğundaki "#/..." ile eşzamanlı tutulur (geri/ileri düğmesi, derin bağlantı, yenileme); bkz. route.mjs.
   const start = useMemo(() => parseHash(location.hash), []);
-  const [pageRaw, setPageRaw] = useState(start.page || (user.role === "client" ? "sites" : "home"));
+  const [pageRaw, setPageRaw] = useState(start.page || (isScoped(user.role) ? "sites" : "home"));
   const [siteId, setSiteId] = useState(start.siteId);
   const [sub, setSub] = useState(start.sub); // site sekmesi ya da ayarlar sekmesi
   const setPage = useCallback((p) => { setPageRaw(p); setSub(""); }, []);
@@ -73,7 +71,7 @@ function Dashboard({ user, onLogout }) {
   const [err, setErr] = useState(""); const [okMsg, setOkMsg] = useState(""); const [busyMsg, setBusyMsg] = useState("");
   const [res, setRes] = useState(null); // {title, steps, creds}
   const [sitesLoaded, setSitesLoaded] = useState(false);
-  const [bk, setBk] = useState(null); const [cl, setCl] = useState(null); const [pu, setPu] = useState(null); const [dbi, setDbi] = useState(null); const [fm, setFm] = useState(null); const [edit, setEdit] = useState(null); const [logs, setLogs] = useState(null); const [report, setReport] = useState(null);
+  const [bk, setBk] = useState(null); const [cl, setCl] = useState(null); const [pu, setPu] = useState(null); const [dbi, setDbi] = useState(null); const [logs, setLogs] = useState(null); const [report, setReport] = useState(null);
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
   const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
   const [fw, setFw] = useState(null); const [fwf, setFwf] = useState({ deny: false, ports: "", blocked: [] }); const [fwIp, setFwIp] = useState(""); const [fwLeft, setFwLeft] = useState(0); const [banIp, setBanIp] = useState(""); const [banJail, setBanJail] = useState("");
@@ -108,12 +106,14 @@ function Dashboard({ user, onLogout }) {
   const loadVuln = useCallback(() => api("/vuln").then(setVs).catch(() => {}), []);
   const loadTokens = useCallback(() => api("/tokens").then(setTokens).catch(() => {}), []);
   const rmLoad = useCallback(() => api("/remote").then(setRm).catch(() => {}), []);
-  useEffect(() => { load(); if (user.role !== "client") loadVuln(); if (user.role === "admin") loadTokens(); if (user.role !== "client") rmLoad(); }, [load, loadVuln, loadTokens, rmLoad, user.role]);
+  useEffect(() => { load(); if (!isScoped(user.role)) loadVuln(); if (user.role === "admin") loadTokens(); if (!isScoped(user.role)) rmLoad(); }, [load, loadVuln, loadTokens, rmLoad, user.role]);
   useEffect(() => { if (!vs?.updating) return; const t = setInterval(loadVuln, 3000); return () => clearInterval(t); }, [vs?.updating, loadVuln]);
 
   // run: one place for "busy / error / success" so every action reports the same way
   const run = async (label, fn) => { setErr(""); setOkMsg(""); setBusyMsg(label); try { return await fn(); } catch (x) { setErr(x.message); } finally { setBusyMsg(""); } };
   const wp = (s) => s.kind === "wordpress";
+  // katalogdan kurulan "php" sitesi: yedek, dosya yöneticisi, zamanlı görev, kaynak sınırı, askıya alma ve yayınlama yok (API reddeder)
+  const phpApp = (s) => s.kind === "php";
 
   const siteCreated = (r) => { setRes({ title: "Site kuruldu", steps: r.steps, creds: r.credentials || null }); load(); if (r.site) { setSiteId(r.site.id); setPage("site"); } else setPage("sites"); };
   const suspend = async (s) => { if (!(await confirmDialog(s.domain + " askıya alınsın mı? Ziyaretçiler 503 sayfası görür; PHP/uygulama, zamanlı görevler ve otomatik yedekler durur. Veri silinmez.", { okLabel: "Askıya al" }))) return; run("Askıya alınıyor…", async () => { const r = await api("/sites/" + s.id + "/suspend", "POST", {}); load(); setOkMsg((r.steps || []).join(" · ") || "Site askıya alındı."); }); };
@@ -258,7 +258,7 @@ function Dashboard({ user, onLogout }) {
   const dnsPoint = () => run("Kayıtlar ayarlanıyor…", async () => { const r = await api("/dns/point", "POST", { domain: pointDom.trim() }); setOkMsg(r.steps.join(" · ")); if (zone) setRecs(await api("/dns/zones/" + zone + "/records")); });
 
   // bildirimler: üst çubuktaki zil. Sunucudaki kutuyu dakikada bir (ve ekran/ zil bir şeyi değiştirince) yeniler.
-  const nfLoad = useCallback(() => { if (user.role === "client") return; api("/notifications?limit=12").then((r) => setNf({ items: r.items, unread: r.unread })).catch(() => {}); }, [user.role]);
+  const nfLoad = useCallback(() => { if (isScoped(user.role)) return; api("/notifications?limit=12").then((r) => setNf({ items: r.items, unread: r.unread })).catch(() => {}); }, [user.role]);
   useEffect(() => { nfLoad(); const t = setInterval(nfLoad, 60000); window.addEventListener("bektos:notifications-changed", nfLoad); return () => { clearInterval(t); window.removeEventListener("bektos:notifications-changed", nfLoad); }; }, [nfLoad]);
   const nfRead = (ids) => api("/notifications/read", "POST", ids ? { ids } : { all: true }).then((r) => { setNf((x) => ({ unread: r.unread, items: x.items.map((n) => (!ids || ids.includes(n.id) ? { ...n, read: true } : n)) })); window.dispatchEvent(new Event("bektos:notifications-changed")); }).catch(() => {});
   const nfNotices = nf.items.map((n) => ({ id: n.id, title: n.title, body: n.body || n.site || "", time: new Date(n.at).toLocaleString(), tone: n.level === "crit" ? "neg" : n.level === "warn" ? "warn" : "info", unread: !n.read }));
@@ -279,7 +279,7 @@ function Dashboard({ user, onLogout }) {
 
   // monitoring
   const loadMon = useCallback((h) => api("/system/metrics?hours=" + h).then(setMon).catch(() => {}), []);
-  useEffect(() => { if (user.role === "client") return; loadMon(monH); const t = setInterval(() => loadMon(monH), 60000); return () => clearInterval(t); }, [loadMon, monH, user.role]);
+  useEffect(() => { if (isScoped(user.role)) return; loadMon(monH); const t = setInterval(() => loadMon(monH), 60000); return () => clearInterval(t); }, [loadMon, monH, user.role]);
   const loadUsage = (fresh) => run("Site kullanımı ölçülüyor…", async () => setUsage(await api("/system/usage" + (fresh ? "?fresh=1" : ""))));
   useEffect(() => { if (page === "monitor" && !usage) loadUsage(false); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -313,27 +313,12 @@ function Dashboard({ user, onLogout }) {
   const puTarget = pu && sites.find((x) => x.id === Number(pu.target));
   const puRun = () => run("Aktarılıyor…", async () => { const r = await api("/sites/" + pu.site.id + "/push", "POST", { target_id: Number(pu.target), what: pu.what, confirm_domain: pu.confirm }); setPu(null); setRes({ title: "Canlıya aktarıldı", steps: r.steps }); });
 
-  // files
-  const fmLoad = (site, path) => run("Dosyalar okunuyor…", async () => { const r = await api("/sites/" + site.id + "/files?path=" + encodeURIComponent(path)); setFm({ site, path: r.path, entries: r.entries }); });
-  const fmUrl = (p) => "/api/v1/sites/" + fm.site.id + "/files/content?path=" + encodeURIComponent(p);
-  const fmEdit = (e) => run("Dosya açılıyor…", async () => { const p = joinP(fm.path, e.name);
-    if (e.size > 1048576) throw new Error("Düzenleyici en fazla 1 MB'lık dosyaları açar; büyük dosyayı indirin.");
-    const r = await apiFetch(fmUrl(p), { credentials: "same-origin" }); if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Hata");
-    const buf = await r.arrayBuffer(); if (new Uint8Array(buf).includes(0)) throw new Error("Bu bir ikili dosya, düzenlenemez; indirebilirsiniz.");
-    try { setEdit({ path: p, text: new TextDecoder("utf-8", { fatal: true }).decode(buf) }); } catch { throw new Error("Dosya UTF-8 metin değil, düzenlenemez."); } });
-  const fmSave = () => run("Kaydediliyor…", async () => { await api("/sites/" + fm.site.id + "/files/content", "PUT", { path: edit.path, data: b64(new TextEncoder().encode(edit.text)) }); setEdit(null); await fmLoad(fm.site, fm.path); });
-  const fmUpload = async (ev) => { const file = ev.target.files[0]; ev.target.value = ""; if (!file) return;
-    if (file.size > 5242880) { setErr("Dosya 5 MB'tan büyük; büyük dosyalar için SFTP kullanın."); return; }
-    if (fm.entries.some((e) => e.name === file.name) && !(await confirmDialog(file.name + " zaten var, üzerine yazılsın mı?", { danger: true, okLabel: "Evet, üzerine yaz" }))) return;
-    run("Yükleniyor…", async () => { await api("/sites/" + fm.site.id + "/files/content", "PUT", { path: joinP(fm.path, file.name), data: b64(await file.arrayBuffer()) }); await fmLoad(fm.site, fm.path); }); };
-  const fmMkdir = async () => { const n = await promptDialog("Yeni klasör adı:", { title: "Yeni klasör", okLabel: "Oluştur" }); if (!n) return; run("Oluşturuluyor…", async () => { await api("/sites/" + fm.site.id + "/files/mkdir", "POST", { path: joinP(fm.path, n) }); await fmLoad(fm.site, fm.path); }); };
-  const fmRename = async (e) => { const n = await promptDialog("Yeni ad:", { title: "Ad değiştir", defaultValue: e.name, okLabel: "Ad değiştir" }); if (!n || n === e.name) return; run("Adı değişiyor…", async () => { await api("/sites/" + fm.site.id + "/files/rename", "POST", { path: joinP(fm.path, e.name), to: joinP(fm.path, n) }); await fmLoad(fm.site, fm.path); }); };
-  const fmDelete = async (e) => { if (!(await confirmDialog(e.name + (e.type === "dir" ? " klasörü ve içindekilerin tümü" : "") + " kalıcı olarak silinsin mi? Geri alınamaz.", { danger: true }))) return; run("Siliniyor…", async () => { await api("/sites/" + fm.site.id + "/files?path=" + encodeURIComponent(joinP(fm.path, e.name)), "DELETE"); await fmLoad(fm.site, fm.path); }); };
 
   // security: vulnerability DB, account, tokens
   const saveKey = () => { setVmsg(""); api("/vuln/key", "PUT", { key }).then(() => { setKey(""); setVmsg("Anahtar kaydedildi."); loadVuln(); }).catch((x) => setVmsg(x.message)); };
   const updateVuln = (source) => { setVmsg(""); api("/vuln/update", "POST", typeof source === "string" ? { source } : {}).then(loadVuln).catch((x) => setVmsg(x.message)); };
   const refreshMe = () => api("/me").then(setMe).catch(() => {});
+  useEffect(() => { const on = () => { api("/me").then(setMe).catch(() => {}); }; window.addEventListener("bektos:me-changed", on); return () => window.removeEventListener("bektos:me-changed", on); }, []); // bayi markası değişince üst köşe hemen güncellenir
   const start2fa = () => run("Hazırlanıyor…", async () => setSec(await api("/2fa/setup", "POST", {})));
   const enable2fa = () => run("Doğrulanıyor…", async () => { const r = await api("/2fa/enable", "POST", { code: secCode }); setRecov(r.recovery_codes); setSec(null); setSecCode(""); refreshMe(); });
   const disable2fa = () => run("Kapatılıyor…", async () => { await api("/2fa/disable", "POST", { password: secPw, code: secCode }); setSecPw(""); setSecCode(""); setOkMsg("2FA kapatıldı."); refreshMe(); });
@@ -355,34 +340,34 @@ function Dashboard({ user, onLogout }) {
     { id: "assistant", label: "Asistan", icon: I.Robot, group: "Hesap", keywords: "asistan yapay zeka ai" },
     { id: "settings", label: "Ayarlar", icon: I.Settings, group: "Hesap", keywords: "ayarlar hesap parola 2fa iki adımlı api token bildirim webhook" },
   ];
-  Object.entries(SCREENS).forEach(([id, s]) => { const it = { id, label: s.label, icon: s.icon, group: s.group, roles: s.roles, keywords: s.keywords }; const at = s.after ? nav0.findIndex((n) => n.id === s.after) : -1; if (at >= 0) nav0.splice(at + 1, 0, it); else nav0.push(it); });
+  Object.entries(SCREENS).forEach(([id, s]) => { const it = { id, label: (s.roleLabels && s.roleLabels[me.role]) || s.label, icon: s.icon, group: s.group, roles: s.roles, keywords: s.keywords }; const at = s.after ? nav0.findIndex((n) => n.id === s.after) : -1; if (at >= 0) nav0.splice(at + 1, 0, it); else nav0.push(it); });
   // clients see only their sites; viewers everything but user management; admins everything
-  const nav = nav0.filter((n) => me.role === "admin" || (me.role === "viewer" && n.id !== "users" && n.id !== "assistant" && (!SCREENS[n.id] || (n.roles || []).includes("viewer"))) || (me.role === "client" && (n.id === "sites" || n.id === "settings" || (SCREENS[n.id] && (n.roles || []).includes("client")))));
+  const nav = nav0.filter((n) => me.role === "admin" || (me.role === "viewer" && n.id !== "users" && n.id !== "assistant" && (!SCREENS[n.id] || (n.roles || []).includes("viewer"))) || (isScoped(me.role) && (n.id === "sites" || n.id === "settings" || (SCREENS[n.id] && screenAllowed(n.id, me.role)))));
   const footer = [{ id: "settings", label: "Ayarlar", icon: I.Settings }];
   useEffect(() => { // sekme başlığı: geri/ileri geçmişinde ve açık sekmeler arasında hangi sayfa olduğu anlaşılsın
     const label = page === "site" ? sites.find((x) => x.id === siteId)?.domain : page === "newsite" ? "Yeni site" : nav0.find((n) => n.id === page)?.label;
-    document.title = (label ? label + " · " : "") + "bektOS";
-  }, [page, siteId, sites]); // eslint-disable-line react-hooks/exhaustive-deps
+    document.title = (label ? label + " · " : "") + (me.brand?.name || "bektOS");
+  }, [page, siteId, sites, me.brand?.name]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusTone = (s) => (["active", "running", "ok", "ready", "deployed"].includes(String(s).toLowerCase()) ? "pos" : String(s).toLowerCase() === "suspended" ? "warn" : "neutral");
 
   const siteActions = (s) => [
-    { label: "Yedekler", icon: I.Download, onClick: () => openBackups(s) },
-    { label: "Dosyalar", icon: I.FileText, onClick: () => { setEdit(null); fmLoad(s, "/"); }, hidden: !wp(s) && s.kind !== "static" },
+    { label: "Yedekler", icon: I.Download, onClick: () => openBackups(s), hidden: phpApp(s) },
+    { label: "Dosyalar", icon: I.FileText, onClick: () => { openFileManagerFor(s.id); setPage("file_manager"); }, hidden: phpApp(s) },
     { label: "Veritabanı", icon: I.Database, onClick: () => dbOpen(s), hidden: !wp(s) },
-    { label: "Klonla", icon: I.LayoutGrid, onClick: () => clOpen(s), hidden: !wp(s) },
-    { label: "Canlıya aktar", icon: I.ArrowUp, onClick: () => puOpen(s), hidden: !wp(s) },
+    { label: "Klonla", icon: I.LayoutGrid, onClick: () => clOpen(s), hidden: !wp(s) || me.role === "reseller" },
+    { label: "Canlıya aktar", icon: I.ArrowUp, onClick: () => puOpen(s), hidden: !wp(s) || me.role === "reseller" },
     { label: "Güncelle", icon: I.Refresh, onClick: () => updateWP(s), hidden: !wp(s) },
     { label: "Güvenlik taraması", icon: I.Bug, onClick: () => scan(s), hidden: !wp(s) },
-    { label: "Yeniden yayınla", icon: I.Play, onClick: () => deploy(s), hidden: wp(s) || s.kind === "static" },
-    { label: "Günlük", icon: I.FileText, onClick: () => showLogs(s), hidden: wp(s) || s.kind === "static" },
+    { label: "Yeniden yayınla", icon: I.Play, onClick: () => deploy(s), hidden: wp(s) || s.kind === "static" || phpApp(s) },
+    { label: "Günlük", icon: I.FileText, onClick: () => showLogs(s), hidden: wp(s) || s.kind === "static" || phpApp(s) },
     { label: "PHP ayarları", icon: I.Gauge, onClick: () => phOpen(s), hidden: !wp(s) },
     { label: "Önbellek (Redis)", icon: I.Gauge, onClick: () => caOpen(s), hidden: !wp(s) },
-    { label: "Kaynak limitleri", icon: I.Gauge, onClick: () => lmOpen(s), hidden: s.kind === "static" },
+    { label: "Kaynak limitleri", icon: I.Gauge, onClick: () => lmOpen(s), hidden: s.kind === "static" || phpApp(s) },
     { label: "Dizin koruması", icon: I.Shield, onClick: () => prOpen(s) },
-    { label: "Git webhook", icon: I.Play, onClick: () => hkOpen(s), hidden: wp(s) || s.kind === "static" },
+    { label: "Git webhook", icon: I.Play, onClick: () => hkOpen(s), hidden: wp(s) || s.kind === "static" || phpApp(s) },
     { label: "SFTP erişimi", icon: I.Download, onClick: () => sfOpen(s), hidden: s.kind === "static" },
-    { label: "Zamanlı görevler", icon: I.Clock, onClick: () => crOpen(s), hidden: s.kind === "static" },
-    { label: "Askıya al", icon: I.Clock, onClick: () => suspend(s), hidden: me.role !== "admin" || s.status === "suspended" },
+    { label: "Zamanlı görevler", icon: I.Clock, onClick: () => crOpen(s), hidden: s.kind === "static" || phpApp(s) },
+    { label: "Askıya al", icon: I.Clock, onClick: () => suspend(s), hidden: me.role !== "admin" || s.status === "suspended" || phpApp(s) },
     { label: "Geri aç", icon: I.Play, onClick: () => resume(s), hidden: me.role !== "admin" || s.status !== "suspended" },
     { label: "Sil", icon: I.Trash, onClick: () => del(s), danger: true },
   ];
@@ -393,13 +378,13 @@ function Dashboard({ user, onLogout }) {
     backupNow: (s) => run("Yedek alınıyor…", async () => { const r = await api("/sites/" + s.id + "/backups", "POST", {}); if (r.remote_error) setErr("Yedek alındı ama uzağa kopyalanamadı: " + r.remote_error); else setOkMsg("Yedek alındı."); }),
     updateWP, deploy, scan, del,
     backups: openBackups, db: dbOpen, clone: clOpen, push: puOpen, php: phOpen, cache: caOpen, limits: lmOpen, protect: prOpen, hook: hkOpen, sftp: sfOpen, extradb: exOpen, cron: crOpen, logs: showLogs,
-    files: (s) => { setEdit(null); fmLoad(s, "/"); },
+    files: (s) => { openFileManagerFor(s.id); setPage("file_manager"); },
     malware: (s) => { malScan(s); setPage("security"); }, remove: del,
   };
 
   return (
-    <AppShell brand="bektOS" layout="panel" nav={nav} footer={footer} page={page === "site" || page === "newsite" ? "sites" : page} onNavigate={setPage} user={{ name: me.username, email: ROLE_LABEL[me.role] || me.role, initials: me.username.slice(0, 2).toUpperCase() }}
-      notifications={nfNotices} notifyFeed={me.role === "client" ? undefined : { unread: nf.unread, onRead: (id) => nfRead([id]), onReadAll: () => nfRead(null), onViewAll: () => setPage("notifications") }}
+    <AppShell brand={me.brand?.name || "bektOS"} brandLogo={me.brand?.logo_url || undefined} workspace={me.brand?.name || "bektOS"} layout="panel" nav={nav} footer={footer} page={page === "site" || page === "newsite" ? "sites" : page} onNavigate={setPage} user={{ name: me.username, email: ROLE_LABEL[me.role] || me.role, initials: me.username.slice(0, 2).toUpperCase() }}
+      notifications={nfNotices} notifyFeed={isScoped(me.role) ? undefined : { unread: nf.unread, onRead: (id) => nfRead([id]), onReadAll: () => nfRead(null), onViewAll: () => setPage("notifications") }}
       onSignOut={async () => { await api("/logout", "POST", {}); onLogout(); }}
       commands={[
         ...(me.role !== "client" ? [{ id: "new", label: "Yeni site ekle", icon: I.Plus, run: () => setPage("newsite") }] : []),
@@ -412,7 +397,7 @@ function Dashboard({ user, onLogout }) {
       {okMsg && <div className="bk-banner" data-tone="pos"><span>{okMsg}</span><button className="ig-ghost" onClick={() => setOkMsg("")}>Kapat</button></div>}
 
       {page === "sites" && <>
-        <PageHeader title="Siteler" sub="Alan adınızın A kaydı bu sunucunun IP'sine yönlenmiş olmalı (SSL için)." actions={me.role === "client" ? undefined : <div style={{ display: "flex", gap: 8 }}><Btn onClick={imOpen}>İçe aktar</Btn><button className="ig-primary" onClick={() => setPage("newsite")}><I.Plus size={15} />Yeni site</button></div>} />
+        <PageHeader title="Siteler" sub="Alan adınızın A kaydı bu sunucunun IP'sine yönlenmiş olmalı (SSL için)." actions={me.role === "client" ? undefined : <div style={{ display: "flex", gap: 8 }}>{me.role !== "reseller" && <Btn onClick={imOpen}>İçe aktar</Btn>}<button className="ig-primary" onClick={() => setPage("newsite")}><I.Plus size={15} />Yeni site</button></div>} />
         <Note>Bir alan adına tıklayarak o sitenin yönetim ekranını açın.</Note>
         <DataTable title="Siteleriniz" rows={sites.map((s) => ({ ...s, id: String(s.id) }))}
           tabs={{ label: "Tür", value: (s) => KINDS[s.kind] || s.kind, options: [...new Set(sites.map((s) => KINDS[s.kind] || s.kind))] }}
@@ -423,7 +408,7 @@ function Dashboard({ user, onLogout }) {
           actions={(s) => siteActions(sites.find((x) => String(x.id) === s.id))} />
       </>}
 
-      {page === "newsite" && <NewSite ui={ui} api={api} parseEnv={parseEnv} busy={busyMsg} onRun={run} onCancel={() => setPage("sites")} onDone={siteCreated} />}
+      {page === "newsite" && <NewSite ui={ui} api={api} parseEnv={parseEnv} kinds={me.role === "reseller" ? ["wordpress", "static"] : undefined} busy={busyMsg} onRun={run} onCancel={() => setPage("sites")} onDone={siteCreated} />}
 
       {page === "site" && (() => { const cur = sites.find((x) => x.id === siteId); return cur ? <SitePage ui={ui} api={api} site={cur} tab={sub} onTab={setSub} busy={busyMsg} canEdit={me.role === "admin"} canScan={me.role !== "viewer"} onBack={() => setPage("sites")} h={siteH} /> : !sitesLoaded ? <Note>Okunuyor…</Note> : <><PageHeader title="Site bulunamadı" sub="Adres eski olabilir ya da bu siteye erişiminiz yok." actions={<Btn onClick={() => setPage("sites")}>← Siteler</Btn>} /></>; })()}
 
@@ -461,7 +446,7 @@ function Dashboard({ user, onLogout }) {
       </>}
 
       {page === "backup" && <>
-        <PageHeader title="Yedekleme" sub="Her gün otomatik yedek alınır; sunucuda son 7 yedek saklanır. Tek tek yedekler için Siteler sayfasındaki ⋯ menüsünden “Yedekler”i açın." />
+        <PageHeader title="Yedekleme" sub="Zamanlaması olmayan siteler her gün yedeklenir (son 7 yedek saklanır). Site başına zamanlama, saklama sayısı, kapsam, tek dosya geri yükleme ve indirme için “Yedek yöneticisi”ni kullanın." actions={<Btn kind="primary" onClick={() => setPage("backup_manager")}>Yedek yöneticisi</Btn>} />
         <Card title="Uzak yedek (sunucu dışına kopya)" action={<Pill tone={rm?.configured ? "pos" : "neutral"}>{rm?.configured ? "açık" + (rm.encrypted ? " · şifreli" : " · şifresiz") : "kapalı"}</Pill>}
           sub="Yedekler aynı diskte kalırsa disk giderken onlar da gider. Amazon S3, Cloudflare R2, Backblaze B2, Hetzner, MinIO gibi S3 uyumlu bir depoya otomatik kopya alınır. Parola girerseniz dosyalar yüklenmeden önce şifrelenir; parolayı kaybederseniz yedekler açılamaz.">
           <div className="bk-stack">
@@ -509,7 +494,7 @@ function Dashboard({ user, onLogout }) {
         </Card>
         <Card title="Hesaplar">
           {us.map((u) => <div key={u.id} className="bk-stack" style={{ borderTop: "1px solid var(--ig-border, #e5e5e5)", padding: "10px 0" }}>
-            <div style={{ display: "flex", gap: 8, alignItems: "center" }}><span className="ig-strong" style={{ flex: 1 }}>{u.username}{u.email && <span className="ig-muted"> · {u.email}</span>}</span><Pill tone={u.role === "admin" ? "pos" : "neutral"}>{u.role === "admin" ? "yönetici" : u.role === "viewer" ? "izleyici" : "müşteri"}</Pill>{u.disabled && <Pill tone="warn">askıda</Pill>}{u.totp_enabled && <Pill>2FA</Pill>}{u.role === "client" && !u.disabled && <Btn disabled={!!busyMsg} onClick={() => usImp(u)}>Müşteri olarak gir</Btn>}{u.id !== me.id && <Btn disabled={!!busyMsg} onClick={() => usDel(u)}>Sil</Btn>}</div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}><span className="ig-strong" style={{ flex: 1 }}>{u.username}{u.email && <span className="ig-muted"> · {u.email}</span>}</span><Pill tone={u.role === "admin" ? "pos" : "neutral"}>{u.role === "admin" ? "yönetici" : u.role === "viewer" ? "izleyici" : u.role === "reseller" ? "bayi" : "müşteri"}</Pill>{u.disabled && <Pill tone="warn">askıda</Pill>}{u.totp_enabled && <Pill>2FA</Pill>}{u.role === "client" && !u.disabled && <Btn disabled={!!busyMsg} onClick={() => usImp(u)}>Müşteri olarak gir</Btn>}{u.id !== me.id && <Btn disabled={!!busyMsg} onClick={() => usDel(u)}>Sil</Btn>}</div>
             {u.role === "client" && pk.length > 0 && <div style={{ display: "flex", gap: 8, alignItems: "center" }}><Note>Paket:</Note><select className="ig-field" style={{ width: 220 }} value={u.package_id || 0} disabled={!!busyMsg} onChange={(e) => usPkg(u, e.target.value)}><option value={0}>Paket yok</option>{pk.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></div>}
             {u.role === "client" && <div style={{ display: "flex", gap: 14, flexWrap: "wrap" }}>{sites.map((s) => <label key={s.id} style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" disabled={!!busyMsg} checked={(u.sites || []).includes(s.id)} onChange={(e) => usSites(u, s.id, e.target.checked)} />{s.domain}</label>)}{sites.length === 0 && <Note>Site yok.</Note>}</div>}
           </div>)}
@@ -778,16 +763,16 @@ function Dashboard({ user, onLogout }) {
         <Note>Dosya ve yedek boyutları sitenin klasöründen ölçülür (5 dakika önbellekli; büyük sitelerde ölçüm birkaç saniye sürebilir). İşlemci yüzdesi her sürecin ömrü boyunca ortalamasıdır, anlık değil. PHP siteleri yalnızca istek işlenirken süreç taşır; boşta "—" görünür.</Note>
       </>}
 
-      {SCREENS[page] && screenAllowed(page, me.role) && (() => { const C = SCREENS[page].Component; return <C ui={ui} api={api} sites={sites} me={me} h={siteH} busy={busyMsg} run={run} />; })()}
+      {SCREENS[page] && screenAllowed(page, me.role) && (() => { const C = SCREENS[page].Component; return <C ui={ui} api={api} sites={sites} me={me.role === "reseller" && !SCREENS[page].rawRole ? { ...me, role: "client" } : me} h={siteH} busy={busyMsg} run={run} />; })()}
 
       {page === "settings" && (() => {
         // Ayarlar sekmeleri adreste tutulur (#/settings/api); rolün göremediği bir sekme adı "Güvenlik"e düşer.
-        const tabs = [{ id: "security", label: "Güvenlik" }, { id: "sessions", label: "Oturumlar" }, ...(me.role !== "client" ? [{ id: "notifications", label: "Bildirimler" }] : []), { id: "api", label: me.role === "admin" ? "API ve entegrasyon" : "API ve sistem" }];
+        const tabs = [{ id: "security", label: "Güvenlik" }, { id: "sessions", label: "Oturumlar" }, ...(!isScoped(me.role) ? [{ id: "notifications", label: "Bildirimler" }] : []), { id: "api", label: me.role === "admin" ? "API ve entegrasyon" : "API ve sistem" }];
         const tab = tabs.some((t) => t.id === sub) ? sub : "security";
         return <>
         <PageHeader title="Ayarlar" sub={"Oturum: " + me.username} />
         <div className="ig-tabs-scroll"><Tabs label="Ayar bölümleri" value={tab} onChange={setSub} items={tabs} /></div>
-        {tab === "notifications" && me.role !== "client" && <Card title="Bildirimler" sub="Webhook ve e-posta kanalları, hangi olayın nereye gideceği ve sessiz saatler artık Bildirimler sayfasında.">
+        {tab === "notifications" && !isScoped(me.role) && <Card title="Bildirimler" sub="Webhook ve e-posta kanalları, hangi olayın nereye gideceği ve sessiz saatler artık Bildirimler sayfasında.">
           <div><Btn kind="primary" onClick={() => setPage("notifications")}>Bildirimler sayfasını aç</Btn></div>
         </Card>}
         {tab === "sessions" && <MySessionCards ui={ui} api={api} />}
@@ -818,7 +803,7 @@ function Dashboard({ user, onLogout }) {
             <div><Btn kind="primary" onClick={() => setPage("api_tokens")}>API anahtarlarını yönet</Btn></div>
           </div>
         </Card>}
-        {tab === "api" && <ApiDocsCard role={me.role} />}
+        {tab === "api" && <ApiDocsCard role={isScoped(me.role) ? "client" : me.role} />}
       </>; })()}
 
 
@@ -867,17 +852,18 @@ function Dashboard({ user, onLogout }) {
         </div>
       </Modal>}
 
-      {bk && <Drawer title={"Yedekler: " + bk.site.domain} sub="Her gün otomatik yedek alınır, sunucuda son 7 yedek saklanır." onClose={() => setBk(null)}
+      {bk && <Drawer title={"Yedekler: " + bk.site.domain} sub="Zamanlama, saklama sayısı ve tek dosya geri yükleme için Yedek yöneticisi sayfasını kullanın." onClose={() => setBk(null)}
         footer={<Btn kind="primary" disabled={!!busyMsg} onClick={makeBackup}>Şimdi yedekle</Btn>}>
         {bk.list.length === 0 && <Note>Henüz yedek yok.</Note>}
-        {bk.list.map((b) => (<div className="ig-list-row" key={b.name} style={{ flexWrap: "wrap" }}><div style={{ flex: 1, minWidth: 180 }}><span className="ig-strong">{dt(b.created_at)}</span><div style={{ display: "flex", gap: 6, marginTop: 4 }}><Pill>{fmtSize(b.size)}</Pill>{b.local && <Pill tone="info">sunucuda</Pill>}{b.remote && <Pill tone="pos">uzakta</Pill>}</div></div>
+        {bk.list.map((b) => (<div className="ig-list-row" key={b.name} style={{ flexWrap: "wrap" }}><div style={{ flex: 1, minWidth: 180 }}><span className="ig-strong">{dt(b.created_at)}</span><div style={{ display: "flex", gap: 6, marginTop: 4 }}><Pill>{{ files: "Dosyalar", db: "Veritabanı" }[b.scope] || "Tam"}</Pill><Pill>{fmtSize(b.size)}</Pill>{b.local && <Pill tone="info">sunucuda</Pill>}{b.remote && <Pill tone="pos">uzakta</Pill>}</div></div>
+          {me.role !== "viewer" && b.local && <a className="ig-btn" href={"/api/v1/sites/" + bk.site.id + "/backups/" + b.name + "/download"} download>İndir</a>}
           <Btn disabled={!!busyMsg} onClick={() => restoreBackup(b)}>{b.local ? "Geri yükle" : "Uzaktan geri yükle"}</Btn><Btn kind="danger" disabled={!!busyMsg} onClick={() => delBackup(b)}>Sil</Btn></div>))}
       </Drawer>}
 
       {ph && <Drawer title={"PHP ayarları: " + ph.site.domain} sub={"Şu an PHP " + ph.version + ". Boş bırakılan alan PHP varsayılanını kullanır."} onClose={() => setPh(null)}
         footer={<Btn kind="primary" disabled={!!busyMsg} onClick={phSave}>Uygula</Btn>}>
         <Field label="PHP sürümü"><select className="ig-field" value={phf.version} onChange={(e) => setPhf({ ...phf, version: e.target.value })}>{ph.installed.map((v) => <option key={v} value={v}>PHP {v}{v === ph.version ? " (şu an)" : ""}</option>)}</select></Field>
-        {ph.installed.length < 2 && <Note>Sunucuda yalnızca PHP {ph.installed[0]} kurulu. Başka sürüm için önce sunucuya kurulması gerekir (docs/php.md).</Note>}
+        {ph.installed.length < 2 && <Note>Sunucuda yalnızca PHP {ph.installed[0]} kurulu. Başka sürüm için yönetici önce PHP yöneticisi ekranından kurmalıdır (docs/php.md).</Note>}
         <div className="bk-form">
           <Field label={"Bellek sınırı (varsayılan " + ph.defaults.memory_limit + ")"}><Txt v={phf.memory_limit} set={(v) => setPhf({ ...phf, memory_limit: v })} placeholder="256M" /></Field>
           <Field label={"En büyük yükleme (varsayılan " + ph.defaults.upload_max_filesize + ")"}><Txt v={phf.upload_max_filesize} set={(v) => setPhf({ ...phf, upload_max_filesize: v })} placeholder="64M" /></Field>
@@ -1000,21 +986,6 @@ function Dashboard({ user, onLogout }) {
           {dbi.info.tables.slice(0, 15).map((t) => <FieldRow key={t.name} label={t.name} value={fmtSize(t.size_kb * 1024) + " · ~" + t.rows + " satır"} />)}</details>
       </Drawer>}
 
-      {fm && <Drawer title={"Dosyalar: " + fm.site.domain} onClose={() => { setFm(null); setEdit(null); }}
-        sub={<span className="bk-crumbs"><a onClick={() => fmLoad(fm.site, "/")}>site kökü</a>{fm.path.split("/").filter(Boolean).map((seg, i, a) => <span key={i}> / <a onClick={() => fmLoad(fm.site, "/" + a.slice(0, i + 1).join("/"))}>{seg}</a></span>)}</span>}
-        footer={me.role === "viewer" ? null : edit ? <><Btn onClick={() => setEdit(null)}>Vazgeç</Btn><Btn kind="primary" disabled={!!busyMsg} onClick={fmSave}>Kaydet</Btn></> :
-          <><Btn onClick={fmMkdir}>Yeni klasör</Btn><label className="ig-btn" style={{ cursor: "pointer" }}>Dosya yükle<input type="file" onChange={fmUpload} style={{ display: "none" }} /></label></>}>
-        {edit ? <div className="bk-stack"><span className="ig-strong" style={{ wordBreak: "break-all" }}>{edit.path}</span>
-          <textarea className="ig-field" rows={18} spellCheck={false} value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} style={{ font: "13px ui-monospace,monospace" }} />
-          <Note>Kod dosyalarını değiştirmeden önce yedek almanız önerilir; kayıt eski içeriğin üzerine yazar.</Note></div> :
-          <div>{fm.path !== "/" && <div className="ig-list-row"><a style={{ cursor: "pointer" }} onClick={() => fmLoad(fm.site, fm.path.replace(/\/[^/]*$/, "") || "/")}>⬆ üst klasör</a></div>}
-            {fm.entries.length === 0 && <Note>Klasör boş.</Note>}
-            {fm.entries.map((e) => (<div className="ig-list-row" key={e.name} style={{ flexWrap: "wrap" }}><div style={{ flex: 1, minWidth: 160, wordBreak: "break-all" }}>
-              {e.type === "dir" ? <a style={{ cursor: "pointer" }} className="ig-strong" onClick={() => fmLoad(fm.site, joinP(fm.path, e.name))}>📁 {e.name}</a> : <span className="ig-strong">{e.type === "link" ? "🔗 " : "📄 "}{e.name}</span>}
-              <Note>{e.type === "dir" ? "" : fmSize(e.size) + " · "}{dt(e.mod_time * 1000)}</Note></div>
-              {e.type === "file" && <>{me.role !== "viewer" && <button className="ig-ghost" onClick={() => fmEdit(e)}>Düzenle</button>}<a className="ig-ghost" href={fmUrl(joinP(fm.path, e.name))}>İndir</a></>}
-              {me.role !== "viewer" && <><button className="ig-ghost" onClick={() => fmRename(e)}>Ad değiştir</button><button className="ig-ghost ig-danger" onClick={() => fmDelete(e)}>Sil</button></>}</div>))}</div>}
-      </Drawer>}
     </AppShell>
   );
 }

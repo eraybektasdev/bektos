@@ -33,6 +33,7 @@
 .ig-sb-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 18px 16px 10px 20px; }
 .ig-sidebar[data-collapsed="true"] .ig-sb-head { justify-content: center; padding: 18px 0 10px; }
 .ig-brand { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; letter-spacing: -0.02em; color: var(--ig-ink); white-space: nowrap; min-width: 0; }
+.ig-brand-logo { width: 24px; height: 24px; border-radius: 7px; object-fit: contain; background: var(--ig-chip); flex-shrink: 0; }
 .ig-brand-mark { width: 24px; height: 24px; border-radius: 7px; background: var(--ig-accent); color: #fff; display: grid; place-items: center; flex-shrink: 0; }
 .ig-sq { width: 28px; height: 28px; border-radius: 6px; background: var(--ig-surface); box-shadow: inset 0 0 0 .85px var(--ig-line); display: grid; place-items: center; color: var(--ig-muted); flex-shrink: 0; }
 .ig-sq:hover { color: var(--ig-ink); }

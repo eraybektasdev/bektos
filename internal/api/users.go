@@ -13,8 +13,11 @@ import (
 )
 
 // Roles: admin (everything), viewer (read-only, no file contents), client (only the sites assigned to it,
-// never server-level settings, never creating or deleting sites).
-func validRole(r string) bool { return r == "admin" || r == "viewer" || r == "client" }
+// never server-level settings, never creating or deleting sites), reseller (own customers and sites within a quota;
+// bkz. resellers.go, docs/bayiler.md).
+func validRole(r string) bool {
+	return r == "admin" || r == "viewer" || r == "client" || r == "reseller"
+}
 
 var ownAccountPaths = map[string]bool{
 	"/api/v1/logout": true, "/api/v1/me": true, "/api/v1/password": true,
@@ -32,12 +35,20 @@ func (s *Server) roleAllows(u *store.User, r *http.Request) bool {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/notifications/read" {
 			return true // izleyici yalnızca kendi okundu durumunu değiştirir
 		}
-		return (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasSuffix(r.URL.Path, "/files/content") &&
+		return (r.Method == http.MethodGet || r.Method == http.MethodHead) && !strings.HasSuffix(r.URL.Path, "/files/content") && !strings.HasSuffix(r.URL.Path, "/download") &&
 			!strings.HasPrefix(r.URL.Path, "/api/v1/users") && !strings.HasPrefix(r.URL.Path, "/api/v1/tokens") &&
-			!strings.HasPrefix(r.URL.Path, "/api/v1/logins")
+			!strings.HasPrefix(r.URL.Path, "/api/v1/logins") && !strings.HasPrefix(r.URL.Path, "/api/v1/reseller")
+	case "reseller":
+		return s.resellerAllows(u, r)
 	case "client":
 		if r.URL.Path == "/api/v1/sites" && r.Method == http.MethodGet {
 			return true // the handler filters the list
+		}
+		if r.URL.Path == "/api/v1/uptime" && r.Method == http.MethodGet {
+			return true // uptimeAll yalnızca müşterinin kendi sitelerini döndürür
+		}
+		if r.URL.Path == "/api/v1/traffic/sites" && r.Method == http.MethodGet {
+			return true // trafficSites yalnızca müşterinin kendi sitelerini döndürür
 		}
 		if r.URL.Path == "/api/v1/ssl" && r.Method == http.MethodGet {
 			return true // sslList yalnızca müşterinin kendi sitelerini döndürür
@@ -99,6 +110,10 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validRole(b.Role) {
 		writeErr(w, 400, "rol admin, viewer veya client olmalı")
+		return
+	}
+	if b.Role == "reseller" {
+		writeErr(w, 400, "bayi hesabı kota ve marka bilgisiyle Bayiler sayfasından (POST /resellers) açılır")
 		return
 	}
 	email, err := cleanEmail(b.Email)
@@ -172,6 +187,12 @@ func (s *Server) setUserSites(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "müşteri kullanıcısı bulunamadı")
 		return
 	}
+	if owner := s.st.UserOwner(id); owner != 0 { // bayinin müşterisine başka sahibin sitesi atanamaz (bayi onu göremez)
+		if bad := s.st.ForeignSitesFor(owner, b.Sites); len(bad) > 0 {
+			writeErr(w, 400, "bu müşteri bir bayiye ait; yalnızca o bayinin siteleri atanabilir")
+			return
+		}
+	}
 	var pkg *store.Package
 	if pid := s.st.UserPackageID(id); pid != 0 {
 		pkg, _ = s.st.PackageByID(pid)
@@ -207,6 +228,18 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	s.userMu.Lock()
 	defer s.userMu.Unlock()
+	if u.Role == "reseller" { // müşterisi/sitesi olan bayi silinemez (veri sahipsiz kalmasın)
+		if rs, err := s.st.ResellerByID(u.ID); err == nil && (rs.Clients > 0 || rs.Sites > 0) {
+			s.audit(r, "user.delete.failed", fmt.Sprintf("%s: bayinin %d müşterisi, %d sitesi var", u.Username, rs.Clients, rs.Sites))
+			writeErr(w, 409, fmt.Sprintf("bayinin %d müşterisi ve %d sitesi var; önce onları silin", rs.Clients, rs.Sites))
+			return
+		}
+		if s.resellerCreating(u.ID) { // süren kurulum bitince site bu bayiye bağlanacak (resellers.go)
+			s.audit(r, "user.delete.failed", u.Username+": bayinin süren site kurulumu var")
+			writeErr(w, 409, "bayinin şu an süren bir site kurulumu var; bitince yeniden deneyin")
+			return
+		}
+	}
 	if u.Role == "admin" && !u.Disabled {
 		if n, _ := s.st.CountActiveRoleExcept("admin", u.ID); n < 1 {
 			writeErr(w, 400, "son yönetici silinemez")

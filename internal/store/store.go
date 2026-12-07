@@ -157,6 +157,21 @@ CREATE INDEX IF NOT EXISTS logins_at ON logins(at)`); err != nil {
 			return err
 		}
 	}
+	if err := s.migrateBackupSchedules(); err != nil {
+		return err
+	}
+	if err := s.migrateWPPolicies(); err != nil {
+		return err
+	}
+	if err := s.migrateUptime(); err != nil {
+		return err
+	}
+	if err := s.migrateTraffic(); err != nil {
+		return err
+	}
+	if err := s.migrateResellers(); err != nil {
+		return err
+	}
 	return s.migrateNotifications()
 }
 

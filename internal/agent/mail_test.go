@@ -105,7 +105,10 @@ func TestMailSetupAndBoxes(t *testing.T) {
 	}
 	users := h.files["/etc/dovecot/bektos-users"]
 	line := strings.TrimSpace(users)
-	hash := strings.TrimPrefix(line, "ali@ornek.com:{BLF-CRYPT}")
+	hash, rest, _ := strings.Cut(strings.TrimPrefix(line, "ali@ornek.com:{BLF-CRYPT}"), ":")
+	if rest != ":::::" {
+		t.Fatalf("kotasız kutu da userdb alanlarını taşımalı (yoksa Dovecot \"missing userdb info\" ile girişi reddeder): %q", line)
+	}
 	if hash == line || bcrypt.CompareHashAndPassword([]byte(hash), []byte("uzun-bir-parola-123")) != nil {
 		t.Fatalf("parola bcrypt olarak yazılmalı: %q", line)
 	}

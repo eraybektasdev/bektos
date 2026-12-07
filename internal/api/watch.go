@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bektos/bektos/internal/store"
 )
 
 // Arka plan izleyici: site erişilebilirliği (dakikada bir) ve SSL sertifika süresi (6 saatte bir).
@@ -35,6 +37,14 @@ type watchState struct {
 	mu      sync.Mutex
 	sites   map[string]*downState
 	sslLast time.Time
+	// sftpLast: ek SFTP hesaplarının kota denetiminin son zamanı
+	sftpLast time.Time
+	// pruneLast: uptime geçmişinin son temizlik zamanı
+	pruneLast time.Time
+	// trafik toplama (internal/api/traffic.go): son toplama zamanı ve erişim günlüğünün açık olup olmadığı (0 bilinmiyor, 1 açık, 2 kapalı)
+	trafficMu    sync.Mutex
+	trafficLast  time.Time
+	trafficState int
 	// probe: bir sitenin yerel Caddy üzerinden yanıt verip vermediğini yoklar (testlerde değiştirilir).
 	probe func(ctx context.Context, domain string) error
 }
@@ -67,6 +77,12 @@ func (s *Server) StartWatch() {
 	}()
 }
 
+// probePorts are where the local Caddy listens (tests point them at a stand-in server).
+var probePorts = struct{ https, http string }{"443", "80"}
+
+// maintHeader is set by the agent's maintenance-mode response (internal/agent/redirects.go); such a 503 is not an outage.
+const maintHeader = "X-Bektos-Maintenance"
+
 // probeLocal siteyi bu sunucudaki Caddy'ye (127.0.0.1:443, SNI ve Host = alan adı) yoklar. Sertifika doğrulanmaz
 // (amaç erişilebilirlik; sertifika süresi ayrıca izlenir). 5xx ya da bağlantı hatası = kapalı; 2xx-4xx (yönlendirme,
 // parola koruması dahil) = açık. 443 kapalıysa 80 denenir.
@@ -92,11 +108,14 @@ func probeLocal(ctx context.Context, domain string) error {
 			return 0, err
 		}
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusServiceUnavailable && resp.Header.Get(maintHeader) != "" {
+			return http.StatusOK, nil // planned: the owner switched maintenance mode on
+		}
 		return resp.StatusCode, nil
 	}
-	code, err := do("https", "443")
+	code, err := do("https", probePorts.https)
 	if err != nil {
-		if code2, err2 := do("http", "80"); err2 == nil {
+		if code2, err2 := do("http", probePorts.http); err2 == nil {
 			code, err = code2, nil
 		}
 	}
@@ -113,6 +132,8 @@ func probeLocal(ctx context.Context, domain string) error {
 func (s *Server) watchOnce(now time.Time) {
 	s.watchSites(now)
 	s.watchSSL(now)
+	s.watchSFTPQuota(now)
+	s.collectTraffic(now, trafficEvery)
 }
 
 func (s *Server) watchSites(now time.Time) {
@@ -127,6 +148,7 @@ func (s *Server) watchSites(now time.Time) {
 	type res struct {
 		domain string
 		err    error
+		ms     int
 	}
 	var targets []string
 	for _, site := range list {
@@ -144,10 +166,23 @@ func (s *Server) watchSites(now time.Time) {
 			defer func() { <-sem; wg.Done() }()
 			ctx, cancel := context.WithTimeout(context.Background(), probeTimeout+6*time.Second)
 			defer cancel()
-			out[i] = res{d, probe(ctx, d)}
+			t0 := time.Now()
+			e := probe(ctx, d)
+			out[i] = res{d, e, int(time.Since(t0).Milliseconds())}
 		}()
 	}
 	wg.Wait()
+	s.recordUptime(now, func() ([]string, []store.UptimeCheck) {
+		ds := make([]string, len(out))
+		cs := make([]store.UptimeCheck, len(out))
+		for i, r := range out {
+			ds[i], cs[i] = r.domain, store.UptimeCheck{OK: r.err == nil, MS: r.ms}
+			if r.err != nil {
+				cs[i].Err = r.err.Error()
+			}
+		}
+		return ds, cs
+	})
 
 	s.watch.mu.Lock()
 	if s.watch.sites == nil {

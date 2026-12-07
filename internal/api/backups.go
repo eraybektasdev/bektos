@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"io"
 	"log"
 	"net/http"
 	"sort"
@@ -101,9 +102,24 @@ func (s *Server) createBackup(w http.ResponseWriter, r *http.Request) {
 	if site == nil {
 		return
 	}
+	var body struct {
+		Scope string `json:"scope"` // all (default) | files | db
+	}
+	if err := decode(r, &body); err != nil && !errors.Is(err, io.EOF) {
+		writeErr(w, 400, "geçersiz istek")
+		return
+	}
+	if !sites.ValidBackupScope(body.Scope) {
+		writeErr(w, 400, "scope: all, files veya db olmalı")
+		return
+	}
+	if body.Scope == sites.BackupScopeDB && site.Kind != "wordpress" {
+		writeErr(w, 400, "yalnız veritabanı yedeği yalnızca WordPress siteleri için")
+		return
+	}
 	s.createMu.Lock()
 	defer s.createMu.Unlock()
-	b, err := s.prov.Backup(site.Domain)
+	b, err := s.doBackup(site.Domain, body.Scope)
 	if err != nil {
 		s.audit(r, "backup.failed", site.Domain)
 		writeErr(w, 500, "yedek alınamadı: "+err.Error())
@@ -117,7 +133,7 @@ func (s *Server) createBackup(w http.ResponseWriter, r *http.Request) {
 	} else if up {
 		s.audit(r, "backup.remote", site.Domain+" "+b.Name)
 	}
-	writeJSON(w, 200, map[string]any{"name": b.Name, "size": b.Size, "created_at": b.CreatedAt, "local": b.Local, "remote": up, "remote_error": uerr})
+	writeJSON(w, 200, map[string]any{"name": b.Name, "size": b.Size, "created_at": b.CreatedAt, "local": b.Local, "scope": sites.BackupScopeOf(b.Name), "remote": up, "remote_error": uerr})
 }
 
 type restoreReq struct {
@@ -197,21 +213,10 @@ func (s *Server) backupAll() {
 		if !backupable(site.Kind) || site.Status == "suspended" { // askıdaki site yedeklenmez (havuz/servis kapalı)
 			continue
 		}
-		s.createMu.Lock()
-		b, err := s.prov.Backup(site.Domain)
-		s.createMu.Unlock()
-		if err != nil {
-			log.Printf("zamanlı yedek %s: %v", site.Domain, err)
-			s.st.Audit("zamanlayıcı", "backup.failed", site.Domain)
-			s.emit(Event{Kind: "backup_failed", Level: "crit", Site: site.Domain, Title: "Otomatik yedek başarısız: " + site.Domain, Body: err.Error()})
+		if _, err := s.st.BackupScheduleOf(site.ID); err == nil { // kendi zamanlaması olan site genel varsayılana tabi değil
 			continue
 		}
-		s.st.Audit("zamanlayıcı", "backup.create", site.Domain+" "+b.Name)
-		if _, uerr := s.uploadRemote(site.Domain, b.Name); uerr != "" {
-			log.Printf("uzak yedek %s: %v", site.Domain, uerr)
-			s.st.Audit("zamanlayıcı", "backup.remote.failed", site.Domain+" "+b.Name)
-			s.emit(Event{Kind: "backup_failed", Level: "warn", Site: site.Domain, Title: "Uzak yedek yüklenemedi: " + site.Domain, Body: uerr})
-		}
+		_, _ = s.scheduledBackup(site, sites.BackupScopeAll)
 	}
 }
 

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -19,6 +20,16 @@ var tablePrefixRe = regexp.MustCompile(`\$table_prefix\s*=\s*'([A-Za-z0-9_]{1,40
 // database password), and the old address is replaced everywhere in the database.
 // staging=true additionally blocks search engines and puts the site behind a password.
 func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.cloneCore(src, dst, backup, staging, false)
+}
+
+// cloneCore is Clone without taking the agent lock (the caller holds it). external=true: backup is an archive that came
+// from ANOTHER server (src is only the name it is stored under, no site of that name has to exist here); the address
+// to replace is read from the restored database, and anything that is not a plain file or folder is dropped, because
+// the archive is not trusted the way this server's own backups are.
+func (l *Linux) cloneCore(src, dst, backup string, staging, external bool) (res sites.Result, err error) {
 	src, err = sites.ValidateDomain(src)
 	if err != nil {
 		return res, err
@@ -27,27 +38,33 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 	if err != nil {
 		return res, err
 	}
-	if src == dst {
+	if src == dst && !external {
 		return res, fmt.Errorf("hedef alan adı kaynakla aynı olamaz")
 	}
-	if strings.HasPrefix(dst, src) { // the replacement would otherwise rewrite its own output (a.com → a.com.tr → a.com.tr.tr)
+	if strings.HasPrefix(dst, src) && src != dst { // the replacement would otherwise rewrite its own output (a.com → a.com.tr → a.com.tr.tr)
 		return res, fmt.Errorf("hedef alan adı kaynak alan adıyla başlamamalı")
 	}
 	if backup != "" && !ValidBackupName(backup) {
 		return res, fmt.Errorf("geçersiz yedek adı")
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	ctx := context.Background()
+	if external && backup == "" {
+		return res, fmt.Errorf("arşiv adı gerekli")
+	}
+	ctx := longCtx(context.Background()) // copying and loading a big site can take a long while
+	if l.hostEntryExists(ctx, dst) {
+		return res, fmt.Errorf("%s zaten bir sitenin alt alan adı / park / ek alan adı olarak kullanılıyor", dst)
+	}
 
 	sid, did := ident(src), ident(dst)
 	shome, dhome := sitesRoot+"/"+src, sitesRoot+"/"+dst
 	dpublic := dhome + "/public"
-	if k, e := l.siteKind(ctx, shome); e != nil || k != "wordpress" {
-		return res, fmt.Errorf("kaynak bir WordPress sitesi değil")
-	}
-	if l.isSuspended(ctx, src) { // kopyalama wp-cli (PHP) kullanır; askıdaki kaynak önce geri açılmalı
-		return res, errSuspended
+	if !external {
+		if k, e := l.siteKind(ctx, shome); e != nil || k != "wordpress" {
+			return res, fmt.Errorf("kaynak bir WordPress sitesi değil")
+		}
+		if l.isSuspended(ctx, src) { // kopyalama wp-cli (PHP) kullanır; askıdaki kaynak önce geri açılmalı
+			return res, errSuspended
+		}
 	}
 	if _, e := l.H.Run(ctx, "", "test", "-e", dhome); e == nil {
 		return res, fmt.Errorf("hedef alan adı için sunucuda zaten bir klasör var")
@@ -172,6 +189,15 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 	}); err != nil {
 		return
 	}
+	if external { // an archive from elsewhere: links could point at server files, devices have no business in a web root
+		if odd, _ := l.H.Run(ctx, "", "find", dpublic, "!", "-type", "f", "!", "-type", "d"); strings.TrimSpace(odd) != "" {
+			n := len(strings.Split(strings.TrimSpace(odd), "\n"))
+			if err = run("", "find", dpublic, "!", "-type", "f", "!", "-type", "d", "-delete"); err != nil {
+				return
+			}
+			add(fmt.Sprintf("%d bağlantı/özel dosya güvenlik için silindi", n))
+		}
+	}
 	if err = step("wp-config.php yeni veritabanı bilgileriyle yazıldı", func() error {
 		salts, e := l.H.Run(ctx, "", "curl", "-fsS", "https://api.wordpress.org/secret-key/1.1/salt/")
 		if e != nil {
@@ -192,15 +218,29 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 	}); err != nil {
 		return
 	}
-	if err = step("adresler "+src+" → "+dst+" olarak değiştirildi", func() error {
-		for _, p := range [][2]string{{"https://" + src, "https://" + dst}, {"http://" + src, "https://" + dst}, {"//" + src, "//" + dst}} {
-			if _, e := asUser("search-replace", p[0], p[1], "--all-tables-with-prefix", "--quiet"); e != nil {
-				return e
+	oldHost := src
+	if external { // the archive's own address is in its database, not in its name
+		if su, e := asUser("option", "get", "siteurl"); e == nil {
+			if u, e := url.Parse(strings.TrimSpace(su)); e == nil && u.Host != "" {
+				oldHost = strings.ToLower(u.Hostname())
 			}
 		}
-		return nil
-	}); err != nil {
-		return
+		if oldHost != dst && strings.HasPrefix(dst, oldHost) {
+			err = fmt.Errorf("hedef alan adı arşivdeki adresle (%s) başlamamalı: adres değiştirme kendi çıktısını yeniden yazar", oldHost)
+			return
+		}
+	}
+	if oldHost != dst {
+		if err = step("adresler "+oldHost+" → "+dst+" olarak değiştirildi", func() error {
+			for _, p := range [][2]string{{"https://" + oldHost, "https://" + dst}, {"http://" + oldHost, "https://" + dst}, {"//" + oldHost, "//" + dst}} {
+				if _, e := asUser("search-replace", p[0], p[1], "--all-tables-with-prefix", "--quiet"); e != nil {
+					return e
+				}
+			}
+			return nil
+		}); err != nil {
+			return
+		}
 	}
 
 	// 4) web server

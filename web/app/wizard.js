@@ -15,7 +15,7 @@ const genPass = () => {
   return Array.from(b, (n) => c[n % c.length]).join("");
 };
 
-export default function NewSite({ ui, api, parseEnv, busy, onRun, onCancel, onDone }) {
+export default function NewSite({ ui, api, parseEnv, kinds, busy, onRun, onCancel, onDone }) {
   const { Card, PageHeader, Btn, Note, Txt, Field, Pill } = ui;
   const [kind, setKind] = useState(null);
   const [opt, setOpt] = useState(null);
@@ -44,7 +44,7 @@ export default function NewSite({ ui, api, parseEnv, busy, onRun, onCancel, onDo
 
   return <>
     <PageHeader title="Yeni site" sub="Önce türü seçin, sonra ayarları doldurun." actions={<Btn onClick={onCancel}>Vazgeç</Btn>} />
-    <Card title="1. Tür"><div className="bk-form">{TYPES.map(typeCard)}</div></Card>
+    <Card title="1. Tür"><div className="bk-form">{TYPES.filter((t) => !kinds || kinds.includes(t.id)).map(typeCard)}</div></Card>
     {kind && <Card title={"2. " + TYPES.find((t) => t.id === kind).title + " ayarları"}>
       <div className="bk-stack">
         <Field label="Alan adı"><Txt v={f.domain} set={(v) => set("domain", v)} placeholder="ornek.com" /></Field>

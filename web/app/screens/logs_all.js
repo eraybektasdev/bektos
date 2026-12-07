@@ -1,6 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tabs } from "../../components/ingot/shell/kit";
+import { blockIpDialog, openIpBlockFor } from "./ipblock";
 
 const MAX_LINES = 500;
 const LINE_RE = /^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\s+(\d{3})\s+(\S+)\s+(\S+)\s+(\S+)\s+(\d+)B$/;
@@ -74,7 +75,9 @@ export default function LogsAll({ ui, api, sites, me, h }) {
   const summary = useMemo(() => {
     if (cur !== "access" || !data) return null;
     const all = (data.access || []).map(parseAccess).filter((x) => x.uri);
-    return { hot: top(all.map((x) => pathOf(x.uri))), miss: top(all.filter((x) => x.status === 404).map((x) => pathOf(x.uri))) };
+    const ips = {};
+    all.forEach((x) => { if (!x.ip) return; const e = ips[x.ip] || (ips[x.ip] = { ip: x.ip, n: 0, err: 0 }); e.n++; if (x.status >= 400) e.err++; });
+    return { hot: top(all.map((x) => pathOf(x.uri))), miss: top(all.filter((x) => x.status === 404).map((x) => pathOf(x.uri))), ips: Object.values(ips).sort((a, b) => b.n - a.n).slice(0, 8) };
   }, [cur, data]);
 
   const copy = async () => { try { await navigator.clipboard.writeText(text); setNote("Panoya kopyalandı"); } catch (e) { setNote("Kopyalanamadı"); } };
@@ -83,6 +86,16 @@ export default function LogsAll({ ui, api, sites, me, h }) {
     const a = document.createElement("a");
     a.href = url; a.download = (site?.domain || "site") + "-" + cur + ".txt";
     document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  };
+
+  // IP engelle kısayolu: onay ister, sitenin web sunucusunda engeller (ayrıntı ve geri alma: IP engeli ekranı).
+  const canBlock = me.role !== "viewer" && site && site.status !== "suspended";
+  const blockIp = async (ip) => {
+    setNote(null);
+    try {
+      const r = await blockIpDialog(api, site, ip);
+      if (r) setNote(ip + " engellendi (" + site.domain + "). Kaldırmak için IP engeli ekranını kullanın.");
+    } catch (e) { setError(e.message || "hata"); }
   };
 
   const accessOff = cur === "access" && data && !data.access_enabled;
@@ -105,6 +118,8 @@ export default function LogsAll({ ui, api, sites, me, h }) {
         <div style={{ flex: "1 1 220px" }}><Txt v={q} set={setQ} placeholder="Günlükte ara…" /></div>
         {cur === "access" && <>
           <div style={{ width: 180 }}><Txt v={ip} set={setIp} placeholder="IP'ye göre süz" /></div>
+          {canBlock && ip.trim() && <Btn onClick={() => blockIp(ip.trim())}>Bu IP'yi engelle</Btn>}
+          {site && <Btn onClick={() => { openIpBlockFor(site.id); h.goto("ipblock"); }}>IP engeli</Btn>}
           <label style={{ display: "flex", gap: 6, alignItems: "center", whiteSpace: "nowrap" }}><input type="checkbox" checked={onlyErr} onChange={(e) => setOnlyErr(e.target.checked)} />Yalnız hatalar (4xx/5xx)</label>
         </>}
         {cur === "audit" && <Pill>{site?.domain}</Pill>}
@@ -118,6 +133,14 @@ export default function LogsAll({ ui, api, sites, me, h }) {
         <Note>{lines.length} satır{lines.length !== total ? " (süzülmüş, toplam " + total + ")" : ""}.{lines.length > MAX_LINES ? " Ekranda " + (cur === "audit" ? "en yeni " : "son ") + MAX_LINES + " satır var; tamamı için indirin." : ""}</Note>
         <pre className="bk-pre" style={{ maxHeight: 460 }}>{shownText}</pre>
       </>}
+      {summary && summary.ips.length > 0 && <div className="ig-card" style={{ padding: 16, marginTop: 12 }}>
+        <div className="ig-strong" style={{ marginBottom: 6 }}>En çok istek yapan IP adresleri</div>
+        {summary.ips.map((x) => <div className="ig-list-row" key={x.ip} style={{ flexWrap: "wrap", gap: 8 }}>
+          <code style={{ flex: 1, minWidth: 140 }}>{x.ip}</code><span>{x.n} istek{x.err > 0 ? ", " + x.err + " hata" : ""}</span>
+          <Btn onClick={() => setIp(x.ip)}>Süz</Btn>
+          {canBlock && <Btn kind="danger" onClick={() => blockIp(x.ip)}>Engelle</Btn>}
+        </div>)}
+      </div>}
       {summary && (summary.hot.length > 0 || summary.miss.length > 0) && <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginTop: 12 }}>
         {[["En çok istek alan yollar", summary.hot], ["404 yolları", summary.miss]].map(([title, list]) => <div className="ig-card" key={title} style={{ padding: 16, flex: "1 1 280px" }}>
           <div className="ig-strong" style={{ marginBottom: 6 }}>{title}</div>

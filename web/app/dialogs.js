@@ -48,11 +48,12 @@ function Dialog({ d, finish }) {
     return () => window.removeEventListener("keydown", k, true);
   });
   useEffect(() => { (d.kind === "prompt" ? inputRef : d.danger ? cancelRef : okRef).current?.focus(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const trimmed = d.kind === "prompt" ? (d.expect !== undefined ? val : val.trim()) : "";
-  const valid = d.kind !== "prompt" || (d.expect !== undefined ? val === d.expect : trimmed !== "") && (!d.minLength || val.length >= d.minLength);
+  const raw = d.expect !== undefined || d.type === "password"; // parola ve onay metni olduğu gibi alınır, diğerleri kırpılır
+  const clean = raw ? val : val.trim();
+  const valid = d.kind !== "prompt" || (d.expect !== undefined ? val === d.expect : clean !== "") && (!d.minLength || val.length >= d.minLength);
   const title = d.title || (d.kind === "prompt" ? "Bilgi girin" : d.danger ? "Emin misiniz?" : "Onay");
   const okLabel = d.okLabel || (d.danger ? "Sil" : "Tamam");
-  const submit = (e) => { e.preventDefault(); if (valid) finish(d.kind === "prompt" ? (d.expect !== undefined ? val : val.trim()) : true); };
+  const submit = (e) => { e.preventDefault(); if (valid) finish(d.kind === "prompt" ? clean : true); };
   return (
     <div className="ig-overlay ig-overlay-top" onMouseDown={(e) => e.target === e.currentTarget && cancel()}>
       <form className="ig-modal ig-dialog" role={d.danger ? "alertdialog" : "dialog"} aria-modal="true" aria-label={title} onSubmit={submit}>

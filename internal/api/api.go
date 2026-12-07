@@ -38,6 +38,8 @@ type Server struct {
 	mon      monitorState
 	fails    map[string][]time.Time // login rate limiting by IP
 	tokDeny  map[string]time.Time   // reddedilen token isteklerinin denetim kaydı kısıtı (s.mu ile korunur)
+	rsDeny   map[string]*denyBucket // reddedilen bayi isteklerinin denetim kaydı kısıtı, bayi başına (s.mu ile korunur)
+	rsMaking map[int64]int          // bayi başına süren site kurulumu sayısı (userMu ile korunur)
 	// Secure cookie flag; true when served over HTTPS.
 	SecureCookies bool
 	// TrustProxy: take the client IP from X-Forwarded-For when the peer is loopback (Caddy in front).
@@ -52,8 +54,10 @@ type Server struct {
 	dnsMu            sync.Mutex                                               // toplu DNS yazımını sıralar (çift tıklamada yinelenen kayıt olmasın)
 	lookupHost       func(ctx context.Context, host string) ([]string, error) // tests only: DNS çözümleyici
 	localIPs         func() []net.IP                                          // tests only: sunucunun kendi genel adresleri
+	mailLookup       *mailLookups                                             // tests only: e-posta DNS denetimi çözümleyicileri (TXT, MX, PTR)
 	ImportDir        string                                                   // where uploaded site archives wait for the agent (default /var/lib/bektos/incoming)
 	PanelPort        int
+	AutoBackup       bool         // genel varsayılan: zamanlaması olmayan siteler günde bir yedeklenir (arayüz bilgisi)
 	self             http.Handler // the full handler, for in-process calls (assistant)
 	// Vulnerability feed (WordPress security scans)
 	Vuln     *vuln.Holder
@@ -78,6 +82,9 @@ type scopeKey struct{}
 
 // tokenSitesKey: site kısıtlı token'ın izinli site kümesi (map[int64]bool, kısıtlıysa nil değil).
 type tokenSitesKey struct{}
+
+// tokenKey: isteği yapan token kaydı (yalnızca token ile gelen isteklerde; özel izin matrisini okumak için).
+type tokenKey struct{}
 
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.DefaultCost)
 
@@ -110,6 +117,11 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/backups", s.auth(http.HandlerFunc(s.createBackup)))
 	mux.Handle("POST /api/v1/sites/{id}/backups/{name}/restore", s.auth(http.HandlerFunc(s.restoreBackup)))
 	mux.Handle("DELETE /api/v1/sites/{id}/backups/{name}", s.auth(http.HandlerFunc(s.deleteBackup)))
+	mux.Handle("GET /api/v1/sites/{id}/backups/schedule", s.auth(http.HandlerFunc(s.scheduleGet)))
+	mux.Handle("PUT /api/v1/sites/{id}/backups/schedule", s.auth(http.HandlerFunc(s.schedulePut)))
+	mux.Handle("GET /api/v1/sites/{id}/backups/{name}/files", s.auth(http.HandlerFunc(s.backupFiles)))
+	mux.Handle("POST /api/v1/sites/{id}/backups/{name}/restore-path", s.auth(http.HandlerFunc(s.restorePath)))
+	mux.Handle("GET /api/v1/sites/{id}/backups/{name}/download", s.auth(s.sessionOnly(http.HandlerFunc(s.downloadBackup))))
 	mux.Handle("GET /api/v1/firewall", s.auth(http.HandlerFunc(s.fwStatus)))
 	mux.Handle("PUT /api/v1/firewall", s.auth(s.sessionOnly(http.HandlerFunc(s.fwApply))))
 	mux.Handle("POST /api/v1/firewall/confirm", s.auth(s.sessionOnly(http.HandlerFunc(s.fwConfirm))))
@@ -159,6 +171,14 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/mail/webmail", s.auth(s.sessionOnly(s.mailWebmail(true))))
 	mux.Handle("DELETE /api/v1/mail/webmail", s.auth(s.sessionOnly(s.mailWebmail(false))))
 	mux.Handle("POST /api/v1/mail/dns", s.auth(s.sessionOnly(http.HandlerFunc(s.mailDNS))))
+	mux.Handle("GET /api/v1/mail/usage", s.auth(http.HandlerFunc(s.mailUsage)))
+	mux.Handle("GET /api/v1/mail/check/{domain}", s.auth(http.HandlerFunc(s.mailDNSCheck)))
+	mux.Handle("PUT /api/v1/mail/boxes/quota", s.auth(s.sessionOnly(http.HandlerFunc(s.mailBoxQuota))))
+	mux.Handle("POST /api/v1/mail/boxes/reset", s.auth(s.sessionOnly(http.HandlerFunc(s.mailBoxReset))))
+	mux.Handle("PUT /api/v1/mail/forwards", s.auth(s.sessionOnly(http.HandlerFunc(s.mailFwdSet))))
+	mux.Handle("DELETE /api/v1/mail/forwards/{domain}/{local}", s.auth(s.sessionOnly(http.HandlerFunc(s.mailFwdDel))))
+	mux.Handle("PUT /api/v1/mail/autoresponders", s.auth(s.sessionOnly(http.HandlerFunc(s.mailAutoSet))))
+	mux.Handle("DELETE /api/v1/mail/autoresponders/{domain}/{local}", s.auth(s.sessionOnly(http.HandlerFunc(s.mailAutoDel))))
 	mux.Handle("GET /api/v1/security", s.auth(http.HandlerFunc(s.secStatus)))
 	mux.Handle("POST /api/v1/security/waf", s.auth(s.sessionOnly(http.HandlerFunc(s.secWAF))))
 	mux.Handle("POST /api/v1/sites/{id}/malware-scan", s.auth(http.HandlerFunc(s.malwareScan)))
@@ -171,6 +191,21 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/wp/plugin", s.auth(s.sessionOnly(s.wpItem("plugin"))))
 	mux.Handle("POST /api/v1/sites/{id}/wp/theme", s.auth(s.sessionOnly(s.wpItem("theme"))))
 	mux.Handle("POST /api/v1/sites/{id}/wp/login", s.auth(s.sessionOnly(http.HandlerFunc(s.wpLogin))))
+	mux.Handle("GET /api/v1/sites/{id}/wp/search", s.auth(http.HandlerFunc(s.wpSearchGet)))
+	mux.Handle("POST /api/v1/sites/{id}/wp/install", s.auth(s.sessionOnly(http.HandlerFunc(s.wpInstallPost))))
+	mux.Handle("GET /api/v1/sites/{id}/wp/users", s.auth(http.HandlerFunc(s.wpUsersGet)))
+	mux.Handle("POST /api/v1/sites/{id}/wp/users/{uid}/password", s.auth(s.sessionOnly(http.HandlerFunc(s.wpUserPasswordPost))))
+	mux.Handle("POST /api/v1/sites/{id}/wp/users/{uid}/role", s.auth(s.sessionOnly(http.HandlerFunc(s.wpUserRolePost))))
+	mux.Handle("POST /api/v1/sites/{id}/wp/searchreplace", s.auth(http.HandlerFunc(s.wpReplacePost))) // önizleme token ile de olur; uygulama yalnız oturumla
+	mux.Handle("GET /api/v1/sites/{id}/wp/update-policy", s.auth(http.HandlerFunc(s.wpPolicyGet)))
+	mux.Handle("PUT /api/v1/sites/{id}/wp/update-policy", s.auth(http.HandlerFunc(s.wpPolicyPut)))
+	mux.Handle("POST /api/v1/sites/{id}/wp/update-policy/run", s.auth(http.HandlerFunc(s.wpPolicyRun)))
+	mux.Handle("GET /api/v1/wp/update-policy", s.auth(http.HandlerFunc(s.wpPolicyList)))
+	mux.Handle("GET /api/v1/uptime", s.auth(http.HandlerFunc(s.uptimeAll)))
+	mux.Handle("GET /api/v1/sites/{id}/uptime", s.auth(http.HandlerFunc(s.uptimeSite)))
+	mux.Handle("GET /api/v1/sites/{id}/traffic", s.auth(http.HandlerFunc(s.trafficSite)))
+	mux.Handle("GET /api/v1/traffic/sites", s.auth(http.HandlerFunc(s.trafficSites)))
+	mux.Handle("PUT /api/v1/wp/update-policy", s.auth(s.adminOrToken(s.wpPolicyBulk)))
 	mux.Handle("GET /api/v1/sites/{id}/domains", s.auth(s.domainsExt("domains.list")))
 	mux.Handle("POST /api/v1/sites/{id}/domains", s.auth(s.sessionOnly(s.adminOnly(s.domainsExt("domains.add")))))
 	mux.Handle("DELETE /api/v1/sites/{id}/domains", s.auth(s.sessionOnly(s.adminOnly(s.domainsExt("domains.del")))))
@@ -213,6 +248,23 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/sites/{id}/protect", s.auth(http.HandlerFunc(s.protectList)))
 	mux.Handle("POST /api/v1/sites/{id}/protect", s.auth(s.sessionOnly(http.HandlerFunc(s.protectAdd))))
 	mux.Handle("DELETE /api/v1/sites/{id}/protect", s.auth(s.sessionOnly(http.HandlerFunc(s.protectRemove))))
+	mux.Handle("GET /api/v1/sites/{id}/redirects", s.auth(http.HandlerFunc(s.redirectsGet)))
+	mux.Handle("PUT /api/v1/sites/{id}/redirects/rules", s.auth(http.HandlerFunc(s.redirectRuleSet)))
+	mux.Handle("DELETE /api/v1/sites/{id}/redirects/rules", s.auth(http.HandlerFunc(s.redirectRuleDel)))
+	mux.Handle("PUT /api/v1/sites/{id}/redirects/pages/{code}", s.auth(http.HandlerFunc(s.errorPageSet)))
+	mux.Handle("DELETE /api/v1/sites/{id}/redirects/pages/{code}", s.auth(http.HandlerFunc(s.errorPageDel)))
+	mux.Handle("PUT /api/v1/sites/{id}/redirects/maintenance", s.auth(http.HandlerFunc(s.maintenancePut)))
+	mux.Handle("GET /api/v1/sites/{id}/ipblock", s.auth(http.HandlerFunc(s.ipBlockGet)))
+	mux.Handle("POST /api/v1/sites/{id}/ipblock/deny", s.auth(http.HandlerFunc(s.ipBlockDeny)))
+	mux.Handle("DELETE /api/v1/sites/{id}/ipblock/deny", s.auth(http.HandlerFunc(s.ipBlockDenyDel)))
+	mux.Handle("POST /api/v1/sites/{id}/ipblock/allow", s.auth(http.HandlerFunc(s.ipBlockAllow)))
+	mux.Handle("DELETE /api/v1/sites/{id}/ipblock/allow", s.auth(http.HandlerFunc(s.ipBlockAllowDel)))
+	mux.Handle("PUT /api/v1/sites/{id}/ipblock/mode", s.auth(http.HandlerFunc(s.ipBlockMode)))
+	mux.Handle("PUT /api/v1/sites/{id}/ipblock/hotlink", s.auth(http.HandlerFunc(s.ipBlockHotlink)))
+	mux.Handle("GET /api/v1/sites/{id}/hosts", s.auth(http.HandlerFunc(s.hostsGet)))
+	mux.Handle("POST /api/v1/sites/{id}/hosts", s.auth(http.HandlerFunc(s.hostsAdd)))
+	mux.Handle("PUT /api/v1/sites/{id}/hosts", s.auth(http.HandlerFunc(s.hostsSetRoot)))
+	mux.Handle("DELETE /api/v1/sites/{id}/hosts", s.auth(http.HandlerFunc(s.hostsDel)))
 	mux.Handle("GET /api/v1/sites/{id}/hook", s.auth(http.HandlerFunc(s.hookStatus)))
 	mux.Handle("POST /api/v1/sites/{id}/hook", s.auth(s.sessionOnly(http.HandlerFunc(s.hookEnable))))
 	mux.Handle("DELETE /api/v1/sites/{id}/hook", s.auth(s.sessionOnly(http.HandlerFunc(s.hookDisable))))
@@ -226,6 +278,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/updates", s.auth(http.HandlerFunc(s.updList)))
 	mux.Handle("POST /api/v1/updates/check", s.auth(s.sessionOnly(http.HandlerFunc(s.updCheck))))
 	mux.Handle("POST /api/v1/updates/apply", s.auth(s.sessionOnly(http.HandlerFunc(s.updApply))))
+	mux.Handle("GET /api/v1/catalog", s.auth(http.HandlerFunc(s.catalogList)))
+	mux.Handle("POST /api/v1/catalog/{id}/install", s.auth(http.HandlerFunc(s.catalogInstall)))
 	mux.Handle("GET /api/v1/apps", s.auth(http.HandlerFunc(s.appsList)))
 	mux.Handle("POST /api/v1/apps", s.auth(s.sessionOnly(http.HandlerFunc(s.appsInstall))))
 	mux.Handle("POST /api/v1/apps/{appid}/start", s.auth(s.sessionOnly(s.appsAction("start"))))
@@ -245,6 +299,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/sftp/password", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpReset))))
 	mux.Handle("POST /api/v1/sites/{id}/sftp/key", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpSetKey))))
 	mux.Handle("DELETE /api/v1/sites/{id}/sftp/key", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpClearKey))))
+	mux.Handle("GET /api/v1/sites/{id}/sftp/accounts", s.auth(http.HandlerFunc(s.sftpxList)))
+	mux.Handle("POST /api/v1/sites/{id}/sftp/accounts", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpxAdd))))
+	mux.Handle("PUT /api/v1/sites/{id}/sftp/accounts/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpxUpdate))))
+	mux.Handle("DELETE /api/v1/sites/{id}/sftp/accounts/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpxDelete))))
+	mux.Handle("POST /api/v1/sites/{id}/sftp/accounts/{name}/password", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpxPassword))))
+	mux.Handle("POST /api/v1/sites/{id}/sftp/accounts/{name}/key", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpxKeySet))))
+	mux.Handle("DELETE /api/v1/sites/{id}/sftp/accounts/{name}/key", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpxKeyClear))))
 	mux.Handle("PUT /api/v1/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.remoteSet))))
 	mux.Handle("DELETE /api/v1/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.remoteClear))))
 	mux.Handle("POST /api/v1/remote/test", s.auth(http.HandlerFunc(s.remoteTest)))
@@ -259,11 +320,48 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/files/mkdir", s.auth(http.HandlerFunc(s.filesMkdir)))
 	mux.Handle("POST /api/v1/sites/{id}/files/rename", s.auth(http.HandlerFunc(s.filesRename)))
 	mux.Handle("DELETE /api/v1/sites/{id}/files", s.auth(http.HandlerFunc(s.filesDelete)))
+	mux.Handle("POST /api/v1/sites/{id}/files/chmod", s.auth(http.HandlerFunc(s.filesChmod)))
+	mux.Handle("POST /api/v1/sites/{id}/files/zip", s.auth(http.HandlerFunc(s.filesZip)))
+	mux.Handle("POST /api/v1/sites/{id}/files/unzip", s.auth(http.HandlerFunc(s.filesUnzip)))
+	mux.Handle("GET /api/v1/sites/{id}/files/trash", s.auth(http.HandlerFunc(s.filesTrashList)))
+	mux.Handle("POST /api/v1/sites/{id}/files/trash/restore", s.auth(http.HandlerFunc(s.filesTrashRestore)))
+	mux.Handle("DELETE /api/v1/sites/{id}/files/trash", s.auth(http.HandlerFunc(s.filesTrashDelete)))
+	mux.Handle("GET /api/v1/sites/{id}/db/tables", s.auth(http.HandlerFunc(s.dbTablesGet)))
+	mux.Handle("POST /api/v1/sites/{id}/db/maintain", s.auth(http.HandlerFunc(s.dbMaintain)))
+	mux.Handle("GET /api/v1/sites/{id}/db/privileges", s.auth(http.HandlerFunc(s.dbPrivileges)))
+	mux.Handle("GET /api/v1/sites/{id}/db/dump/download", s.auth(s.sessionOnly(http.HandlerFunc(s.dbDump))))
+	mux.Handle("GET /api/v1/sites/{id}/db/uploads", s.auth(http.HandlerFunc(s.dbUploadList)))
+	mux.Handle("PUT /api/v1/sites/{id}/db/uploads/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.dbUploadPut))))
+	mux.Handle("DELETE /api/v1/sites/{id}/db/uploads/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.dbUploadDelete))))
+	mux.Handle("POST /api/v1/sites/{id}/db/import", s.auth(s.sessionOnly(http.HandlerFunc(s.dbImport))))
+	mux.Handle("GET /api/v1/sites/{id}/db/remote", s.auth(http.HandlerFunc(s.dbRemoteGet)))
+	mux.Handle("POST /api/v1/sites/{id}/db/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.dbRemoteAdd))))
+	mux.Handle("DELETE /api/v1/sites/{id}/db/remote", s.auth(s.sessionOnly(http.HandlerFunc(s.dbRemoteDel))))
+	mux.Handle("GET /api/v1/system/php", s.auth(s.adminOrToken(s.phpSysGet)))
+	mux.Handle("GET /api/v1/system/php/status", s.auth(s.adminOrToken(s.phpSysStatus)))
+	mux.Handle("POST /api/v1/system/php/install", s.auth(s.adminOrToken(s.phpSysAction("install"))))
+	mux.Handle("POST /api/v1/system/php/remove", s.auth(s.adminOrToken(s.phpSysAction("remove"))))
+	mux.Handle("POST /api/v1/system/php/repo", s.auth(s.sessionOnly(s.adminOnly(s.phpSysRepo))))
+	mux.Handle("GET /api/v1/system/db-remote", s.auth(s.sessionOnly(s.adminOnly(s.dbRemoteServerGet))))
+	mux.Handle("PUT /api/v1/system/db-remote", s.auth(s.sessionOnly(s.adminOnly(s.dbRemoteServerPut))))
 	mux.Handle("GET /api/v1/sites/{id}/db", s.auth(http.HandlerFunc(s.dbInfo)))
 	mux.Handle("POST /api/v1/sites/{id}/db/clean", s.auth(http.HandlerFunc(s.dbClean)))
 	mux.Handle("POST /api/v1/sites/{id}/clone", s.auth(http.HandlerFunc(s.cloneSite)))
 	mux.Handle("POST /api/v1/sites/{id}/push", s.auth(http.HandlerFunc(s.pushSite)))
 	mux.Handle("GET /api/v1/audit", s.auth(http.HandlerFunc(s.listAudit)))
+	// Bayiler (docs/bayiler.md): yönetici uçları "resellers", bayinin kendi uçları "reseller". Hesap açma/silme (parola içerir) yalnızca oturumla.
+	mux.Handle("GET /api/v1/resellers", s.auth(s.adminOrFullToken(s.resellersList)))
+	mux.Handle("POST /api/v1/resellers", s.auth(s.sessionOnly(s.adminOnly(s.resellerCreate))))
+	mux.Handle("GET /api/v1/resellers/{rid}", s.auth(s.adminOrFullToken(s.resellerGet)))
+	mux.Handle("PATCH /api/v1/resellers/{rid}", s.auth(s.adminOrFullToken(s.resellerPatch)))
+	mux.Handle("DELETE /api/v1/resellers/{rid}", s.auth(s.sessionOnly(s.adminOnly(s.resellerDelete))))
+	mux.Handle("GET /api/v1/reseller", s.auth(s.sessionOnly(http.HandlerFunc(s.resellerSelf))))
+	mux.Handle("PATCH /api/v1/reseller", s.auth(s.sessionOnly(http.HandlerFunc(s.resellerBrandSet))))
+	mux.Handle("GET /api/v1/reseller/customers", s.auth(s.sessionOnly(http.HandlerFunc(s.resellerCustomers))))
+	mux.Handle("POST /api/v1/reseller/customers", s.auth(s.sessionOnly(http.HandlerFunc(s.resellerCustomerCreate))))
+	mux.Handle("PATCH /api/v1/reseller/customers/{uid}", s.auth(s.sessionOnly(http.HandlerFunc(s.resellerCustomerPatch))))
+	mux.Handle("PUT /api/v1/reseller/customers/{uid}/sites", s.auth(s.sessionOnly(http.HandlerFunc(s.resellerCustomerSites))))
+	mux.Handle("DELETE /api/v1/reseller/customers/{uid}", s.auth(s.sessionOnly(http.HandlerFunc(s.resellerCustomerDelete))))
 	mux.HandleFunc("GET /api/v1/openapi.json", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, openAPI(mux.patterns)) })
 	s.self = secureHeaders(mux)
 	return s.self
@@ -374,6 +472,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			s.st.TouchToken(t.ID)
 			u := &store.User{Username: "token:" + t.Name, Role: t.Scope}
 			ctx := context.WithValue(r.Context(), ctxKey{}, u)
+			ctx = context.WithValue(ctx, tokenKey{}, t)
 			if t.SiteScoped {
 				set := map[int64]bool{}
 				for _, id := range t.Sites {
@@ -399,6 +498,9 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		if !s.roleAllows(u, r) {
+			if u.Role == "reseller" {
+				s.denyAudit(r, u) // yetki yükseltme denemeleri denetim kaydında görünür
+			}
 			writeErr(w, 403, "bu işlem için yetkiniz yok")
 			return
 		}
@@ -621,6 +723,16 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 			u.Impersonated = true
 		}
 	}
+	// Beyaz etiket: bayi ve bayinin müşterisi kendi bayisinin panel adı/logosunu görür (yoksa varsayılan).
+	if u.Role == "reseller" || u.Role == "client" {
+		if b := s.st.BrandFor(u.ID); b != nil {
+			writeJSON(w, 200, struct {
+				*store.User
+				Brand *store.Brand `json:"brand"`
+			}{u, b})
+			return
+		}
+	}
 	writeJSON(w, 200, u)
 }
 
@@ -632,13 +744,8 @@ func (s *Server) listSites(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "liste alınamadı")
 		return
 	}
-	if u := userOf(r); u.Role == "client" { // clients only ever see their own sites
-		own, _ := s.st.UserSites(u.ID)
-		set := map[int64]bool{}
-		for _, id := range own {
-			set[id] = true
-		}
-		l = filterSites(l, set)
+	if own, scoped := s.scopedSiteIDs(userOf(r)); scoped { // müşteri ve bayi yalnızca kendi sitelerini görür
+		l = filterSites(l, idSet(own))
 	} else if set, ok := r.Context().Value(tokenSitesKey{}).(map[int64]bool); ok {
 		l = filterSites(l, set) // site kısıtlı token yalnızca izinli siteleri görür
 	}
@@ -675,6 +782,11 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 	}
 	if !sites.Kinds[req.Kind] {
 		writeErr(w, 400, "tür wordpress, nextjs, node veya static olmalı")
+		return
+	}
+	reseller := userOf(r).Role == "reseller" // bayi: tür kısıtı, kota denetimi ve sahiplik kaydı (resellers.go)
+	if reseller && !resellerSiteKinds[req.Kind] {
+		writeErr(w, 403, "bayi yalnızca wordpress ve static site açabilir; Node/Next.js kurulumunu yöneticiniz yapar")
 		return
 	}
 	if req.Kind == "wordpress" {
@@ -720,6 +832,19 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 	}
 	s.createMu.Lock() // serialize creates so port allocation and provisioning cannot race
 	defer s.createMu.Unlock()
+	if reseller { // kota, oluşturmalar sıralıyken denetlenir: iki eşzamanlı istek son kotayı birlikte aşamaz
+		if why := s.resellerSiteGate(userOf(r).ID); why != "" {
+			s.audit(r, "site.create.failed", domain+": "+why)
+			writeErr(w, 403, why)
+			return
+		}
+		// Kurulum dakikalar sürebilir: bu sırada bayi silinemesin (resellerDelete/deleteUser süren kurulumda 409 verir).
+		if !s.resellerCreateBegin(userOf(r).ID) {
+			writeErr(w, 403, "bayi kaydı bulunamadı")
+			return
+		}
+		defer s.resellerCreateEnd(userOf(r).ID)
+	}
 	if isApp {
 		port, err := s.st.NextPort(sites.PortMin, sites.PortMax)
 		if err != nil {
@@ -734,10 +859,26 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	steps := res.Steps
-	site, err := s.st.CreateSite(domain, req.Kind, "active", preq.Port, preq.RepoURL, preq.Branch)
+	var site *store.Site
+	if reseller { // site kaydı ve bayi sahipliği tek işlemde: biri yazılamazsa ikisi de yazılmaz
+		site, err = s.st.CreateResellerSite(userOf(r).ID, domain, req.Kind, "active", preq.Port, preq.RepoURL, preq.Branch)
+	} else {
+		site, err = s.st.CreateSite(domain, req.Kind, "active", preq.Port, preq.RepoURL, preq.Branch)
+	}
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
 			writeErr(w, 409, "bu alan adı zaten ekli")
+			return
+		}
+		if reseller { // kurulan site sahipsiz (yöneticiye ait sayılan) kalmasın: sunucudan geri alınır
+			msg := "bayiye bağlanamadı: " + err.Error()
+			if derr := s.prov.Deprovision(domain); derr != nil {
+				msg += "; geri alma başarısız: " + derr.Error()
+			} else {
+				msg += "; kurulum geri alındı"
+			}
+			s.audit(r, "site.create.failed", clip(domain+": "+msg, 300))
+			writeErr(w, 500, "site bayi kaydına bağlanamadı, kurulum geri alındı; yeniden deneyin ya da yöneticinize bildirin")
 			return
 		}
 		writeErr(w, 500, "site kaydedilemedi")
@@ -766,6 +907,12 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.DeleteSite(id)
+	// Trafik satırları toplayıcı kilidi altında silinir: yarım kalan bir toplama (alan adı listesi silmeden önce alınmış)
+	// bittikten sonra silinir, böylece silinen alan adının satırları yeniden yazılıp aynı adla açılacak yeni siteye kalmaz.
+	s.watch.trafficMu.Lock()
+	s.st.DeleteTraffic(strings.ToLower(site.Domain))
+	s.watch.trafficMu.Unlock()
+	s.st.DeleteCatalogInstall(site.Domain)
 	s.audit(r, "site.delete", site.Domain)
 	writeJSON(w, 200, map[string]string{"status": "deleted"})
 }

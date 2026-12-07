@@ -35,7 +35,7 @@ func (s *Server) sslRetry(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body)
 	target := site.Domain
 	if d := strings.ToLower(strings.TrimSpace(body.Domain)); d != "" && d != site.Domain && d != "www."+site.Domain {
-		if !s.siteHasAlias(site.Domain, d) {
+		if !s.siteHasAlias(site.Domain, d) && !s.siteHasHost(site.Domain, d) {
 			writeErr(w, 400, "alan adı bu siteye ait değil")
 			return
 		}

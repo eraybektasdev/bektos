@@ -23,8 +23,18 @@ type Host interface {
 // OSHost executes against the real machine.
 type OSHost struct{}
 
+type longRunKey struct{}
+
+// longCtx marks commands that may legitimately run for hours (importing a multi-GB SQL dump); everything else keeps the
+// 10 minute ceiling.
+func longCtx(ctx context.Context) context.Context { return context.WithValue(ctx, longRunKey{}, true) }
+
 func (OSHost) Run(ctx context.Context, stdin string, name string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+	limit := 10 * time.Minute
+	if ctx.Value(longRunKey{}) != nil {
+		limit = 3 * time.Hour
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root", "LANG=C.UTF-8"}

@@ -25,7 +25,7 @@ const dnsLookupTimeout = 4 * time.Second
 //	error     : sorgu başarısız (zaman aşımı vb.)
 type dnsRow struct {
 	Domain string   `json:"domain"`
-	Role   string   `json:"role"` // primary | www | alias
+	Role   string   `json:"role"` // primary | www | alias | subdomain | parked | addon
 	Status string   `json:"status"`
 	Addrs  []string `json:"addrs"`
 	Note   string   `json:"note,omitempty"`
@@ -99,8 +99,33 @@ func (s *Server) siteDNSCheck(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if hl, err := s.siteHostList(site.Domain); err != nil {
+		aliasErr = "ek adresler okunamadı"
+	} else {
+		for _, h := range hl {
+			rows = append(rows, dnsRow{Domain: h.Host, Role: h.Kind}) // subdomain | parked | addon
+		}
+	}
 	configured, want := s.expectedIPs()
+	s.fillDNSRows(r.Context(), rows, want)
+	cfErr := s.markProxied(r, rows)
+	for i := range rows {
+		if rows[i].Addrs == nil {
+			rows[i].Addrs = []string{}
+		}
+	}
+	out := map[string]any{"domain": site.Domain, "server_ip": configured, "status": rows[0].Status, "rows": rows}
+	if aliasErr != "" {
+		out["alias_error"] = aliasErr
+	}
+	if cfErr != "" {
+		out["cloudflare_error"] = cfErr
+	}
+	writeJSON(w, 200, out)
+}
 
+// fillDNSRows looks every row's name up (8 at a time, each with its own timeout) and sets Status, Addrs and Note.
+func (s *Server) fillDNSRows(parent context.Context, rows []dnsRow, want []net.IP) {
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8)
 	for i := range rows {
@@ -109,7 +134,7 @@ func (s *Server) siteDNSCheck(w http.ResponseWriter, r *http.Request) {
 		go func(row *dnsRow) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			ctx, cancel := context.WithTimeout(r.Context(), dnsLookupTimeout)
+			ctx, cancel := context.WithTimeout(parent, dnsLookupTimeout)
 			defer cancel()
 			addrs, err := s.resolveHost(ctx, row.Domain)
 			var dnsErr *net.DNSError
@@ -132,33 +157,23 @@ func (s *Server) siteDNSCheck(w http.ResponseWriter, r *http.Request) {
 		}(&rows[i])
 	}
 	wg.Wait()
-	// Uyuşmayan satır varsa ve Cloudflare bağlıysa: proxy açık olduğu için mi? (Cloudflare adresleri görünür.)
-	cfErr := ""
+}
+
+// markProxied: uyuşmayan satır varsa ve Cloudflare bağlıysa, proxy açık olduğu için mi? (Cloudflare adresleri görünür.)
+// Dönüş: Cloudflare okunamadıysa kısa hata metni.
+func (s *Server) markProxied(r *http.Request, rows []dnsRow) string {
 	for _, row := range rows {
 		if row.Status == "mismatch" {
-			var proxied map[string]bool
-			proxied, cfErr = s.cfProxiedNames(r)
+			proxied, cfErr := s.cfProxiedNames(r)
 			for i := range rows {
 				if rows[i].Status == "mismatch" && proxied[strings.ToLower(rows[i].Domain)] {
 					rows[i].Status, rows[i].Note = "proxied", "Cloudflare proxy açık; gerçek hedef doğrulanamaz"
 				}
 			}
-			break
+			return cfErr
 		}
 	}
-	for i := range rows {
-		if rows[i].Addrs == nil {
-			rows[i].Addrs = []string{}
-		}
-	}
-	out := map[string]any{"domain": site.Domain, "server_ip": configured, "status": rows[0].Status, "rows": rows}
-	if aliasErr != "" {
-		out["alias_error"] = aliasErr
-	}
-	if cfErr != "" {
-		out["cloudflare_error"] = cfErr
-	}
-	writeJSON(w, 200, out)
+	return ""
 }
 
 // cfProxiedNames: Cloudflare bağlıysa proxy açık A/AAAA/CNAME kayıtlarının tam adları (en iyi çaba).

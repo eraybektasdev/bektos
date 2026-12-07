@@ -117,6 +117,10 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	roleChange := b.Role != nil && *b.Role != u.Role
+	if roleChange && (u.Role == "reseller" || *b.Role == "reseller") { // bayi rolüne giriş/çıkış kota ve sahiplik kaydı gerektirir
+		s.refuse(w, r, "user.update", u, "bayi rolü bu uçtan değiştirilemez; bayi Bayiler sayfasından açılır, müşterisi ve sitesi yokken silinir")
+		return
+	}
 	if roleChange && u.ID == me.ID {
 		s.refuse(w, r, "user.update", u, "kendi rolünüzü değiştiremezsiniz (kendinizi kilitlemeyin); başka bir yönetici değiştirsin")
 		return
@@ -170,6 +174,7 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		if u.Role == "client" { // müşteri olmaktan çıkan hesapta eski site ataması / paket sessizce kalmasın
 			_ = s.st.SetUserSites(u.ID, nil)
 			_ = s.st.SetUserPackage(u.ID, 0)
+			_ = s.st.ClearUserOwner(u.ID) // bayiye bağlı müşteri başka role geçince bayiden de ayrılır
 		}
 		changes = append(changes, "rol "+u.Role+"→"+*b.Role)
 		u.Role = *b.Role

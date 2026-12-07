@@ -14,6 +14,8 @@ Her olay için üç kanal ayrı ayrı açılıp kapatılır: **panel zili**, **w
 | `disk_full` Disk dolu | Disk %85 (uyarı) ya da %95 (kritik) |
 | `memory_high` Bellek yüksek | Bellek %92 |
 | `login_failed` Başarısız girişler | Aynı IP'den 10 dakikada 5 başarısız giriş ya da geçersiz token denemesi (pencere başına bir kez) |
+| `sftp_quota` SFTP kotası | Kotalı bir ek SFTP hesabı sınırı aşıp yazmaya kapanınca (uyarı; aynı hesap için saatte en çok bir kez); yer açılınca denetim kaydına `sftp.quota.ok` düşer. Bkz. `sftp.md` |
+| `wp_update` WordPress güncellemesi | Zamanlı güncelleme politikası bir sitede başarısız olunca (kritik; site bozulduysa yedekten geri yüklenmiştir, bkz. `wp-toolkit.md`) |
 
 - **Site yoklaması:** `paneld` her dakika, durumu `active` olan her siteye bu sunucudaki Caddy üzerinden (`127.0.0.1:443`, SNI ve `Host` = alan adı; olmazsa `:80`) `GET /` atar. Bağlantı hatası ya da HTTP 5xx = kapalı; 2xx-4xx (yönlendirme ve parola koruması dahil) = açık. Sertifika doğrulanmaz (amaç erişilebilirlik). Askıya alınmış siteler yoklanmaz. Paneli ya da Caddy'yi yeniden başlatınca ilk yoklama 90 sn sonra olur.
 - **SSL:** 6 saatte bir ajanın sertifika listesi okunur. Caddy'nin **yerel CA'sı** (`.localhost`, iç ağ adları) kendini saatler içinde yenileyen sertifika verir; bunlar bildirilmez.

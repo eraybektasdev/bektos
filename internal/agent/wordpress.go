@@ -21,8 +21,9 @@ const (
 
 // Linux provisions sites on Debian/Ubuntu using Caddy, PHP-FPM, MariaDB and wp-cli.
 type Linux struct {
-	H  Host
-	mu sync.Mutex // one provisioning at a time keeps reloads and rollbacks simple
+	H    Host
+	mu   sync.Mutex // one provisioning at a time keeps reloads and rollbacks simple
+	phpj phpJobs    // background PHP install/remove (phpinstall.go)
 	// NewStore overrides the S3 client (tests).
 	NewStore func(remote.Config) remote.ObjectStore
 }
@@ -42,6 +43,9 @@ func randHex(n int) string {
 }
 
 func (l *Linux) Provision(req sites.Request) (sites.Result, error) {
+	if d, e := sites.ValidateDomain(req.Domain); e == nil && l.hostEntryExists(context.Background(), d) {
+		return sites.Result{}, fmt.Errorf("%s zaten bir sitenin alt alan adı / park / ek alan adı olarak kullanılıyor; önce oradan kaldırın", d)
+	}
 	switch req.Kind {
 	case "wordpress":
 		return l.provisionWP(req)
@@ -243,7 +247,11 @@ func (l *Linux) Deprovision(domain string) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	ctx := context.Background()
+	return l.deprovisionLocked(context.Background(), domain)
+}
+
+// deprovisionLocked removes a site's on-server resources; the caller holds the agent lock and has validated domain.
+func (l *Linux) deprovisionLocked(ctx context.Context, domain string) error {
 	id := ident(domain)
 	var first error
 	keep := func(e error) {
@@ -251,12 +259,15 @@ func (l *Linux) Deprovision(domain string) error {
 			first = e
 		}
 	}
+	l.sftpPurgeSite(ctx, domain) // additional SFTP accounts share the site's uid: they go before the site user
 	unit := unitName(id)
 	_, _ = l.H.Run(ctx, "", "systemctl", "disable", "--now", unit)
 	keep(l.H.Remove("/etc/systemd/system/" + unit))
 	_, _ = l.H.Run(ctx, "", "systemctl", "daemon-reload")
 	keep(l.H.Remove(caddyDir + "/" + domain + ".caddy"))
 	l.removeRedirects(ctx, domain)
+	l.removeHosts(ctx, domain)                                  // alt alan adı / park / ek alan adı vhost'ları
+	_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", pageDir(domain)) // özel hata sayfaları
 	keep(l.H.Remove(cronDir + "/bektos-" + id))
 	keep(l.H.Remove(cronState + "/" + domain + ".json"))
 	l.cleanupSuspended(domain)
@@ -268,8 +279,23 @@ func (l *Linux) Deprovision(domain string) error {
 	keep(l.dropExtraDBs(ctx, id))
 	keep(l.dropDB(ctx, id))
 	_, _ = l.H.Run(ctx, "", "pkill", "-u", id)
-	keep(ignoreMissingUser(l.H.Run(ctx, "", "userdel", "--remove", id)))
+	keep(ignoreMissingUser(l.userdel(ctx, id)))
 	return first
+}
+
+// userdel removes the account and its home. pkill only sends the signal, so a process that is still shutting down
+// (a Node app, a lingering SFTP session) makes userdel refuse; retry a few times, with SIGKILL after the first.
+func (l *Linux) userdel(ctx context.Context, id string) (string, error) {
+	var out string
+	var err error
+	for i := 0; i < 5; i++ {
+		if out, err = l.H.Run(ctx, "", "userdel", "--remove", id); err == nil || !strings.Contains(err.Error(), "currently used by process") {
+			return out, err
+		}
+		_, _ = l.H.Run(ctx, "", "pkill", "-KILL", "-u", id)
+		_, _ = l.H.Run(ctx, "", "sleep", "1")
+	}
+	return out, err
 }
 
 func ignoreMissingUser(_ string, err error) error {
@@ -280,6 +306,7 @@ func ignoreMissingUser(_ string, err error) error {
 }
 
 func (l *Linux) dropDB(ctx context.Context, id string) error {
+	l.dropRemoteUsers(ctx, id)
 	_, err := l.H.Run(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%[1]s`;\nDROP USER IF EXISTS '%[1]s'@'localhost';\n", id), "mysql")
 	return err
 }

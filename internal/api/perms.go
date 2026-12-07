@@ -20,16 +20,16 @@ type permInfo struct {
 // permCatalog: bir token'ın sınırlanabileceği kaynaklar. Burada olmayan her şey (kullanıcılar, token'lar, 2FA, parola,
 // asistan ayarları) özel token'la hiçbir zaman erişilemez. Sıra arayüzdeki sıradır.
 var permCatalog = []permInfo{
-	{"sites", "Siteler (oluşturma, yayın, PHP, cron, önbellek…)", "/sites, /sites/{id}, deploy, logs, php, cron, cache, hook, protect, update, clone, push, sftp, suspend/resume, /import"},
+	{"sites", "Siteler (oluşturma, yayın, PHP, cron, önbellek…)", "/sites, /sites/{id}, deploy, logs, php, cron, cache, hook, protect, redirects (yönlendirme, hata sayfası, bakım modu), ipblock (IP engeli, izin listesi, hotlink), hosts (alt alan adı, park ve ek alan adı), update, clone, push, sftp, suspend/resume, /import, /catalog (uygulama kataloğu ve kurulumu)"},
 	{"files", "Dosyalar", "/sites/{id}/files*"},
-	{"database", "Veritabanı", "/sites/{id}/db*"},
+	{"database", "Veritabanı", "/sites/{id}/db* (tablo bakımı, yetki matrisi, uzak erişim listesi; döküm ve uzak hesap işlemleri yalnızca oturumla)"},
 	{"backups", "Yedekler", "/sites/{id}/backups*, /remote*"},
 	{"security", "Güvenlik taramaları", "/sites/{id}/scan, malware-scan, quarantine, /security*, /vuln*"},
 	{"firewall", "Güvenlik duvarı", "/firewall*"},
 	{"mail", "E-posta", "/mail*"},
 	{"dns", "Alan adı / DNS", "/dns*"},
 	{"apps", "Uygulamalar", "/apps*"},
-	{"server", "Sunucu (izleme, güncellemeler, SSL, denetim kaydı)", "/system*, /updates*, /ssl, /audit, /notify*, /notifications*, /traffic, /services"},
+	{"server", "Sunucu (izleme, güncellemeler, SSL, denetim kaydı)", "/system*, /updates*, /ssl, /audit, /notify*, /notifications*, /traffic*, /services, /uptime"},
 }
 
 // permResources: katalogdaki anahtarlar.
@@ -93,8 +93,8 @@ func resourceOf(path string) string {
 			}
 		}
 		return "sites"
-	case "import":
-		return "sites"
+	case "import", "catalog":
+		return "sites" // katalogdan kurulum yeni site oluşturur
 	case "remote":
 		return "backups"
 	case "security", "vuln":
@@ -104,7 +104,7 @@ func resourceOf(path string) string {
 		return "security"
 	case "firewall", "mail", "dns", "apps":
 		return seg[0]
-	case "system", "updates", "ssl", "audit", "notify", "notifications", "traffic", "services":
+	case "system", "updates", "ssl", "audit", "notify", "notifications", "traffic", "services", "uptime":
 		return "server"
 	}
 	return ""

@@ -114,6 +114,15 @@ func (l *Linux) extLimits(op sites.ExtOp) (res sites.ExtResult, err error) {
 					}
 				}
 			}
+			// so must not the accounts allowed from a remote address
+			if rem, e := l.remoteAccounts(ctx, id); e == nil {
+				for _, a := range rem {
+					q := fmt.Sprintf("ALTER USER '%s'@'%s' WITH MAX_USER_CONNECTIONS %d;\n", a.user, a.host, want.DBConnections)
+					if _, e := l.H.Run(ctx, q, "mysql"); e != nil {
+						return res, fmt.Errorf("uzak erişim hesabının sınırı ayarlanamadı: %s", shortErr(e))
+					}
+				}
+			}
 		}
 		out.MaxChildren = parseMaxChildren(conf)
 		q := fmt.Sprintf("SELECT max_user_connections FROM mysql.user WHERE User='%s' AND Host='localhost';\n", id)

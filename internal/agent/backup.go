@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	backupRoot  = "/var/backups/bektos" // root-only: archives hold DB passwords and .env files
-	keepBackups = 7                     // newest N per site; older ones are pruned after each backup
+	backupRoot  = "/var/backups/bektos"   // root-only: archives hold DB passwords and .env files
+	keepBackups = sites.DefaultBackupKeep // newest N per site unless set_keep says otherwise; older ones are pruned after each backup
 )
 
 func ValidBackupName(n string) bool { return sites.ValidBackupName(n) }
@@ -45,6 +45,16 @@ func (l *Linux) Backup(domain string) (sites.BackupInfo, error) {
 }
 
 func (l *Linux) backupLocked(ctx context.Context, domain string, prune bool) (info sites.BackupInfo, err error) {
+	return l.backupScoped(ctx, domain, sites.BackupScopeAll, prune)
+}
+
+// backupScoped takes a backup of the given scope: all (files + database), files only, or database only
+// (WordPress). The scope is recorded in the archive name's suffix.
+func (l *Linux) backupScoped(ctx context.Context, domain, scope string, prune bool) (info sites.BackupInfo, err error) {
+	if !sites.ValidBackupScope(scope) {
+		return info, fmt.Errorf("geçersiz yedek kapsamı")
+	}
+	scope = sites.NormBackupScope(scope)
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	dir := backupRoot + "/" + domain
@@ -52,10 +62,13 @@ func (l *Linux) backupLocked(ctx context.Context, domain string, prune bool) (in
 	if err != nil {
 		return info, err
 	}
+	if scope == sites.BackupScopeDB && kind != "wordpress" {
+		return info, fmt.Errorf("yalnız veritabanı yedeği yalnızca WordPress siteleri için (bu site veritabanı kullanmıyor)")
+	}
 	if _, e := l.H.Run(ctx, "", "install", "-d", "-m", "0700", "-o", "root", "-g", "root", backupRoot, dir); e != nil {
 		return info, e
 	}
-	name := l.nextBackupName(ctx, dir)
+	name := l.nextBackupNameScope(ctx, dir, scope)
 	out := dir + "/" + name
 	part := out + ".part"
 	defer func() {
@@ -65,29 +78,35 @@ func (l *Linux) backupLocked(ctx context.Context, domain string, prune bool) (in
 	}()
 
 	if kind == "wordpress" {
-		stage := dir + "/.stage"
-		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", stage)
-		if _, e := l.H.Run(ctx, "", "install", "-d", "-m", "0700", stage); e != nil {
-			return info, e
-		}
-		defer func() { _, _ = l.H.Run(ctx, "", "rm", "-rf", "--", stage) }()
-		if _, e := l.H.Run(ctx, "", "mysqldump", "--single-transaction", "--quick", "--result-file="+stage+"/db.sql", id); e != nil {
-			return info, fmt.Errorf("veritabanı dökümü alınamadı: %w", e)
-		}
-		files := []string{"db.sql"}
-		extra, e := l.listExtraDBs(ctx, id)
-		if e != nil {
-			return info, e
-		}
-		for _, d := range extra { // additional databases travel in the same archive
-			f := "extra-" + d.Name + ".sql"
-			if _, e := l.H.Run(ctx, "", "mysqldump", "--single-transaction", "--quick", "--result-file="+stage+"/"+f, d.DB); e != nil {
-				return info, fmt.Errorf("ek veritabanı dökümü alınamadı (%s): %w", d.Name, e)
+		args := []string{"--acls", "-czf", part}
+		if scope != sites.BackupScopeFiles {
+			stage := dir + "/.stage"
+			_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", stage)
+			if _, e := l.H.Run(ctx, "", "install", "-d", "-m", "0700", stage); e != nil {
+				return info, e
 			}
-			files = append(files, f)
+			defer func() { _, _ = l.H.Run(ctx, "", "rm", "-rf", "--", stage) }()
+			if _, e := l.H.Run(ctx, "", "mysqldump", "--single-transaction", "--quick", "--result-file="+stage+"/db.sql", id); e != nil {
+				return info, fmt.Errorf("veritabanı dökümü alınamadı: %w", e)
+			}
+			files := []string{"db.sql"}
+			extra, e := l.listExtraDBs(ctx, id)
+			if e != nil {
+				return info, e
+			}
+			for _, d := range extra { // additional databases travel in the same archive
+				f := "extra-" + d.Name + ".sql"
+				if _, e := l.H.Run(ctx, "", "mysqldump", "--single-transaction", "--quick", "--result-file="+stage+"/"+f, d.DB); e != nil {
+					return info, fmt.Errorf("ek veritabanı dökümü alınamadı (%s): %w", d.Name, e)
+				}
+				files = append(files, f)
+			}
+			args = append(args, "-C", stage)
+			args = append(args, files...)
 		}
-		args := append([]string{"--acls", "-czf", part, "-C", stage}, files...)
-		args = append(args, "-C", home, "public")
+		if scope != sites.BackupScopeDB {
+			args = append(args, "-C", home, "public")
+		}
 		if _, e := l.H.Run(ctx, "", "tar", args...); e != nil {
 			return info, fmt.Errorf("arşiv oluşturulamadı: %w", e)
 		}
@@ -116,15 +135,19 @@ func (l *Linux) backupLocked(ctx context.Context, domain string, prune bool) (in
 // there. Names have one-second resolution, so a backup taken right after another one (a restore's
 // safety backup, for instance) would otherwise overwrite the very archive it is protecting.
 func (l *Linux) nextBackupName(ctx context.Context, dir string) string {
+	return l.nextBackupNameScope(ctx, dir, sites.BackupScopeAll)
+}
+
+func (l *Linux) nextBackupNameScope(ctx context.Context, dir, scope string) string {
 	const layout = "20060102150405"
 	t := time.Now().UTC().Truncate(time.Second) // names carry whole seconds; compare at that precision
 	if names := l.backupNames(ctx, dir); len(names) > 0 {
 		last := names[len(names)-1]
-		if lt, err := time.Parse(layout, strings.TrimSuffix(last, ".tar.gz")); err == nil && !t.After(lt) {
+		if lt, err := time.Parse(layout, last[:14]); err == nil && !t.After(lt) {
 			t = lt.Add(time.Second)
 		}
 	}
-	return t.Format(layout) + ".tar.gz"
+	return t.Format(layout) + sites.BackupSuffix(scope) + ".tar.gz"
 }
 
 // Backups lists a site's archives, newest first.
@@ -193,16 +216,27 @@ func (l *Linux) restoreLocked(ctx context.Context, domain, name string, safety b
 	if e != nil {
 		return res, fmt.Errorf("yedek arşivi okunamıyor: %w", e)
 	}
-	if kind == "wordpress" && !(strings.Contains(listing, "db.sql") && strings.Contains(listing, "public/wp-config.php")) ||
-		kind == "static" && !strings.Contains(listing, "public/") ||
-		kind == "app" && !strings.Contains(listing, "releases/") {
+	hasDB, hasPublic := listingHas(listing, "db.sql"), listingPrefix(listing, "public/")
+	hasConfig := listingHas(listing, "public/wp-config.php")
+	// A scoped archive (files only / database only) is fine; it just restores that part. A WordPress files archive must
+	// still carry wp-config.php, else it is not a WordPress site's files.
+	if kind == "wordpress" && !(hasDB || hasConfig) ||
+		kind == "static" && !hasPublic ||
+		kind == "app" && !listingPrefix(listing, "releases/") {
 		return res, fmt.Errorf("yedek bu site türüyle uyumlu değil")
 	}
+	hasFiles := hasPublic
 
 	var pre sites.BackupInfo
 	if safety {
 		var e error
-		pre, e = l.backupLocked(ctx, domain, false) // no pruning: the archive being restored must survive
+		safetyScope := sites.BackupScopeAll // a partial restore only needs a partial safety copy
+		if kind == "wordpress" && hasDB && !hasFiles {
+			safetyScope = sites.BackupScopeDB
+		} else if kind == "wordpress" && !hasDB {
+			safetyScope = sites.BackupScopeFiles
+		}
+		pre, e = l.backupScoped(ctx, domain, safetyScope, false) // no pruning: the archive being restored must survive
 		if e != nil {
 			return res, fmt.Errorf("geri yüklemeden önce güvenlik yedeği alınamadı, işlem iptal: %w", e)
 		}
@@ -221,27 +255,31 @@ func (l *Linux) restoreLocked(ctx context.Context, domain, name string, safety b
 	add("arşiv açıldı")
 
 	if kind == "wordpress" || kind == "static" {
-		if err = run("", "chown", "-R", id+":"+id, stage+"/public"); err != nil {
-			return res, err
+		if hasFiles {
+			if err = run("", "chown", "-R", id+":"+id, stage+"/public"); err != nil {
+				return res, err
+			}
 		}
-		if kind == "wordpress" {
+		if kind == "wordpress" && hasDB {
 			if err = run("SOURCE "+stage+"/db.sql;\n", "mysql", id); err != nil {
 				return res, fmt.Errorf("veritabanı geri yüklenemedi (güvenlik yedeği %s ile dönebilirsiniz): %w", pre.Name, err)
 			}
 			add("veritabanı geri yüklendi")
 			l.restoreExtraDBs(ctx, id, stage, listing, add)
 		}
-		old := home + "/.public.old"
-		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", old)
-		if err = run("", "mv", "--", home+"/public", old); err != nil {
-			return res, err
+		if hasFiles {
+			old := home + "/.public.old"
+			_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", old)
+			if err = run("", "mv", "--", home+"/public", old); err != nil {
+				return res, err
+			}
+			if err = run("", "mv", "--", stage+"/public", home+"/public"); err != nil {
+				_ = run("", "mv", "--", old, home+"/public") // put the original back
+				return res, err
+			}
+			_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", old)
+			add("dosyalar geri yüklendi")
 		}
-		if err = run("", "mv", "--", stage+"/public", home+"/public"); err != nil {
-			_ = run("", "mv", "--", old, home+"/public") // put the original back
-			return res, err
-		}
-		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", old)
-		add("dosyalar geri yüklendi")
 		l.pruneBackups(ctx, backupRoot+"/"+domain)
 		return res, nil
 	}
@@ -286,15 +324,16 @@ func (l *Linux) backupNames(ctx context.Context, dir string) []string {
 
 func (l *Linux) pruneBackups(ctx context.Context, dir string) {
 	names := l.backupNames(ctx, dir)
-	for len(names) > keepBackups {
+	keep := l.keepFor(ctx, dir)
+	for len(names) > keep {
 		_, _ = l.H.Run(ctx, "", "rm", "-f", "--", dir+"/"+names[0])
 		names = names[1:]
 	}
 }
 
 func (l *Linux) statBackup(ctx context.Context, dir, name string) sites.BackupInfo {
-	bi := sites.BackupInfo{Name: name, Local: true}
-	if t, e := time.Parse("20060102150405", strings.TrimSuffix(name, ".tar.gz")); e == nil {
+	bi := sites.BackupInfo{Name: name, Local: true, Scope: sites.BackupScopeOf(name)}
+	if t, e := time.Parse("20060102150405", name[:14]); e == nil {
 		bi.CreatedAt = t
 	}
 	if out, e := l.H.Run(ctx, "", "stat", "-c", "%s", dir+"/"+name); e == nil {
@@ -333,4 +372,24 @@ func (l *Linux) restoreExtraDBs(ctx context.Context, id, stage, listing string, 
 		}
 		add("ek veritabanı " + m[1] + " geri yüklendi")
 	}
+}
+
+// listingHas reports whether a `tar -t` listing has exactly this entry (a leading "./" is ignored).
+func listingHas(listing, entry string) bool {
+	for _, line := range strings.Split(listing, "\n") {
+		if strings.TrimPrefix(strings.TrimSpace(line), "./") == entry {
+			return true
+		}
+	}
+	return false
+}
+
+// listingPrefix reports whether any entry of a `tar -t` listing starts with prefix.
+func listingPrefix(listing, prefix string) bool {
+	for _, line := range strings.Split(listing, "\n") {
+		if strings.HasPrefix(strings.TrimPrefix(strings.TrimSpace(line), "./"), prefix) {
+			return true
+		}
+	}
+	return false
 }

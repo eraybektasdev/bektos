@@ -1,26 +1,30 @@
 // Ortak yardımcılar: rol etiketi, ekran erişim kuralları.
 import { SCREENS } from "./index";
 
-export const ROLE_LABEL = { admin: "Yönetici", viewer: "İzleyici", client: "Müşteri" };
+export const ROLE_LABEL = { admin: "Yönetici", viewer: "İzleyici", client: "Müşteri", reseller: "Bayi" };
+
+// Müşteri ve bayi yalnızca kendi sitelerini görür; arayüzde yönetici işlerini gizleme kuralı ikisi için ortaktır.
+export const isScoped = (role) => role === "client" || role === "reseller";
 
 // Yerleşik sayfalar: hangi roller görebilir.
 const BUILTIN = {
-  home: ["admin", "viewer"], sites: ["admin", "viewer", "client"], site: ["admin", "viewer", "client"], newsite: ["admin", "viewer"],
+  home: ["admin", "viewer"], sites: ["admin", "viewer", "client", "reseller"], site: ["admin", "viewer", "client", "reseller"], newsite: ["admin", "viewer", "reseller"],
   apps: ["admin", "viewer"], dns: ["admin", "viewer"], mail: ["admin", "viewer"], backup: ["admin", "viewer"],
   security: ["admin", "viewer"], firewall: ["admin", "viewer"], server: ["admin", "viewer"], monitor: ["admin", "viewer"],
-  users: ["admin"], assistant: ["admin"], settings: ["admin", "viewer", "client"],
+  users: ["admin"], assistant: ["admin"], settings: ["admin", "viewer", "client", "reseller"],
 };
 
 export const screenAllowed = (id, role) => {
   const s = SCREENS[id];
   if (!s) return false;
-  return role === "admin" || (s.roles || []).includes(role);
+  // Bayi, müşteri ekranlarının hepsini kullanır (aynı site uçları); ek olarak yalnız bayiye açılanları ("reseller").
+  return role === "admin" || (s.roles || []).includes(role) || (role === "reseller" && (s.roles || []).includes("client"));
 };
 
 // Bilinmeyen ya da yetkisiz sayfa kimliği güvenli varsayılana düşer (müşteri: siteler, diğerleri: anasayfa).
 export const safePage = (id, role) => {
   const ok = BUILTIN[id] ? BUILTIN[id].includes(role) : screenAllowed(id, role);
-  return ok ? id : role === "client" ? "sites" : "home";
+  return ok ? id : isScoped(role) ? "sites" : "home";
 };
 
 // Toplu istek yardımcısı: en fazla `limit` eşzamanlı çağrı; hata tek öğeyi etkiler, hiçbir zaman fırlatmaz.

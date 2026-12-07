@@ -12,7 +12,7 @@ const frags = [...exact.entries()].filter(([k]) => k.trim().length >= 8).sort((a
 const cache = new Map();
 // "45 gün", "12 satır": number + short unit words are too short to live in en.json as fragments.
 const notLetter = "(?![A-Za-zÇĞİÖŞÜçğıöşü])";
-const unitRules = [["gün", "days"], ["saat", "hours"], ["satır", "rows"], ["tablo", "tables"], ["kayıt", "records"], ["eklenti", "plugins"], ["tema", "themes"], ["süreç", "processes"], ["dk", "min"], ["sn", "sec"], ["etkin", "active"]]
+const unitRules = [["gün", "days"], ["saat", "hours"], ["satır", "rows"], ["tablo", "tables"], ["kayıt", "records"], ["eklenti", "plugins"], ["tema", "themes"], ["süreç", "processes"], ["dk", "min"], ["sn", "sec"], ["etkin", "active"], ["öğe", "items"]]
   .map(([tr, en]) => [new RegExp("(\\d[\\d.,]*)\\s*" + tr + notLetter, "g"), "$1 " + en]);
 
 export function tr(text) {
@@ -34,7 +34,8 @@ export function tr(text) {
 let lang = "tr";
 const texts = new WeakMap();
 const attrs = new WeakMap();
-const skip = (el) => el && el.closest && el.closest("script,style,code,pre,textarea");
+// data-no-i18n: kullanıcı verisi (ör. bayinin beyaz etiket panel adı) çevrilmez; sekme başlığıyla aynı görünür.
+const skip = (el) => el && el.closest && el.closest("script,style,code,pre,textarea,[data-no-i18n]");
 
 function procText(n) {
   if (skip(n.parentElement)) return;

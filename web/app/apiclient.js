@@ -19,7 +19,7 @@ export async function api(path, method = "GET", body) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && !AUTH_PATHS.has(path)) notifyExpired();
-    const e = new Error(data.error || "Hata"); e.needCode = !!data.need_code; e.status = res.status; throw e;
+    const e = new Error(data.error || "Hata"); e.needCode = !!data.need_code; e.status = res.status; if (Array.isArray(data.steps)) e.steps = data.steps; throw e;
   }
   return data;
 }

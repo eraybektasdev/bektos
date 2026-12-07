@@ -15,7 +15,7 @@ func TestScanReportUIGuards(t *testing.T) {
 	}
 	src := string(b)
 	for _, want := range []string{
-		`/^https?:\/\//i.test(u)`, `rel="noopener noreferrer"`, `BULK_LIMIT`, `cancel.current = true`, `confirm(list.length`,
+		`/^https?:\/\//i.test(u)`, `rel="noopener noreferrer"`, `BULK_LIMIT`, `cancel.current = true`, `confirmDialog(list.length`,
 		`canScan ? <Btn`, `{canScan && <Btn`, `/security/scans`, `catch (e) { out = `, `isStale`,
 	} {
 		if !regexp.MustCompile(regexp.QuoteMeta(want)).MatchString(src) {

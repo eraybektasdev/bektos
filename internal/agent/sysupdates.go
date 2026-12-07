@@ -43,9 +43,19 @@ func (l *Linux) pendingUpdates(ctx context.Context) ([]sites.PkgUpdate, error) {
 
 // SysUpdates shows and installs operating-system updates. Only security updates are installed by the panel,
 // and only by name from what apt itself reported, never from user input.
+//
+// check/apply run apt, so they exclude a PHP install/removal job in both directions (phpJobs.sysBegin). The PHP job
+// is checked BEFORE l.mu: a PHP removal holds l.mu for its whole apt run, and waiting there would hang the request
+// instead of refusing it. "list" only simulates (`apt-get -s`, no dpkg lock) and does not take l.mu.
 func (l *Linux) SysUpdates(op sites.UpdOp) (res sites.UpdResult, err error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	if op.Op == "check" || op.Op == "apply" {
+		if err = l.phpj.sysBegin(); err != nil {
+			return res, err
+		}
+		defer l.phpj.sysEnd()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+	}
 	ctx := context.Background()
 	add := func(s string) { res.Steps = append(res.Steps, s) }
 	switch op.Op {

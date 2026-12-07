@@ -11,6 +11,8 @@ const EVENTS = [
   ["disk_full", "Disk dolu", "Disk %85'i (uyarı) ya da %95'i (kritik) aştığında."],
   ["memory_high", "Bellek yüksek", "Bellek kullanımı %92'yi aştığında."],
   ["login_failed", "Başarısız girişler", "Aynı adresten 10 dakikada 5 başarısız giriş ya da geçersiz token denemesi olduğunda."],
+  ["wp_update", "WordPress güncellemesi", "Otomatik güncelleme politikası bir sitede başarısız olduğunda (site bozulduysa yedekten geri yüklenir)."],
+  ["sftp_quota", "SFTP kotası", "Kotalı bir SFTP hesabı sınırı aşıp yazmaya kapandığında; yer açılınca da haber verilir."],
 ];
 const KIND_LABEL = Object.fromEntries(EVENTS.map(([k, l]) => [k, l]));
 KIND_LABEL.custom = "Genel";

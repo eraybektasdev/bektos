@@ -6,6 +6,7 @@
 |---|---|
 | **Yönetici** | Her şey, kullanıcı yönetimi dahil. |
 | **İzleyici** | Panelin tamamını görür; hiçbir şeyi değiştiremez. Dosya içeriklerini, kullanıcı ve token listesini göremez. |
+| **Bayi** | Yönetici tarafından açılır (Hesap → Bayiler). Kendi müşterilerini ve sitelerini (yalnız WordPress/statik) kotası dahilinde yönetir; başka bayinin/yöneticinin verisine, kullanıcı, token ve ayarlara giremez. Ayrıntı: [bayiler.md](bayiler.md). |
 | **Müşteri** | Yalnızca kendisine atanan sitelerde yedek, dosya, veritabanı, PHP, zamanlı görev, tarama işlemleri. Site oluşturamaz, silemez, klonlayamaz; güvenlik duvarı, e-posta, DNS, bildirim, kullanıcı ve token ayarlarına giremez; diğer müşterilerin sitelerini göremez. |
 
 - Her hesap kendi parolasını ve 2FA'sını yönetebilir (Ayarlar).
@@ -47,7 +48,7 @@ Denetim kaydı işlemleri: `user.update`, `user.suspend`, `user.resume`, `user.s
 
 ## Sınırlar
 - Müşteriler panel kullanıcısıdır; sunucuda SFTP/SSH hesabı değildir (bkz. SFTP).
-- Kota ve fatura yok; rol sayısı sabit (üçü).
+- Fatura yok; kota yalnız bayilere uygulanır (yalnız yeni açılışı engeller, bkz. bayiler.md). Roller: yönetici, izleyici, müşteri, bayi. Bayi rolü Kullanıcılar sayfasından verilemez ve değiştirilemez; hesap Bayiler sayfasından açılır.
 - Oturum süresi 24 saattir ve kullanımla uzamaz; "son görülme" izlenmez (yalnızca açılış zamanı ve adresi). Oturum listesi tarayıcı kimliğini (User-Agent) olduğu gibi kısaltarak gösterir, doğrulamaz.
 - Hesap birleştirme, e-posta doğrulaması ve "parolamı unuttum" e-postası yok: e-posta yalnızca iletişim bilgisidir. Parola sıfırlama yönetici tarafından yapılır.
 - Giriş geçmişi hız sınırlayıcıdan sonraki (429) denemeleri kaydetmez; saldırı sırasında tablo şişmez.

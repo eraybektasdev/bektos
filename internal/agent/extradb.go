@@ -53,6 +53,7 @@ func (l *Linux) dropExtraDB(ctx context.Context, id, full string) error {
 	if !extraFullOK(id, full) {
 		return fmt.Errorf("geçersiz veritabanı adı")
 	}
+	l.dropRemoteUsers(ctx, full) // accounts allowed from other addresses go with it
 	_, err := l.H.Run(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%[1]s`;\nDROP USER IF EXISTS '%[1]s'@'localhost';\nFLUSH PRIVILEGES;\n", full), "mysql")
 	return err
 }

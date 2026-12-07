@@ -173,11 +173,14 @@ func TestFileManagerEndpoints(t *testing.T) {
 			t.Fatalf("%s: %d %s", c[1], rr.Code, rr.Body)
 		}
 	}
-	if rr := do(t, h, "DELETE", b+"?path=/d", "", ck); rr.Code != 200 {
-		t.Fatalf("delete: %d", rr.Code)
+	if rr := do(t, h, "DELETE", b+"?path=/d", "", ck); rr.Code != 200 || prov.fileOps[len(prov.fileOps)-1].Op != "trash" {
+		t.Fatalf("delete goes to the trash: %d %v", rr.Code, prov.fileOps[len(prov.fileOps)-1])
 	}
-	if rr := do(t, h, "GET", "/api/v1/sites/2/files?path=/", "", ck); rr.Code != 400 {
-		t.Fatalf("app site: %d", rr.Code)
+	if rr := do(t, h, "DELETE", b+"?path=/d&permanent=1", "", ck); rr.Code != 200 || prov.fileOps[len(prov.fileOps)-1].Op != "delete" {
+		t.Fatalf("permanent delete: %d", rr.Code)
+	}
+	if rr := do(t, h, "GET", "/api/v1/sites/2/files?path=/", "", ck); rr.Code != 200 {
+		t.Fatalf("Node/Next sites have a file manager now: %d", rr.Code)
 	}
 	tok := func() string {
 		rr := do(t, h, "POST", "/api/v1/tokens", `{"name":"okur","scope":"read"}`, ck)

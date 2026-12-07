@@ -248,6 +248,11 @@ func (l *Linux) suspendOn(ctx context.Context, domain, home string, prev *suspen
 		step("zamanlı görevler durduruldu")
 	}
 
+	hundo, e := l.hostsSuspend(ctx, domain) // alt alan adları / park / ek alan adları da 503'e geçer
+	if e != nil {
+		return fail(e)
+	}
+	undo = append(undo, hundo)
 	if e := l.H.WriteFile(vhost, []byte(suspendedConf(domain)), 0o644); e != nil {
 		return fail(e)
 	}
@@ -333,6 +338,11 @@ func (l *Linux) suspendOff(ctx context.Context, domain, home string, st suspendS
 			step("zamanlı görevler geri getirildi")
 		}
 	}
+	hundo, e := l.hostsResume(ctx, domain)
+	if e != nil {
+		return fail(e)
+	}
+	undo = append(undo, hundo)
 	if e := l.H.WriteFile(vhost, []byte(orig), 0o644); e != nil {
 		return fail(e)
 	}
@@ -359,6 +369,7 @@ func (l *Linux) suspendOff(ctx context.Context, domain, home string, st suspendS
 	for _, ext := range []string{"json", "caddy", "pool"} {
 		_ = l.H.Remove(suspendPath(domain, ext))
 	}
+	_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", hostsSuspendDir(domain))
 	return jsonResult(SuspendInfo{}, steps...)
 }
 
@@ -367,4 +378,5 @@ func (l *Linux) cleanupSuspended(domain string) {
 	for _, ext := range []string{"json", "caddy", "pool"} {
 		_ = l.H.Remove(suspendPath(domain, ext))
 	}
+	_, _ = l.H.Run(context.Background(), "", "rm", "-rf", "--", hostsSuspendDir(domain))
 }

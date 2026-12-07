@@ -3,6 +3,7 @@ import { confirmDialog } from "../dialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DataTable, Modal, Icons as I } from "../../components/ingot/shell/kit";
 import { fanOut } from "./shared";
+import PhpVersions from "./php_install";
 
 const FIELDS = [["memory_limit", "Bellek sınırı", "256M"], ["upload_max_filesize", "En büyük yükleme", "64M"], ["post_max_size", "post_max_size", "64M"], ["max_execution_time", "max_execution_time (sn)", "60"], ["max_input_vars", "max_input_vars", "3000"]];
 const NUMERIC = ["max_execution_time", "max_input_vars"];
@@ -134,8 +135,9 @@ export default function PhpAll({ ui, api, sites, me, h }) {
       {loading && loaded.length === 0 ? <div className="ig-muted">…</div>
         : versions.length === 0 ? <div className="ig-muted">Sürüm bilgisi yok</div>
         : <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>{versions.map((v) => <Pill key={v} tone={isOld(v, top) ? "warn" : undefined}>{"PHP " + v + ": " + installed[v] + " site"}</Pill>)}</div>}
-      <Note>Yeni sürüm kurmak için sunucuda ilgili php-fpm paketini kurun (docs/php.md); panelden sürüm kurulamaz. Kurulu en yeni sürümden iki minör geride olan siteler sarı rozetle işaretlenir.</Note>
+      <Note>{me.role === "admin" ? "Yeni sürüm kurmak için aşağıdaki \"PHP sürümü kur / kaldır\" bölümünü kullanın (docs/php.md). " : "Yeni sürüm kurmayı yalnızca yönetici yapabilir. "}Kurulu en yeni sürümden iki minör geride olan siteler sarı rozetle işaretlenir.</Note>
     </div>
+    {me.role === "admin" && <PhpVersions ui={ui} api={api} onChanged={load} />}
     <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
       {stat("WordPress sitesi", wps.length)}
       {stat("Eski sürümde", loading ? "…" : loaded.filter((s) => isOld(data[s.id].version, top)).length)}

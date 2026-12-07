@@ -22,7 +22,7 @@ Aynı alanlar API'de `POST /api/v1/sites` gövdesinde `php_version`, `wp_version
 | Uygulama | (Next.js/Node) yeniden yayınla, uygulama günlüğü, Git webhook |
 | Alan adları | Ana adres ve **yönlendirilen alan adları** |
 | Günlükler | Son istekler (erişim günlüğü) ve WordPress hata ayıklama günlüğü |
-| Dosya ve veri | Dosya yöneticisi, veritabanı, SFTP, cron |
+| Dosya ve veri | Dosya yöneticisi (zip, izin, çöp kutusu; Node/Next dahil, bkz. `files.md`), veritabanı, SFTP, **SFTP hesapları** (klasöre kilitli ek hesaplar, bkz. `sftp.md`), cron |
 | Yedekler | Yedek al, geri yükle |
 | Güvenlik | Zafiyet taraması (son rapor ve yeniden tarama, bkz. `tarama-raporlari.md`), zararlı yazılım taraması, dizin koruması |
 | Gelişmiş | Kaynak limitleri, siteyi askıya alma / geri açma (yalnızca yönetici, bkz. `askiya-alma.md`), siteyi silme |
@@ -53,7 +53,7 @@ Sol menüde "Günlükler" (Sunucu grubu) bir site seçici ve günlük türü sek
 - Yeni backend yoktur. v2 (ertelendi): ayrı Caddy/PHP-FPM hata günlüğü, bağımsız günlük anahtarı, IP'ye tek tıkla engelleme.
 
 ## Bilinen sınırlar
-Panelden PHP sürümü kurma, WordPress staging'i için arama-değiştirme, site başına ayrı SSL sekmesi, bayi (reseller) rolü ve disk/trafik kotası uygulaması yoktur. Adminer, trafik/servis izleme, kaynak limitleri, ek veritabanı, paketler ve "müşteri olarak gir" vardır.
+Panelden PHP sürümü kurma, site başına ayrı SSL sekmesi, disk/trafik kotası yalnız bayi rolünde (yeni açılışı engeller, bkz. bayiler.md) vardır. Adminer, trafik/servis izleme, kaynak limitleri, ek veritabanı, paketler ve "müşteri olarak gir" vardır.
 
 ## Menü ve gezinti
 Ekranlar `web/app/screens/index.js` kayıt defterine eklenir (etiket, simge, grup, roller, bileşen); `page.js`'e dokunmak gerekmez. **Ayarlar** artık Hesap grubunda menüde de görünür (müşteri ve izleyici dahil); API token ve bildirim kartları yalnız yöneticiye açıktır. Ctrl/Cmd+K paleti menü sayfalarını, her siteyi (alan adı yazıp açın) ve "Yeni site ekle"yi içerir. Bilinmeyen ya da yetkisiz sayfa kimliği anasayfaya (müşteri için Siteler'e) düşer. Menüde zamanlı görevler, PHP, veritabanları, SFTP/Git ve dosya/disk ekranları ayrı **Araçlar** grubunda toplanır; kayıt defterindeki isteğe bağlı `keywords` alanı Ctrl/Cmd+K aramasında ek eşleşme sözcüğü verir (ör. "cron", "ssl"). Müşteri rolü sistem geneli uçları (`/vuln`, `/remote`, `/system*`, `/notify`, `/notifications`, `/tokens`) çağırmaz.

@@ -1,5 +1,7 @@
 # Uygulama mağazası (Docker)
 
+PHP-FPM ile site olarak kurulan uygulamalar (Nextcloud, Matomo, Laravel iskeleti, statik şablonlar) için bkz. `uygulama-katalogu.md`.
+
 Hazır uygulamaları kendi alan adınızda tek tıkla kurar: **Uptime Kuma, Vaultwarden, n8n, Gitea, Memos**.
 Panel → Uygulamalar sayfası, API: `GET/POST /api/v1/apps`, `POST /api/v1/apps/{id}/start|stop`, `DELETE /api/v1/apps/{id}[?purge=1]`.
 Yalnızca yönetici kurar/kaldırır; izleyici listeyi görür; müşteri rolü erişemez. Değişiklikler yalnızca oturumla (token ile değil) yapılır.

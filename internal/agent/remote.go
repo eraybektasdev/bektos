@@ -86,7 +86,7 @@ func (l *Linux) Remote(op sites.RemoteOp) (res sites.RemoteResult, err error) {
 			return res, err
 		}
 		for _, e := range ents {
-			bi := sites.BackupInfo{Name: e.Name, Size: e.Size, Remote: true}
+			bi := sites.BackupInfo{Name: e.Name, Size: e.Size, Remote: true, Scope: sites.BackupScopeOf(e.Name)}
 			if t, e := time.Parse("20060102150405", e.Name[:14]); e == nil {
 				bi.CreatedAt = t
 			}

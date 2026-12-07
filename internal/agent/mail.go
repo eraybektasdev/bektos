@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,7 +35,13 @@ var mailPorts = []int{25, 587, 993}
 // certWait is how long to wait between looks for the freshly requested certificate (15 looks).
 var certWait = 2 * time.Second
 
-type mBox struct{ Local, Hash string }
+type mBox struct {
+	Local, Hash string
+	QuotaMB     int      `json:",omitempty"` // 0 = unlimited
+	Fwd         []string `json:",omitempty"` // forwarding targets (mailx.go)
+	KeepCopy    bool     `json:",omitempty"` // forwarded mail is also kept in the mailbox
+	Auto        *mAuto   `json:",omitempty"` // auto reply (Sieve vacation)
+}
 type mAlias struct{ Local, Dest string }
 type mDom struct {
 	Name    string
@@ -44,6 +51,7 @@ type mDom struct {
 type mState struct {
 	Hostname string
 	TLS      string
+	Sieve    bool `json:",omitempty"` // dovecot-sieve installed and the plugin enabled in dovecot.conf
 	Domains  []mDom
 }
 
@@ -84,11 +92,16 @@ func (l *Linux) mailInstalled(ctx context.Context) bool {
 // Mail manages mail domains, mailboxes and aliases (Postfix + Dovecot + OpenDKIM). Everything the admin can
 // change lives in one root-only JSON; the daemons' map files are regenerated from it, never edited by hand.
 func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
+	if op.Op == "usage" { // du can be slow: it must not hold the agent lock (mailx.go)
+		return l.mailUsage()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	ctx := context.Background()
 	add := func(m string) { res.Steps = append(res.Steps, m) }
 	st := l.mailLoad(ctx)
+	prev, _ := json.Marshal(st) // to put the old state back when the daemons refuse the new one
+	var ext mailExtOut
 
 	var domain string
 	if op.Domain != "" {
@@ -105,6 +118,13 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 
 	switch op.Op {
 	case "status":
+	case "box_quota", "box_reset", "fwd_set", "fwd_del", "auto_set", "auto_del":
+		if err = needReady(); err != nil {
+			return res, err
+		}
+		if err = l.mailExt(ctx, &st, op, domain, add, &ext); err != nil {
+			return res, err
+		}
 	case "webmail_enable", "webmail_disable":
 		if err = needReady(); err != nil {
 			return res, err
@@ -181,7 +201,10 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 			if n >= sites.MaxMailBoxes {
 				return res, fmt.Errorf("en fazla %d posta kutusu", sites.MaxMailBoxes)
 			}
-			d.Boxes = append(d.Boxes, mBox{op.Local, string(h)})
+			if err = sites.ValidMailQuota(op.QuotaMB); err != nil {
+				return res, err
+			}
+			d.Boxes = append(d.Boxes, mBox{Local: op.Local, Hash: string(h), QuotaMB: op.QuotaMB})
 			add("posta kutusu oluşturuldu")
 		} else {
 			if idx < 0 {
@@ -202,7 +225,7 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 			}
 		}
 		d.Boxes = keep
-		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", vmailRoot+"/"+domain+"/"+op.Local)
+		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", vmailRoot+"/"+domain+"/"+op.Local) // takes the auto reply script with it
 		add("posta kutusu ve içindeki iletiler silindi")
 	case "alias_add":
 		d := st.dom(domain)
@@ -231,7 +254,15 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 		if len(d.Aliases) >= 200 {
 			return res, fmt.Errorf("en fazla 200 takma ad")
 		}
+		// a forwarder may already point at this address (or, for a catch-all, at an address without a mailbox):
+		// the new alias must not close a circle through it (mailx.go)
+		loopsBefore := st.loopAddrs()
 		d.Aliases = append(d.Aliases, mAlias{op.Local, op.Dest})
+		for _, a := range st.sortedLoopAddrs() {
+			if !loopsBefore[a] {
+				return res, fmt.Errorf("bu takma ad bir yönlendirme döngüsü oluşturur (%s sonunda kendisine geri yönleniyor)", a)
+			}
+		}
 		add("takma ad eklendi")
 	case "alias_del":
 		d := st.dom(domain)
@@ -258,10 +289,31 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 			return res, err
 		}
 		if err = l.mailRender(ctx, st); err != nil {
+			if op.Op != "domain_del" && op.Op != "box_del" { // those removed data; the rest is undone completely
+				var old mState
+				if json.Unmarshal(prev, &old) == nil {
+					// re-rendering the old state only rewrites the scripts it has; one written now for a mailbox
+					// that had no auto reply would stay active, so it goes first
+					for _, p := range newSieveScripts(old, st) {
+						_ = l.H.Remove(p)
+					}
+					_ = l.mailSave(ctx, old)
+					_ = l.mailRender(ctx, old)
+				}
+			}
 			return res, fmt.Errorf("posta ayarları yazılamadı: %s", shortErr(err))
 		}
+		for _, p := range ext.cleanup {
+			_ = l.H.Remove(p)
+		}
+		if ext.kick != "" { // only now is the new hash live; an earlier kick let a client log in again with the old password
+			_, _ = l.H.Run(ctx, "", "doveadm", "kick", ext.kick) // best effort (nothing to kick is fine)
+		}
 	}
-	return l.mailResult(ctx, st, res.Steps), nil
+	out := l.mailResult(ctx, st, res.Steps)
+	out.Password = ext.password
+	ext.fillUsage(&out)
+	return out, nil
 }
 
 func ValidLocalIdx(d *mDom, local string) int {
@@ -274,12 +326,13 @@ func ValidLocalIdx(d *mDom, local string) int {
 }
 
 func (l *Linux) mailResult(ctx context.Context, st mState, steps []string) sites.MailResult {
-	res := sites.MailResult{Installed: l.mailInstalled(ctx), Ready: st.Hostname != "", Hostname: st.Hostname, TLS: st.TLS, Ports: mailPorts, Steps: steps, Domains: []sites.MailDomain{}}
+	res := sites.MailResult{Installed: l.mailInstalled(ctx), Ready: st.Hostname != "", Hostname: st.Hostname, TLS: st.TLS, Ports: mailPorts, Steps: steps, Domains: []sites.MailDomain{},
+		Quota: st.Hostname != "" && l.dovecotHasQuota(ctx), Sieve: st.Sieve}
 	res.Webmail = l.webmailOn(ctx, st.Hostname)
 	for _, d := range st.Domains {
 		md := sites.MailDomain{Name: d.Name, Boxes: []sites.MailBox{}, Aliases: []sites.MailAlias{}}
 		for _, b := range d.Boxes {
-			md.Boxes = append(md.Boxes, sites.MailBox{Address: b.Local + "@" + d.Name})
+			md.Boxes = append(md.Boxes, mailBoxInfo(b, d.Name))
 		}
 		for _, a := range d.Aliases {
 			md.Aliases = append(md.Aliases, sites.MailAlias{Address: a.Local + "@" + d.Name, Dest: a.Dest})
@@ -341,7 +394,8 @@ func (l *Linux) mailRender(ctx context.Context, st mState) error {
 		fmt.Fprintf(&vd, "%s OK\n", d.Name)
 		for _, b := range d.Boxes {
 			fmt.Fprintf(&vm, "%s@%s %s/%s/\n", b.Local, d.Name, d.Name, b.Local)
-			fmt.Fprintf(&users, "%s@%s:{BLF-CRYPT}%s\n", b.Local, d.Name, b.Hash)
+			// passwd-file fields: user:password:uid:gid:gecos:home:shell:extra; the extra field carries the quota rule
+			fmt.Fprintf(&users, "%s@%s:{BLF-CRYPT}%s%s\n", b.Local, d.Name, b.Hash, userdbExtra(b))
 		}
 		catchAll := false
 		for _, a := range d.Aliases {
@@ -351,7 +405,18 @@ func (l *Linux) mailRender(ctx context.Context, st mState) error {
 		}
 		if catchAll { // a domain-wide alias would otherwise swallow real mailboxes: pin each to itself first
 			for _, bx := range d.Boxes {
-				fmt.Fprintf(&va, "%[1]s@%[2]s %[1]s@%[2]s\n", bx.Local, d.Name)
+				if len(bx.Fwd) == 0 {
+					fmt.Fprintf(&va, "%[1]s@%[2]s %[1]s@%[2]s\n", bx.Local, d.Name)
+				}
+			}
+		}
+		for _, bx := range d.Boxes { // forwarders: the mailbox's own address first when a copy stays
+			if len(bx.Fwd) > 0 {
+				targets := bx.Fwd
+				if bx.KeepCopy {
+					targets = append([]string{bx.Local + "@" + d.Name}, bx.Fwd...)
+				}
+				fmt.Fprintf(&va, "%s@%s %s\n", bx.Local, d.Name, strings.Join(targets, ", "))
 			}
 		}
 		for _, a := range d.Aliases {
@@ -371,9 +436,25 @@ func (l *Linux) mailRender(ctx context.Context, st mState) error {
 		{pfVDomains, vd.String(), 0o644}, {pfVMailbox, vm.String(), 0o644}, {pfVAlias, va.String(), 0o644},
 		{dcUsers, users.String(), 0o640}, {dkimDir + "/KeyTable", kt.String(), 0o644}, {dkimDir + "/SigningTable", sg.String(), 0o644},
 	}
+	// dovecot.conf is generated from the state too (quota plugin, per-user quota rule, Sieve); an older install gets
+	// upgraded the first time anything changes. The previous file is put back if the new one does not validate.
+	wantConf := dovecotConf(st.Hostname, st.Sieve)
+	oldConf, confErr := l.H.Run(ctx, "", "cat", "--", dcConf)
+	confChanged := st.Hostname != "" && (confErr != nil || oldConf != wantConf)
+	if confChanged {
+		files = append(files, struct {
+			path, data string
+			mode       uint32
+		}{dcConf, wantConf, 0o644})
+	}
 	for _, f := range files {
 		if e := l.H.WriteFile(f.path, []byte(f.data), osMode(f.mode)); e != nil {
 			return e
+		}
+	}
+	restoreConf := func() {
+		if confChanged && confErr == nil {
+			_ = l.H.WriteFile(dcConf, []byte(oldConf), 0o644)
 		}
 	}
 	if _, e := l.H.Run(ctx, "", "chown", "root:dovecot", dcUsers); e != nil { // the auth process runs as dovecot
@@ -386,27 +467,50 @@ func (l *Linux) mailRender(ctx context.Context, st mState) error {
 	}
 	for _, d := range doms {
 		_, _ = l.H.Run(ctx, "", "install", "-d", "-m", "0700", "-o", "vmail", "-g", "vmail", vmailRoot+"/"+d.Name)
+		if st.Sieve {
+			for _, b := range d.Boxes {
+				if b.Auto == nil {
+					continue
+				}
+				if e := l.sieveWrite(ctx, vmailRoot+"/"+d.Name+"/"+b.Local, sieveScript(&d, b.Local, b.Auto)); e != nil {
+					restoreConf()
+					return fmt.Errorf("otomatik yanıt yazılamadı (%s@%s): %w", b.Local, d.Name, e)
+				}
+			}
+		}
 	}
 	// a reload with a broken config "succeeds" while the daemon keeps the old one, so check first
 	if _, e := l.H.Run(ctx, "", "doveconf", "-n"); e != nil {
+		restoreConf()
 		return fmt.Errorf("dovecot ayarı geçersiz: %w", e)
 	}
 	if _, e := l.H.Run(ctx, "", "postfix", "check"); e != nil {
+		restoreConf()
 		return fmt.Errorf("postfix ayarı geçersiz: %w", e)
 	}
 	for _, u := range []string{"postfix", "dovecot", "opendkim"} {
-		if _, e := l.H.Run(ctx, "", "systemctl", "reload-or-restart", u); e != nil {
+		verb := "reload-or-restart"
+		if u == "dovecot" && confChanged {
+			verb = "restart" // new plugins and a new userdb are not picked up by a reload
+		}
+		if _, e := l.H.Run(ctx, "", "systemctl", verb, u); e != nil {
 			return fmt.Errorf("%s yeniden yüklenemedi: %w", u, e)
 		}
 	}
 	return nil
 }
 
-func dovecotConf(host string) string {
+func dovecotConf(host string, sieve bool) string {
+	lmtpPlugins, sievePlugin := "quota", ""
+	if sieve {
+		lmtpPlugins = "quota sieve"
+		sievePlugin = "  sieve = file:~/sieve;active=~/" + sieveHomeScript + "\n"
+	}
 	return `# bektOS tarafından üretilir; elle değiştirmeyin.
 protocols = imap lmtp
 listen = *
 mail_location = maildir:/var/vmail/%d/%n
+mail_plugins = $mail_plugins quota
 mail_uid = vmail
 mail_gid = vmail
 first_valid_uid = 5000
@@ -422,8 +526,9 @@ passdb {
   args = ` + dcUsers + `
 }
 userdb {
-  driver = static
-  args = uid=vmail gid=vmail home=/var/vmail/%d/%n
+  driver = passwd-file
+  args = username_format=%u ` + dcUsers + `
+  default_fields = uid=vmail gid=vmail home=/var/vmail/%d/%n
 }
 service auth {
   unix_listener /var/spool/postfix/private/auth {
@@ -439,9 +544,17 @@ service lmtp {
     group = postfix
   }
 }
+protocol imap {
+  mail_plugins = $mail_plugins imap_quota
+}
 protocol lmtp {
+  mail_plugins = $mail_plugins ` + lmtpPlugins + `
   postmaster_address = postmaster@` + host + `
 }
+plugin {
+  quota = maildir:User quota
+  quota_rule2 = Trash:storage=+10%%
+` + sievePlugin + `}
 namespace inbox {
   inbox = yes
   mailbox Drafts {
@@ -462,6 +575,16 @@ namespace inbox {
   }
 }
 `
+}
+
+// userdbExtra: passwd-file fields 3-8 (uid:gid:gecos:home:shell:extra). They are always written: a line with only
+// user:password is a passdb-only entry and Dovecot rejects it as a userdb ("missing userdb info"), which broke IMAP
+// login for unlimited mailboxes. uid/gid/home come from default_fields; extra carries the quota rule when one is set.
+func userdbExtra(b mBox) string {
+	if b.QuotaMB <= 0 {
+		return "::::::"
+	}
+	return "::::::userdb_quota_rule=*:storage=" + strconv.Itoa(b.QuotaMB) + "M"
 }
 
 func opendkimConf() string {
@@ -535,7 +658,7 @@ func (l *Linux) mailSetup(ctx context.Context, st *mState, hostname string, add 
 		return err
 	}
 
-	if err := l.H.WriteFile(dcConf, []byte(dovecotConf(host)), 0o644); err != nil {
+	if err := l.H.WriteFile(dcConf, []byte(dovecotConf(host, st.Sieve)), 0o644); err != nil {
 		return err
 	}
 	if err := run("", "install", "-d", "-m", "0755", "-o", "root", "-g", "root", dkimDir); err != nil {

@@ -8,7 +8,7 @@ Yönetici bir siteyi geçici olarak kapatıp daha sonra eski haline getirebilir.
 - **Next.js / Node:** uygulama servisi `systemctl disable --now` ile durdurulur (birim dosyası silinmez).
 - **Zamanlı görevler:** `/etc/cron.d/bektos-<id>` kaldırılır; görev listesi saklanır.
 - **Yedekler:** otomatik (zamanlı) yedek turu askıdaki siteyi atlar. Elle yedek alma, yedek listeleme ve silme çalışır.
-- Askıdayken siteyi değiştiren işlemler (cron, PHP ayarı, dağıtım, geri yükleme, kaynak limitleri, WordPress araçları/güncellemesi, korumalı klasör, önbellek, klonlama, canlıya aktarma) "site askıya alınmış; önce geri açın" hatası verir. Webhook ile dağıtım da reddedilir (404).
+- Askıdayken siteyi değiştiren işlemler (cron, PHP ayarı, dağıtım, geri yükleme, kaynak limitleri, WordPress araçları/güncellemesi, korumalı klasör, yönlendirme / hata sayfası / bakım modu, önbellek, klonlama, canlıya aktarma) "site askıya alınmış; önce geri açın" hatası verir. Webhook ile dağıtım da reddedilir (404).
 
 ## Geri açınca
 Asıl Caddy yapılandırması (güncel erişim günlüğü / istek süzgeci ayarlarına göre), PHP havuzu, uygulama servisi ve zamanlı görevler yeniden kurulur; ardından site HTTP ile denenir. Sağlık denetimi başarısız olursa hata döner ve durum "askıda" kalır; geri açma yeniden denenebilir.

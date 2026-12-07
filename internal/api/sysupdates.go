@@ -38,15 +38,16 @@ func (s *Server) sslList(w http.ResponseWriter, r *http.Request) {
 	if c == nil {
 		c = []sites.CertInfo{}
 	}
-	if u, ok := r.Context().Value(ctxKey{}).(*store.User); ok && u.Role == "client" {
-		c = s.clientCerts(u.ID, c)
+	if u, ok := r.Context().Value(ctxKey{}).(*store.User); ok {
+		if own, scoped := s.scopedSiteIDs(u); scoped { // müşteri ve bayi yalnızca kendi sitelerinin sertifikalarını görür
+			c = s.clientCerts(own, c)
+		}
 	}
 	writeJSON(w, 200, c)
 }
 
-// clientCerts müşterinin yalnızca kendi sitelerine (ve yönlendirme takma adlarına) ait sertifikaları bırakır.
-func (s *Server) clientCerts(uid int64, all []sites.CertInfo) []sites.CertInfo {
-	own, _ := s.st.UserSites(uid)
+// clientCerts müşterinin yalnızca kendi sitelerine (yönlendirme takma adlarına, alt alan adlarına, park ve ek alan adlarına) ait sertifikaları bırakır.
+func (s *Server) clientCerts(own []int64, all []sites.CertInfo) []sites.CertInfo {
 	allow := map[string]bool{}
 	for _, id := range own {
 		site, err := s.st.SiteByID(id)
@@ -61,6 +62,11 @@ func (s *Server) clientCerts(uid int64, all []sites.CertInfo) []sites.CertInfo {
 			_ = json.Unmarshal(res.Data, &al)
 			for _, a := range al {
 				allow[a.Alias], allow["www."+a.Alias] = true, true
+			}
+		}
+		if hl, err := s.siteHostList(site.Domain); err == nil {
+			for _, h := range hl {
+				allow[h.Host], allow["www."+h.Host] = true, true
 			}
 		}
 	}

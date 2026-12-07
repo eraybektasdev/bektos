@@ -19,7 +19,7 @@ const (
 )
 
 // notifyEventKeys: eşleme tablosundaki olaylar (sıra arayüzdeki sırayı belirler).
-var notifyEventKeys = []string{"backup_failed", "site_down", "security_scan", "ssl_expiry", "disk_full", "memory_high", "login_failed"}
+var notifyEventKeys = []string{"backup_failed", "site_down", "security_scan", "ssl_expiry", "disk_full", "memory_high", "login_failed", "wp_update", "sftp_quota"}
 
 func validEventKey(k string) bool {
 	for _, x := range notifyEventKeys {

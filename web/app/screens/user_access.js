@@ -110,7 +110,8 @@ export default function UserAccess({ ui, api, me }) {
         {edit.msg && <div className="bk-banner" data-tone="warn"><span>{edit.msg}</span></div>}
         <Field label="E-posta (boş bırakırsanız silinir)"><Txt v={edit.email} set={(v) => setEdit({ ...edit, email: v })} type="email" maxLength={254} autoComplete="off" /></Field>
         {emailBad && <Note>Geçerli bir e-posta adresi girin.</Note>}
-        <Field label="Rol"><select className="ig-field" value={edit.role} disabled={isSelf(edit.u) || lastAdmin(edit.u)} onChange={(e) => setEdit({ ...edit, role: e.target.value })}>{ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></Field>
+        <Field label="Rol"><select className="ig-field" value={edit.role} disabled={isSelf(edit.u) || lastAdmin(edit.u)} onChange={(e) => setEdit({ ...edit, role: e.target.value })}>{(edit.u.role === "reseller" ? ["reseller"] : ROLES).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select></Field>
+        {edit.u.role === "reseller" && <Note>Bayi rolü değiştirilemez; kota ve marka için Bayiler sayfasını kullanın.</Note>}
         {isSelf(edit.u) && <Note>Kendi rolünüzü değiştiremezsiniz; başka bir yönetici değiştirsin.</Note>}
         {!isSelf(edit.u) && lastAdmin(edit.u) && <Note>Son aktif yönetici olduğu için rolü değiştirilemez.</Note>}
         {roleDemote && !isSelf(edit.u) && <div className="bk-banner" data-tone="warn"><span>Yönetici yetkisi kaldırılacak: kullanıcı kullanıcı yönetimi dahil yönetici işlemlerine erişemez.</span></div>}

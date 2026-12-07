@@ -5,13 +5,13 @@ kaynaklara ve işlemlere ulaşır, gerisi `403` döner. "Salt okunur" ve "Tam ye
 
 | Kaynak | Kapsadığı API yolları |
 |---|---|
-| sites | `/sites`, `/sites/{id}`, `/sites/{id}/dns-check`, deploy, logs, php, cron, cache, hook, protect, update, clone, push, sftp, suspend/resume, `/import` |
-| files | `/sites/{id}/files*` (dosya içeriği dahil) |
-| database | `/sites/{id}/db*` (ek veritabanı `/db/extra*`: okuma token ile, yazma/parola yalnızca oturumla) |
-| backups | `/sites/{id}/backups*`, `/remote*` |
+| sites | `/sites`, `/sites/{id}`, `/sites/{id}/dns-check`, deploy, logs, php, cron, cache, hook, protect, redirects (yönlendirme, özel hata sayfası, bakım modu), ipblock (IP engeli, izin listesi, hotlink), traffic (`/sites/{id}/traffic` tek site trafiği; salt okuma), `/catalog` (uygulama kataloğu: liste okuma; **kurma yalnızca yönetici oturumu ya da `sites:write` izinli kısıtsız token**, tek siteye kısıtlı token kuramaz), wp/* (WordPress Toolkit: arama, kullanıcı listesi, politika okuma/yazma token ile; **eklenti/tema kurma, parola sıfırlama, rol değiştirme ve arama-değiştirmeyi uygulama yalnızca oturumla**; toplu `/wp/update-policy` kaynaksız yoldur: yalnız yönetici ya da kısıtsız token), hosts (alt alan adı, park ve ek alan adı; `dns:true` ayrıca `dns` yazma izni ister), update, clone, push, sftp (ana giriş ve ek hesaplar `sftp/accounts*`: token yalnız listeyi okur, **oluşturma/parola/anahtar/silme yalnızca oturumla**), suspend/resume, `/import` |
+| files | `/sites/{id}/files*` (dosya içeriği, `chmod`, `zip`, `unzip` ve çöp kutusu `files/trash*` dahil; çöp kutusunda **kalıcı silme ve boşaltma** `confirm_domain` ister) |
+| database | `/sites/{id}/db*` (ek veritabanı `/db/extra*`: okuma token ile, yazma/parola yalnızca oturumla; veritabanı araçları: tablo listesi, bakım, yetki matrisi, uzak erişim listesi token ile; **döküm indirme, döküm yükleme, içe aktarma ve uzak hesap açma/silme yalnızca oturumla**; sunucu geneli `/system/db-remote` yalnızca yönetici oturumu) |
+| backups | `/sites/{id}/backups*` (zamanlama `/backups/schedule`, gezinti `/backups/{ad}/files`, tekil geri yükleme `/backups/{ad}/restore-path`; **indirme `/backups/{ad}/download` yalnızca oturumla**), `/remote*` |
 | security | `/sites/{id}/scan`, `malware-scan`, `quarantine`, `/security*` (`/security/scans` dahil), `/vuln*` |
-| firewall / mail / dns / apps | `/firewall*`, `/mail*`, `/dns*`, `/apps*` (DNS kaydı düzenleme/toplu ekleme yalnızca oturumla) |
-| server | `/system*`, `/updates*`, `/ssl`, `/audit`, `/notify*`, `/notifications*` |
+| firewall / mail / dns / apps | `/firewall*`, `/mail*`, `/dns*`, `/apps*` (DNS kaydı düzenleme/toplu ekleme yalnızca oturumla; e-posta: durum, `/mail/usage` ve `/mail/check/{alan}` token ile okunur, kutu/kota/yönlendirme/otomatik yanıt/parola sıfırlama yalnızca oturumla) |
+| server | `/system*`, `/updates*`, `/ssl`, `/audit`, `/notify*`, `/notifications*`, `/traffic*` (sunucu geneli trafik ve tüm siteler özeti `/traffic/sites`), `/services`, `/uptime`; PHP sürümü kurma/kaldırma `/system/php*` (yazma izni + yönetici; depo ekleme `/system/php/repo` yalnızca oturumla) |
 
 - **Okuma**: yalnızca GET (ve yalnızca bakan tarama istekleri). **Okuma + yazma**: her şey.
 - Kullanıcılar (düzenleme, askıya alma, oturumlar, giriş geçmişi dahil), token yönetimi, parola, 2FA ve asistan ayarları **hiçbir özel token'la** erişilemez (zaten yalnızca tarayıcı oturumu).
@@ -53,3 +53,5 @@ Her token (`read`, `full`, `custom`; site kısıtlı olsun olmasın) iki ek sın
 Arayüz: Hesap → API anahtarları. Yeni anahtar penceresinde ad, kapsam, kaynak başına **Yok / Okuma / Okuma + yazma** matrisi ("hepsi okuma"/"hepsini kapat" kısayolları), site kısıtı, son kullanma (90 gün varsayılan, 7/30/365 gün, tarih ya da süresiz) ve IP listesi ("şu anki IP'mi ekle") bulunur. Süresiz seçimi ve süresiz+IP kısıtsız tam yetki uyarılır. Tabloda her anahtarın kapsamı, IP kısıtı, kalan süresi ve son kullanımı görünür; "Sınırları düzenle" PATCH'i, "İptal et" (onaylı) silmeyi çağırır. Anahtar değeri yalnızca oluşturulurken bir kez gösterilir.
 
 Doğrulama: `internal/api/tokens_access_test.go` (CIDR/IP/süre ayrıştırma tabloları, vekil başlığı sahteciliği, IPv6, dolmuş token'ın hiçbir uca açık olmaması, PATCH ile uzatma/daraltma, sınırların birlikte VE'lenmesi, token'ın kendi sınırını değiştirememesi, viewer reddi, hız sınırı etkileşimi), `internal/store/tokens_test.go` (eski veritabanı taşıması, güncelleme, `last_used`) ve konteynerde gerçek panelle `test/e2e-tokens2.sh` (Caddy üzerinden sahte `X-Forwarded-For`, gerçek süre dolumu, matris, site kısıtıyla birlikte, denetim kaydı).
+
+Bayi uçları (`/resellers*`) kaynak eşlemesinde yoktur: özel (custom) ve salt okunur (read) token'lar bu adreslere giremez (okuma dahil); yalnız tam yetkili token okur/değiştirir (hesap açma/silme yalnız oturum). Bkz. [bayiler.md](bayiler.md).

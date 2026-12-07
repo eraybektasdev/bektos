@@ -40,7 +40,7 @@ func TestUserAccessScreenGuards(t *testing.T) {
 		}
 	}
 	parts := read("../../web/app/screens/account_parts.js")
-	for _, want := range []string{`!s.current && <Btn`, `confirm(`} {
+	for _, want := range []string{`!s.current && <Btn`, `confirmDialog(`} {
 		if !strings.Contains(parts, want) {
 			t.Errorf("account_parts.js: %q eksik", want)
 		}
