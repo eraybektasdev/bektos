@@ -5,7 +5,7 @@
 # Uzak bağlantı denemesi: konteynerin kendi adresi (172.17.x.x) üzerinden; MariaDB bağlantıyı bu adresten görür.
 set -u
 cd /tmp
-B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; H='Content-Type: application/json'
+if systemctl cat bektos | grep -q secure-cookies; then B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; else B=http://localhost:8443; CO=''; fi; H='Content-Type: application/json'
 curl $CO -s -c cj -H "$H" -d '{"username":"admin","password":"correct-horse-battery"}' $B/api/v1/login >/dev/null
 api() { curl $CO -s -m 900 -b cj -c cj -H "$H" -H 'X-Requested-With: x' "$@"; }
 dl() { local out=$1; shift; curl $CO -s -m 900 -b cj -o "$out" -w '%{http_code}' "$@"; }

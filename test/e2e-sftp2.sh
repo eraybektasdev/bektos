@@ -19,7 +19,7 @@ fi
 mkdir -p /run/sshd; systemctl start ssh 2>&1 | head -2; sleep 1; ok "sshd çalışıyor" "$(systemctl is-active ssh)" active
 for c in zip unzip sshpass; do ok "$c kurulu" "$(command -v $c >/dev/null && echo yes)" yes; done
 
-B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; H='Content-Type: application/json'
+if systemctl cat bektos | grep -q secure-cookies; then B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; else B=http://localhost:8443; CO=''; fi; H='Content-Type: application/json'
 rm -f cj
 curl $CO -s -c cj -H "$H" -d '{"username":"admin","password":"correct-horse-battery"}' $B/api/v1/login >/dev/null
 api() { curl $CO -s -m 120 -b cj -H "$H" -H 'X-Requested-With: x' "$@"; }
