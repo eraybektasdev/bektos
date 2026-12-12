@@ -218,3 +218,12 @@ func TestTrafficAggSkipsUptimeProbe(t *testing.T) {
 		t.Fatalf("uptime yoklaması sayıldı: %d istek", n)
 	}
 }
+
+func TestFormatAccessSkipsUptimeProbe(t *testing.T) {
+	log := `{"ts":1700000000,"size":1,"status":200,"request":{"host":"a.test","method":"GET","uri":"/","remote_ip":"127.0.0.1","headers":{"User-Agent":["bektOS-uptime/1"]}}}` + "\n" +
+		`{"ts":1700000001,"size":1,"status":200,"request":{"host":"a.test","method":"GET","uri":"/x","remote_ip":"1.2.3.4","headers":{"User-Agent":["curl/8"]}}}` + "\n"
+	got := formatAccess(log, "a.test", 10)
+	if len(got) != 1 || !strings.Contains(got[0], "/x") {
+		t.Fatalf("uptime yoklaması listede: %v", got)
+	}
+}

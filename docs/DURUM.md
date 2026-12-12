@@ -7,3 +7,4 @@
 - Sembolik bağ kontrolleri için `test/e2e-symlink.sh` eklendi.
 - Uçtan uca betikler UpCloud ortamında denendi.
 - Bayi, katalog, trafik, e-posta ve PHP kurulumu için test kapsamı genişletildi.
+- WordPress ve PHP ayarları sunucuda tarayıcı üzerinden denendi.

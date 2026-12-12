@@ -26,6 +26,9 @@ type accessEntry struct {
 		Method   string `json:"method"`
 		URI      string `json:"uri"`
 		RemoteIP string `json:"remote_ip"`
+		Headers  struct {
+			UA []string `json:"User-Agent"`
+		} `json:"headers"`
 	} `json:"request"`
 }
 
@@ -38,6 +41,9 @@ func formatAccess(log, host string, max int) []string {
 		var a accessEntry
 		if json.Unmarshal(sc.Bytes(), &a) != nil || a.Request.Host != host || a.TS == 0 {
 			continue
+		}
+		if len(a.Request.Headers.UA) > 0 && strings.HasPrefix(a.Request.Headers.UA[0], "bektOS-uptime") {
+			continue // the panel's own once-a-minute probe is not a visitor request
 		}
 		uri := a.Request.URI
 		if len(uri) > 160 {
