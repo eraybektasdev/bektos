@@ -4,3 +4,4 @@
 - Yedekleme, e-posta, trafik, izleme, PHP kurulumu ve uygulama kataloğu için geliştirme çalışmaları yapıldı.
 - 9 Aralık tarihli [denetim raporu](denetim-2026-12-09.md) bulguları ve doğrulama gereksinimlerini içerir.
 - Bildirim ve token betikleri konteyner denemeleri sırasında güncellendi.
+- Sembolik bağ kontrolleri için `test/e2e-symlink.sh` eklendi.
