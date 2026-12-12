@@ -23,12 +23,12 @@ func (h *trafficHost) Run(ctx context.Context, stdin, name string, args ...strin
 	switch {
 	case name == "test" && strings.Contains(c, "-f") && h.logOff:
 		return "", fmt.Errorf("yok")
-	case name == "tail":
+	case name == "sh" && strings.Contains(c, "tail -n"):
 		h.fakeHost.cmds = append(h.fakeHost.cmds, c)
 		return h.cur, nil
 	case name == "ls" && strings.Contains(c, "/var/log/caddy"):
 		return "bektos-access.log\n" + h.rolledName + "\nother.txt", nil
-	case name == "gzip":
+	case name == "sh" && strings.Contains(c, "gzip -dcf"):
 		h.fakeHost.cmds = append(h.fakeHost.cmds, c)
 		return h.rolled, nil
 	}
@@ -203,5 +203,18 @@ func TestTrafficCollectCursorBoundaryDocumented(t *testing.T) {
 	next := collect(t, h, got.Last, "a.com")
 	if next.Lines != 1 || next.Last != base+2 || next.Gap {
 		t.Fatalf("imleç sınırı belgeyle uyuşmuyor: %+v", next)
+	}
+}
+
+func TestTrafficAggSkipsUptimeProbe(t *testing.T) {
+	g := newTrafficAgg(0, []string{"a.test"})
+	g.add(`{"ts":1700000000,"size":10,"status":200,"request":{"host":"a.test","uri":"/","headers":{"User-Agent":["bektOS-uptime/1"]}}}` + "\n" +
+		`{"ts":1700000001,"size":10,"status":200,"request":{"host":"a.test","uri":"/","headers":{"User-Agent":["curl/8"]}}}` + "\n")
+	n := 0
+	for _, b := range g.buckets() {
+		n += b.Requests
+	}
+	if n != 1 {
+		t.Fatalf("uptime yoklaması sayıldı: %d istek", n)
 	}
 }

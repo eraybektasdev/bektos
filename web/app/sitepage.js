@@ -187,8 +187,8 @@ export default function SitePage({ ui, api, site, h, onBack, canEdit, canScan = 
       <Card title="Son istekler" sub="Bu siteye gelen son 200 istek (en yenisi üstte): zaman, durum kodu, yöntem, adres, IP, boyut." action={<Btn disabled={!!busy} onClick={loadLg}>Yenile</Btn>}>
         {!lg && <Note>Okunuyor…</Note>}
         {lg && !lg.access_enabled && <div className="bk-banner" data-tone="warn"><span>Erişim günlüğü kapalı. Güvenlik duvarı sayfasında “WordPress giriş koruması”nı açınca tüm siteler için günlük tutulur.</span><button className="ig-ghost" onClick={() => h.goto("firewall")}>Güvenlik duvarı</button></div>}
-        {lg && lg.access_enabled && lg.access.length === 0 && <Note>Bu site için henüz istek kaydı yok.</Note>}
-        {lg && lg.access.length > 0 && <pre className="bk-pre" style={{ maxHeight: 420, overflow: "auto" }}>{lg.access.join("\n")}</pre>}
+        {lg && lg.access_enabled && !(lg.access || []).length && <Note>Bu site için henüz istek kaydı yok.</Note>}
+        {lg && (lg.access || []).length > 0 && <pre className="bk-pre" style={{ maxHeight: 420, overflow: "auto" }}>{lg.access.join("\n")}</pre>}
       </Card>
       {wp && <Card title="WordPress hata ayıklama günlüğü" sub="Site ayarlarından “Hata ayıklama”yı açtığınızda wp-content/debug.log dosyasına yazılan son 200 satır.">
         {lg && !lg.debug && <Note>Günlük boş ya da hata ayıklama kapalı.</Note>}

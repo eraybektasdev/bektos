@@ -82,7 +82,7 @@ func (l *Linux) extTraffic(op sites.ExtOp) (sites.ExtResult, error) {
 		res.Note = "Erişim günlüğü kapalı; Güvenlik duvarı sayfasından “WordPress giriş koruması”nı açınca günlük tutulur ve istatistikler görünür."
 		return jsonResult(res)
 	}
-	out, err := l.H.Run(ctx, "", "tail", "-n", trafficLines, accessLogPath)
+	out, err := l.readAccessLog(ctx)
 	if err != nil {
 		res.Note = "Günlük okunamadı."
 		return jsonResult(res)

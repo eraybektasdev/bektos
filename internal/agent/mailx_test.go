@@ -148,7 +148,7 @@ func TestMailUsage(t *testing.T) {
 	if v := findBox(res, "veli@ornek.com"); v.UsedBytes == nil || *v.UsedBytes != 80 {
 		t.Fatalf("veli: %+v", v)
 	}
-	if !h.has("du -sb --max-depth=1 -- /var/vmail/ornek.com") {
+	if !h.has("du -b --max-depth=1 -- /var/vmail/ornek.com") {
 		t.Fatalf("du: %v", h.cmds)
 	}
 	if h.files[mailState] != before || h.has("postmap") || h.has("systemctl") {

@@ -67,7 +67,7 @@ func (l *Linux) mailUsage() (sites.MailResult, error) {
 	defer cancel()
 	for _, d := range st.Domains {
 		// one du per domain: every first-level directory is a mailbox
-		txt, _ := l.H.Run(dctx, "", "du", "-sb", "--max-depth=1", "--", vmailRoot+"/"+d.Name)
+		txt, _ := l.H.Run(dctx, "", "du", "-b", "--max-depth=1", "--", vmailRoot+"/"+d.Name)
 		if dctx.Err() != nil {
 			return sites.MailResult{}, fmt.Errorf("kullanım ölçümü zaman sınırını aştı (%d sn; kutular çok büyük olabilir)", int(mailUsageTimeout/time.Second))
 		}

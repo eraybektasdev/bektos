@@ -2,6 +2,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -413,7 +414,14 @@ func secureHeaders(next http.Handler) http.Handler {
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(v)
+	b, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	// A nil []string "steps" is encoded as null and crashed the UI (steps.length / steps.join on a site page). A raw
+	// `"steps":null` cannot occur inside a JSON string (quotes there are escaped), so the replacement is exact.
+	b = bytes.ReplaceAll(b, []byte(`"steps":null`), []byte(`"steps":[]`))
+	_, _ = w.Write(append(b, '\n'))
 }
 
 func writeErr(w http.ResponseWriter, code int, msg string) {

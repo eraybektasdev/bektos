@@ -6,3 +6,4 @@
 - Bildirim ve token betikleri konteyner denemeleri sırasında güncellendi.
 - Sembolik bağ kontrolleri için `test/e2e-symlink.sh` eklendi.
 - Uçtan uca betikler UpCloud ortamında denendi.
+- Bayi, katalog, trafik, e-posta ve PHP kurulumu için test kapsamı genişletildi.

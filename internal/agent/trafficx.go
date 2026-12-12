@@ -31,6 +31,10 @@ type trafficLine struct {
 	Request struct {
 		Host string `json:"host"`
 		URI  string `json:"uri"`
+		// The panel's own uptime probe is not visitor traffic and must not inflate the counts.
+		Headers struct {
+			UA []string `json:"User-Agent"`
+		} `json:"headers"`
 	} `json:"request"`
 }
 
@@ -95,66 +99,78 @@ func (g *trafficAgg) add(log string) {
 		} else {
 			rest = ""
 		}
-		line = strings.TrimSuffix(line, "\r")
-		if line == "" || line[0] != '{' {
-			continue
-		}
-		var a trafficLine
-		if json.Unmarshal([]byte(line), &a) != nil || a.TS == 0 {
-			continue
-		}
-		if g.oldest == 0 || a.TS < g.oldest {
-			g.oldest = a.TS
-		}
-		if a.TS <= g.since {
-			continue
-		}
-		g.lines++
+		g.addLine(line)
+	}
+}
+
+// addLine counts one access-log line. The log is streamed line by line (runLines) because Run keeps only the first
+// 1 MiB and last 4 KiB of its output: a busy server's log would otherwise lose the middle of the window silently.
+func (g *trafficAgg) addLine(line string) {
+	line = strings.TrimSuffix(line, "\r")
+	if line == "" || line[0] != '{' {
+		return
+	}
+	var a trafficLine
+	if json.Unmarshal([]byte(line), &a) != nil || a.TS == 0 {
+		return
+	}
+	if g.oldest == 0 || a.TS < g.oldest {
+		g.oldest = a.TS
+	}
+	if a.TS <= g.since {
+		return
+	}
+	g.lines++
+	if len(a.Request.Headers.UA) > 0 && strings.HasPrefix(a.Request.Headers.UA[0], "bektOS-uptime") {
 		if a.TS > g.last {
 			g.last = a.TS
 		}
-		host := a.Request.Host
-		owner, ok := g.owners[host]
-		if !ok {
-			owner = sites.TrafficOwner(host, g.domains)
-			if len(g.owners) < trafficHostsMax {
-				g.owners[host] = owner
-			}
-		}
-		if owner == "" {
-			continue
-		}
-		day := time.Unix(int64(a.TS), 0).UTC().Format("2006-01-02")
-		k := [2]string{owner, day}
-		x := g.acc[k]
-		if x == nil {
-			x = &trafficAcc{b: sites.TrafficBucket{Domain: owner, Day: day}, paths: map[string]*sites.TrafficPath{}}
-			g.acc[k] = x
-		}
-		x.b.Requests++
-		x.b.Bytes += a.Size
-		switch {
-		case a.Status >= 200 && a.Status < 300:
-			x.b.S2xx++
-		case a.Status >= 300 && a.Status < 400:
-			x.b.S3xx++
-		case a.Status >= 400 && a.Status < 500:
-			x.b.S4xx++
-		case a.Status >= 500 && a.Status < 600:
-			x.b.S5xx++
-		}
-		p := trafficPath(a.Request.URI)
-		pp := x.paths[p]
-		if pp == nil {
-			if len(x.paths) >= trafficPathsMax {
-				continue
-			}
-			pp = &sites.TrafficPath{Path: p}
-			x.paths[p] = pp
-		}
-		pp.Requests++
-		pp.Bytes += a.Size
+		return
 	}
+	if a.TS > g.last {
+		g.last = a.TS
+	}
+	host := a.Request.Host
+	owner, ok := g.owners[host]
+	if !ok {
+		owner = sites.TrafficOwner(host, g.domains)
+		if len(g.owners) < trafficHostsMax {
+			g.owners[host] = owner
+		}
+	}
+	if owner == "" {
+		return
+	}
+	day := time.Unix(int64(a.TS), 0).UTC().Format("2006-01-02")
+	k := [2]string{owner, day}
+	x := g.acc[k]
+	if x == nil {
+		x = &trafficAcc{b: sites.TrafficBucket{Domain: owner, Day: day}, paths: map[string]*sites.TrafficPath{}}
+		g.acc[k] = x
+	}
+	x.b.Requests++
+	x.b.Bytes += a.Size
+	switch {
+	case a.Status >= 200 && a.Status < 300:
+		x.b.S2xx++
+	case a.Status >= 300 && a.Status < 400:
+		x.b.S3xx++
+	case a.Status >= 400 && a.Status < 500:
+		x.b.S4xx++
+	case a.Status >= 500 && a.Status < 600:
+		x.b.S5xx++
+	}
+	p := trafficPath(a.Request.URI)
+	pp := x.paths[p]
+	if pp == nil {
+		if len(x.paths) >= trafficPathsMax {
+			return
+		}
+		pp = &sites.TrafficPath{Path: p}
+		x.paths[p] = pp
+	}
+	pp.Requests++
+	pp.Bytes += a.Size
 }
 
 func (g *trafficAgg) buckets() []sites.TrafficBucket {
@@ -226,21 +242,18 @@ func (l *Linux) extTrafficCollect(op sites.ExtOp) (sites.ExtResult, error) {
 		}
 	}
 	g := newTrafficAgg(since, domains)
-	out, err := l.H.Run(ctx, "", "tail", "-n", trafficLines, accessLogPath)
-	if err != nil {
+	if err := runLines(ctx, l.H, "sh", []string{"-c", `tail -n "$1" -- "$2" | cut -c1-262144`, "sh", trafficLines, accessLogPath}, func(line string) error { g.addLine(line); return nil }); err != nil {
 		res.Note = "Günlük okunamadı."
 		return jsonResult(res)
 	}
-	g.add(out)
 	if since > 0 && (g.oldest == 0 || g.oldest > since) {
 		// günlük imleçten sonra döndü: en yeni dönmüş dosya imleçten sonrasını içeriyorsa onu da oku
 		gap := true
 		if ls, e := l.H.Run(ctx, "", "ls", "-1", "/var/log/caddy"); e == nil {
 			if name, at := newestRolled(ls); name != "" && at.Unix() >= int64(since)-2 {
-				if old, e := l.H.Run(ctx, "", "gzip", "-dcf", "--", "/var/log/caddy/"+name); e == nil {
-					before := g.oldest
-					g.oldest = 0
-					g.add(old)
+				before := g.oldest
+				g.oldest = 0
+				if e := runLines(ctx, l.H, "sh", []string{"-c", `gzip -dcf -- "$1" | cut -c1-262144`, "sh", "/var/log/caddy/" + name}, func(line string) error { g.addLine(line); return nil }); e == nil {
 					if g.oldest == 0 || (before != 0 && before < g.oldest) {
 						g.oldest = before
 					}
