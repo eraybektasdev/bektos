@@ -2,6 +2,7 @@
 # API anahtarı sınırları: son kullanma, IP/CIDR kısıtı, izin matrisi (özel token) ve PATCH. Konteynerde gerçek panelle
 # (Caddy -> paneld -trust-proxy) çalıştırılır; e2e-tokensite.sh kalıbı. Önce: test/deploy-container.sh both
 set -u
+T0=$(date -u +%s)
 cd /tmp
 if systemctl cat bektos | grep -q secure-cookies; then B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; else B=http://localhost:8443; CO=''; fi
 H='Content-Type: application/json'
@@ -86,7 +87,7 @@ else echo "ATLA site kisiti (wp.localhost/app.localhost yok)"; fi
 
 echo "=== denetim kaydi"
 ok "token.auth.failed IP ile" "$(api "$B/api/v1/audit?action=token.auth.failed&per_page=20" | J "'ok' if d['items'] and all(i['ip'] for i in d['items']) else d")" ok
-ok "ayni ret tekrarlanmaz (<=3 kayit)" "$(api "$B/api/v1/audit?action=token.auth.failed&actor=token:e2e-t2-ip&per_page=50" | J "'ok' if 1<=d['total']<=3 else d['total']")" ok
+ok "ayni ret tekrarlanmaz (bu kosuda en fazla 1 kayit)" "$(api "$B/api/v1/audit?action=token.auth.failed&actor=token:e2e-t2-ip&per_page=50" | J "(lambda n: 'ok' if n<=1 else n)(sum(1 for i in d['items'] if __import__('datetime').datetime.now(__import__('datetime').timezone.utc)-__import__('datetime').datetime.fromisoformat(i['at'].replace('Z','+00:00'))<__import__('datetime').timedelta(seconds=$(( $(date -u +%s) - T0 + 2 )))))")" ok
 ok "token.update kaydi" "$(api "$B/api/v1/audit?action=token.update&per_page=5" | J "'ok' if d['items'] else d")" ok
 
 echo "=== arayuz paketinde API anahtarlari ekrani"

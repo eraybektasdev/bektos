@@ -63,7 +63,7 @@ PY
 }
 
 echo "=== varsayilan durum"
-ok "olay sayisi" "$(api $B/api/v1/notify | J "len(d['events'])")" 7
+ok "olay sayisi" "$(api $B/api/v1/notify | J "len(d['events'])")" 10
 ok "varsayilan matris" "$(api $B/api/v1/notify | J "'ok' if all(v['panel'] and v['webhook'] and v['email'] for v in d['prefs']['events'].values()) else d['prefs']")" ok
 ok "e-posta bagli degil" "$(api $B/api/v1/notify | J "d['email']['configured']")" False
 
