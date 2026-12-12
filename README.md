@@ -1,6 +1,6 @@
 # bektOS — ücretsiz, modern, AI-uyumlu hosting paneli
 
-Durum: **v0.0.1 dikey dilim** (auth + site yönetimi API + UI). Sunucu işlemleri henüz simüle (dry-run); gerçek sağlayıcı `panel-agent` ile gelecek.
+Durum: **geliştirme sürümü, henüz yayınlanmış sürüm yok** (`paneld -version` derlemedeki sürümü yazar). Panel API + arayüz ve root `panel-agent` (gerçek sağlayıcı) birlikte çalışır; `make run` ise ajan olmadan **dry-run** başlatır (sunucuda hiçbir şey değişmez). Gerçek sunucuda doğrulama durumu için `docs/DURUM.md`'ye bakın; değişiklik geçmişi `CHANGELOG.md`.
 
 ```bash
 make build   # UI + Go binary → bin/paneld

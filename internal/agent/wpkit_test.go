@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bektos/bektos/internal/sites"
 )
@@ -362,12 +363,12 @@ func TestWPKitReplaceRollsBack(t *testing.T) {
 	// the replace itself fails
 	l, h := newWPK(wpkRule{sub: "search-replace", out: "Error: boom", err: true})
 	_, err := l.WPKit("ornek.com", sites.WPKitOp{Op: "replace", Pairs: []sites.WPReplacePair{{Search: "https://canli.com", Replace: "https://t.com"}}})
-	if err == nil || !strings.Contains(err.Error(), "geri yüklendi") || !h.has("--same-owner") {
+	if err == nil || !strings.Contains(err.Error(), "geri yüklendi") || !h.has("tar --acls --no-same-owner -xzf") {
 		t.Fatalf("%v %v", err, h.cmds)
 	}
 	// the site does not load afterwards
 	l, h = newWPK(wpkRule{sub: "search-replace", out: replTable}, wpkRule{sub: "--no-color eval", err: true})
-	if _, err := l.WPKit("ornek.com", sites.WPKitOp{Op: "replace", Pairs: []sites.WPReplacePair{{Search: "https://canli.com", Replace: "https://t.com"}}}); err == nil || !h.has("--same-owner") {
+	if _, err := l.WPKit("ornek.com", sites.WPKitOp{Op: "replace", Pairs: []sites.WPReplacePair{{Search: "https://canli.com", Replace: "https://t.com"}}}); err == nil || !h.has("tar --acls --no-same-owner -xzf") {
 		t.Fatalf("%v %v", err, h.cmds)
 	}
 	// no backup, nothing changed
@@ -455,7 +456,7 @@ func TestWPKitPolicyRunAllModeAndPlugins(t *testing.T) {
 func TestWPKitPolicyRunRollsBack(t *testing.T) {
 	l, h := newWPK(wpkRule{sub: "core check-update", out: coreJSON}, wpkRule{sub: "core update --minor", out: "Error: download failed", err: true})
 	_, err := l.WPKit("ornek.com", sites.WPKitOp{Op: "policy_run", Core: "minor"})
-	if err == nil || !strings.Contains(err.Error(), "geri yüklendi") || !h.has("--same-owner") {
+	if err == nil || !strings.Contains(err.Error(), "geri yüklendi") || !h.has("tar --acls --no-same-owner -xzf") {
 		t.Fatalf("%v %v", err, h.cmds)
 	}
 }
@@ -469,5 +470,44 @@ func TestWPKitPolicyRunValidation(t *testing.T) {
 	}
 	if len(h.cmds) != 0 {
 		t.Fatalf("geçersiz istek komuta ulaştı: %v", h.cmds)
+	}
+}
+
+// ctxSpy records the time ceiling every command was started with.
+type ctxSpy struct {
+	*wpkHost
+	limits   []time.Duration
+	deadline []time.Time
+}
+
+func (c *ctxSpy) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
+	d, _ := ctx.Value(longRunKey{}).(time.Duration)
+	c.limits = append(c.limits, d)
+	dl, _ := ctx.Deadline()
+	c.deadline = append(c.deadline, dl)
+	return c.wpkHost.Run(ctx, stdin, name, args...)
+}
+
+// wp-cli runs the site's own wp-config.php/mu-plugins, so a tenant could hang it: while the agent lock is held the
+// ceiling must be minutes, never the 3 hours reserved for agent-controlled work.
+func TestWPKitMutatingHasShortCeiling(t *testing.T) {
+	l, h := newWPK(wpkRule{sub: "plugin install", out: "Success"})
+	spy := &ctxSpy{wpkHost: h}
+	l.H = spy
+	for _, op := range []sites.WPKitOp{{Op: "install", Kind: "plugin", Slug: "hello-dolly"}, {Op: "user_role", UserID: 1, Role: "editor"},
+		{Op: "replace", Pairs: []sites.WPReplacePair{{Search: "http://a.test", Replace: "https://b.test"}}}, {Op: "policy_run", Core: "minor"}} {
+		spy.limits, spy.deadline = nil, nil
+		_, _ = l.WPKit("ornek.com", op)
+		if len(spy.limits) == 0 {
+			t.Fatalf("%s: komut çalışmadı", op.Op)
+		}
+		for i, d := range spy.limits {
+			if d > 30*time.Minute {
+				t.Errorf("%s: komut tavanı %v (3 saatlik uzun tavan kilit tutarken kullanılmamalı)", op.Op, d)
+			}
+			if time.Until(spy.deadline[i]) > 30*time.Minute || spy.deadline[i].IsZero() {
+				t.Errorf("%s: eylemin toplam süre sınırı yok ya da çok uzun", op.Op)
+			}
+		}
 	}
 }

@@ -409,3 +409,36 @@ func TestHostsDNSCheckSSLAndClientCerts(t *testing.T) {
 		t.Errorf("siteye ait olmayan ad: %d", r.Code)
 	}
 }
+
+// Denetim AGEN-GUV-4: müşteri kendi alan adının altında alt alan adı açarken başka bir sitenin (başka kiracının)
+// alan adının altına sunum yapamaz; yönetici bilerek yapabilir (yeni site açmakla aynı yetki). Düzeltme olmadan müşteri
+// 200 alır.
+func TestHostsNotUnderAnotherSitesDomain(t *testing.T) {
+	e := newHostEnv(t)
+	if _, err := e.st.CreateSite("blog.shop.example.com", "static", "active", 0, "", ""); err != nil { // başka kiracının site'i
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateSite("hop.example.com", "static", "active", 0, "", ""); err != nil { // benzer ama ayrı: eşleşmemeli
+		t.Fatal(err)
+	}
+	rr := do(t, e.h, "POST", "/api/v1/users", `{"username":"musteri","password":"uzun-bir-parola-1","role":"client","sites":[`+e.id+`]}`, e.ck)
+	if rr.Code != 201 {
+		t.Fatal(rr.Code, rr.Body)
+	}
+	cli := do(t, e.h, "POST", "/api/v1/login", `{"username":"musteri","password":"uzun-bir-parola-1"}`, nil).Result().Cookies()
+
+	for _, h := range []string{"x.blog.shop.example.com", "blog.shop.example.com"} {
+		n := len(e.prov.ops)
+		r := do(t, e.h, "POST", e.base(), `{"kind":"subdomain","host":"`+h+`"}`, cli)
+		if r.Code != 403 || !strings.Contains(r.Body.String(), "başka bir sitenin") || len(e.prov.ops) != n {
+			t.Errorf("müşteri %s ekleyememeli: %d %s", h, r.Code, r.Body)
+		}
+	}
+	if r := do(t, e.h, "POST", e.base(), `{"kind":"subdomain","host":"y.shop.example.com"}`, cli); r.Code != 200 {
+		t.Errorf("benzer adlı ayrı site engel olmamalı: %d %s", r.Code, r.Body)
+	}
+	// yönetici: park/ek alan adı olarak başka sitenin alt alan adını bilerek ekleyebilir (kasıtlı; DURUM.md)
+	if r := do(t, e.h, "POST", e.base(), `{"kind":"addon","host":"x.diger.example.org"}`, e.ck); r.Code != 200 {
+		t.Errorf("yönetici ek alan adı ekleyebilir: %d %s", r.Code, r.Body)
+	}
+}

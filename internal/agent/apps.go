@@ -2,13 +2,18 @@ package agent
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/bektos/bektos/internal/sites"
 )
@@ -23,15 +28,27 @@ type appSt struct {
 	Apps map[string]sites.AppInst // by instance id
 }
 
-func (l *Linux) appsLoad(ctx context.Context) appSt {
+// appsLoad reads the app records. A missing file is an empty list (first install); an unreadable or corrupt file is an
+// ERROR: returning an empty list instead made the next install/remove save over (and so erase) every record while the
+// containers kept running, unowned.
+func (l *Linux) appsLoad(ctx context.Context) (appSt, error) {
 	st := appSt{Apps: map[string]sites.AppInst{}}
-	if out, e := l.H.Run(ctx, "", "cat", "--", appsState); e == nil {
-		_ = json.Unmarshal([]byte(out), &st)
+	if _, e := l.H.Run(ctx, "", "test", "-e", appsState); e != nil {
+		return st, nil
+	}
+	out, e := l.H.Run(ctx, "", "cat", "--", appsState)
+	if e != nil {
+		return st, fmt.Errorf("uygulama kayıtları okunamadı (hiçbir şey değiştirilmedi): %s", shortErr(e))
+	}
+	if strings.TrimSpace(out) != "" {
+		if e := json.Unmarshal([]byte(out), &st); e != nil {
+			return appSt{Apps: map[string]sites.AppInst{}}, fmt.Errorf("uygulama kayıt dosyası bozuk (%s): elle düzeltilmeden değiştirilmez", appsState)
+		}
 	}
 	if st.Apps == nil {
 		st.Apps = map[string]sites.AppInst{}
 	}
-	return st
+	return st, nil
 }
 
 func (l *Linux) appsSave(ctx context.Context, st appSt) error {
@@ -45,12 +62,83 @@ func appID(slug, domain string) string {
 	return slug + "-" + hex.EncodeToString(h[:])[:6]
 }
 
-func appVhost(id, domain string, port int) string {
-	return domain + " {\n\t# bektOS app " + id + "\n\tencode zstd gzip\n\treverse_proxy 127.0.0.1:" + strconv.Itoa(port) + "\n}\n"
+// appGateUser is the basic_auth user of the first-setup gate.
+const appGateUser = "bektos"
+
+// appVhost writes the app's public vhost. With a non-empty gateHash the whole site sits behind basic_auth:
+// every catalog app lets whoever reaches it first create the admin account (or sign up), and the certificate
+// is public in Certificate Transparency logs within minutes, so the vhost must not be open before the owner
+// has finished the first setup.
+func appVhost(id, domain string, port int, gateHash string) string {
+	gate := ""
+	if gateHash != "" {
+		gate = "\tbasic_auth {\n\t\t" + appGateUser + " " + gateHash + "\n\t}\n"
+	}
+	return domain + " {\n\t# bektOS app " + id + "\n" + gate + "\tencode zstd gzip\n\treverse_proxy 127.0.0.1:" + strconv.Itoa(port) + "\n}\n"
+}
+
+// withAppGate puts a basic_auth block into an existing app vhost (right after the site address line); false when the
+// file does not look like one appVhost writes or already has a basic_auth.
+func withAppGate(conf, gateHash string) (string, bool) {
+	if strings.Contains(conf, "basic_auth") {
+		return "", false
+	}
+	i := strings.Index(conf, " {\n")
+	if i < 0 {
+		return "", false
+	}
+	i += len(" {\n")
+	return conf[:i] + "\tbasic_auth {\n\t\t" + appGateUser + " " + gateHash + "\n\t}\n" + conf[i:], true
+}
+
+// newAppGate returns a random gate password and its bcrypt hash.
+func newAppGate() (pass, hash string, err error) {
+	b := make([]byte, 18)
+	if _, err = rand.Read(b); err != nil {
+		return "", "", err
+	}
+	pass = base64.RawURLEncoding.EncodeToString(b)
+	h, err := bcrypt.GenerateFromPassword([]byte(pass), 10)
+	if err != nil {
+		return "", "", err
+	}
+	return pass, string(h), nil
+}
+
+// withoutAppGate drops the basic_auth block appVhost wrote; every other line (WAF/log imports) stays.
+func withoutAppGate(conf string) string {
+	i := strings.Index(conf, "\tbasic_auth {\n")
+	if i < 0 {
+		return conf
+	}
+	j := strings.Index(conf[i:], "\n\t}\n")
+	if j < 0 {
+		return conf
+	}
+	return conf[:i] + conf[i+j+len("\n\t}\n"):]
+}
+
+// appCPUCount is the number of CPUs the host has (a variable so tests can play a one-vCPU server).
+var appCPUCount = runtime.NumCPU
+
+// appCPUs is the --cpus value: at most 2, never more than the host has. `docker run --cpus 2` on a single-vCPU server
+// is refused by the daemon ("Range of CPUs is from 0.01 to 1.00"), so every install would fail there.
+func appCPUs() string {
+	n := appCPUCount()
+	if n < 1 {
+		n = 1
+	}
+	if n > 2 {
+		n = 2
+	}
+	return strconv.Itoa(n)
 }
 
 // appRunArgs is the whole `docker run` command line. Nothing in it comes from user input except the
 // instance id and port, which the agent derives itself; the container is published on loopback only.
+// Capabilities: everything is dropped except the few the images' entrypoints need to chown the data volume,
+// switch to their service user and bind the port (no SYS_ADMIN, NET_RAW, MKNOD, SYS_CHROOT, SETFCAP ...).
+// --read-only is not used: the images write outside their volume and it cannot be checked without a real Docker.
 func appRunArgs(id string, a sites.AppDef, port int) []string {
 	return []string{
 		"run", "-d", "--name", appPrefix + id,
@@ -59,7 +147,10 @@ func appRunArgs(id string, a sites.AppDef, port int) []string {
 		"-p", "127.0.0.1:" + strconv.Itoa(port) + ":" + strconv.Itoa(a.Port),
 		"-v", appPrefix + id + ":" + a.Volume,
 		"--security-opt", "no-new-privileges",
-		"--memory", "512m", "--pids-limit", "512",
+		"--cap-drop", "ALL",
+		"--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "KILL",
+		"--cap-add", "SETGID", "--cap-add", "SETUID", "--cap-add", "NET_BIND_SERVICE",
+		"--memory", "512m", "--pids-limit", "512", "--cpus", appCPUs(),
 		a.Image,
 	}
 }
@@ -112,7 +203,7 @@ func (l *Linux) appsRunning(ctx context.Context) map[string]bool {
 	return r
 }
 
-func (l *Linux) appsList(ctx context.Context, res *sites.AppResult) {
+func (l *Linux) appsList(ctx context.Context, res *sites.AppResult) error {
 	res.Catalog = sites.AppCatalog()
 	res.DockerInstalled = l.dockerReady(ctx)
 	res.Installed = []sites.AppInst{}
@@ -120,16 +211,64 @@ func (l *Linux) appsList(ctx context.Context, res *sites.AppResult) {
 	if res.DockerInstalled {
 		run = l.appsRunning(ctx)
 	}
-	st := l.appsLoad(ctx)
+	st, err := l.appsLoad(ctx)
+	if err != nil {
+		return err
+	}
 	for id, a := range st.Apps {
 		a.Running = run[id]
 		res.Installed = append(res.Installed, a)
 	}
 	sort.Slice(res.Installed, func(i, j int) bool { return res.Installed[i].ID < res.Installed[j].ID })
+	return nil
+}
+
+// appPrePull downloads the image of an install BEFORE the agent lock is taken: a pull takes minutes on a slow link (the
+// command's own 10 minute ceiling applies) and used to hold l.mu all along, so every other site operation waited. The
+// locked install pulls again afterwards, which only checks the layers (nothing is downloaded twice). It never decides
+// anything: whenever the install would be refused anyway (bad input, name taken, damaged records, Docker missing) it does
+// nothing and leaves the refusal to the locked path.
+func (l *Linux) appPrePull(op sites.AppOp) error {
+	def, ok := sites.AppBySlug(op.App)
+	if !ok {
+		return nil
+	}
+	domain, e := sites.ValidateDomain(op.Domain)
+	if e != nil {
+		return nil
+	}
+	ctx := context.Background()
+	pull := func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if _, e := l.H.Run(ctx, "", "test", "-e", caddyDir+"/"+domain+".caddy"); e == nil {
+			return false
+		}
+		st, e := l.appsLoad(ctx)
+		if e != nil {
+			return false
+		}
+		if _, dup := st.Apps[appID(def.Slug, domain)]; dup {
+			return false
+		}
+		return l.dockerReady(ctx)
+	}()
+	if !pull {
+		return nil
+	}
+	if _, e := l.H.Run(ctx, "", "docker", "pull", def.Image); e != nil {
+		return fmt.Errorf("görüntü indirilemedi: %s", shortErr(e))
+	}
+	return nil
 }
 
 // Apps runs the Docker app store: install a catalog app behind Caddy on its own domain, or manage an installed one.
 func (l *Linux) Apps(op sites.AppOp) (res sites.AppResult, err error) {
+	if op.Op == "install" {
+		if err = l.appPrePull(op); err != nil {
+			return res, err
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	ctx := context.Background()
@@ -138,7 +277,9 @@ func (l *Linux) Apps(op sites.AppOp) (res sites.AppResult, err error) {
 
 	switch op.Op {
 	case "list":
-		l.appsList(ctx, &res)
+		if err = l.appsList(ctx, &res); err != nil {
+			return res, err
+		}
 		return res, nil
 	case "install":
 		def, ok := sites.AppBySlug(op.App)
@@ -153,13 +294,16 @@ func (l *Linux) Apps(op sites.AppOp) (res sites.AppResult, err error) {
 		if run("test", "-e", caddyPath) == nil {
 			return res, fmt.Errorf("%s için zaten bir site veya uygulama var", domain)
 		}
-		st := l.appsLoad(ctx)
+		st, e := l.appsLoad(ctx)
+		if e != nil {
+			return res, e
+		}
 		id := appID(def.Slug, domain)
 		if _, dup := st.Apps[id]; dup {
 			return res, fmt.Errorf("bu uygulama bu alan adında zaten kurulu")
 		}
 		if !l.dockerReady(ctx) {
-			if e := run("env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-install-recommends", "docker.io"); e != nil {
+			if e := run("env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--no-install-recommends", "docker.io"); e != nil {
 				return res, fmt.Errorf("Docker kurulamadı: %s", shortErr(e))
 			}
 			_ = run("systemctl", "enable", "--now", "docker")
@@ -183,12 +327,25 @@ func (l *Linux) Apps(op sites.AppOp) (res sites.AppResult, err error) {
 			return fail(fmt.Errorf("görüntü indirilemedi: %s", shortErr(e)))
 		}
 		add(def.Image + " indirildi")
+		// A volume that already exists holds data kept by an earlier "remove" (no purge): a failed install must not delete it.
+		volExisted := run("docker", "volume", "inspect", appPrefix+id) == nil
+		// registered BEFORE docker run: a run that fails after creating the container (port bind error: it stays in
+		// "Created") used to be left behind and made every retry fail with "name already in use"
+		undo = append(undo, func() {
+			_ = run("docker", "rm", "-f", appPrefix+id)
+			if !volExisted {
+				_ = run("docker", "volume", "rm", appPrefix+id)
+			}
+		})
 		if e := run("docker", appRunArgs(id, def, port)...); e != nil {
 			return fail(fmt.Errorf("konteyner başlatılamadı: %s", shortErr(e)))
 		}
-		undo = append(undo, func() { _ = run("docker", "rm", "-f", appPrefix+id); _ = run("docker", "volume", "rm", appPrefix+id) })
 		add("konteyner 127.0.0.1:" + strconv.Itoa(port) + " üzerinde başlatıldı")
-		conf := l.maybeWAF(ctx, l.maybeLog(ctx, appVhost(id, domain, port), domain), domain)
+		gatePass, gateHash, e := newAppGate()
+		if e != nil {
+			return fail(fmt.Errorf("giriş parolası üretilemedi: %s", shortErr(e)))
+		}
+		conf := l.maybeWAF(ctx, l.maybeLog(ctx, appVhost(id, domain, port, gateHash), domain), domain)
 		if e := l.H.WriteFile(caddyPath, []byte(conf), 0o644); e != nil {
 			return fail(e)
 		}
@@ -200,19 +357,127 @@ func (l *Linux) Apps(op sites.AppOp) (res sites.AppResult, err error) {
 			return fail(fmt.Errorf("Caddy yeniden yüklenemedi: %s", shortErr(e)))
 		}
 		add(domain + " için sanal host yazıldı, SSL otomatik istenir")
-		st.Apps[id] = sites.AppInst{ID: id, App: def.Slug, Domain: domain, Port: port}
+		add("İlk kurulumu siz tamamlayana kadar site parola kapısının arkasında: kullanıcı " + appGateUser + ". İlk hesabı oluşturunca Uygulamalar sayfasından kapıyı açın.")
+		st.Apps[id] = sites.AppInst{ID: id, App: def.Slug, Domain: domain, Port: port, Gated: true, Hardened: true}
 		if e := l.appsSave(ctx, st); e != nil {
 			return fail(e)
 		}
 		steps := res.Steps
-		l.appsList(ctx, &res)
+		_ = l.appsList(ctx, &res) // the install itself is done and recorded; a list error must not hide the gate password
 		res.Steps = steps
+		res.GateUser, res.GatePass = appGateUser, gatePass
+		return res, nil
+	case "open":
+		if !sites.ValidAppID(op.ID) {
+			return res, fmt.Errorf("geçersiz uygulama kimliği")
+		}
+		st, e := l.appsLoad(ctx)
+		if e != nil {
+			return res, e
+		}
+		inst, ok := st.Apps[op.ID]
+		if !ok {
+			return res, fmt.Errorf("uygulama bulunamadı")
+		}
+		if !inst.Gated {
+			return res, fmt.Errorf("uygulama zaten parola kapısı olmadan yayında")
+		}
+		caddyPath := caddyDir + "/" + inst.Domain + ".caddy"
+		old, e := l.H.Run(ctx, "", "cat", "--", caddyPath)
+		if e != nil {
+			return res, fmt.Errorf("sanal host okunamadı: %s", shortErr(e))
+		}
+		if e := l.H.WriteFile(caddyPath, []byte(withoutAppGate(old)), 0o644); e != nil {
+			return res, e
+		}
+		restore := func() {
+			_ = l.H.WriteFile(caddyPath, []byte(withNewline(old)), 0o644)
+			_ = run("systemctl", "reload", "caddy")
+		}
+		if e := run("caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"); e != nil {
+			restore()
+			return res, fmt.Errorf("Caddy yapılandırması geçersiz: %s", shortErr(e))
+		}
+		if e := run("systemctl", "reload", "caddy"); e != nil {
+			restore()
+			return res, fmt.Errorf("Caddy yeniden yüklenemedi: %s", shortErr(e))
+		}
+		inst.Gated = false
+		st.Apps[op.ID] = inst
+		if e := l.appsSave(ctx, st); e != nil {
+			restore()
+			return res, e
+		}
+		add(inst.Domain + ": parola kapısı kaldırıldı, uygulama herkese açık")
+		steps := res.Steps
+		_ = l.appsList(ctx, &res)
+		res.Steps = steps
+		return res, nil
+	case "gate":
+		// For apps installed before the first-setup gate existed (and for re-closing an opened one): put the vhost behind
+		// basic_auth again. The login is returned once, exactly like at install.
+		if !sites.ValidAppID(op.ID) {
+			return res, fmt.Errorf("geçersiz uygulama kimliği")
+		}
+		st, e := l.appsLoad(ctx)
+		if e != nil {
+			return res, e
+		}
+		inst, ok := st.Apps[op.ID]
+		if !ok {
+			return res, fmt.Errorf("uygulama bulunamadı")
+		}
+		if inst.Gated {
+			return res, fmt.Errorf("uygulama zaten parola kapısında")
+		}
+		caddyPath := caddyDir + "/" + inst.Domain + ".caddy"
+		old, e := l.H.Run(ctx, "", "cat", "--", caddyPath)
+		if e != nil {
+			return res, fmt.Errorf("sanal host okunamadı: %s", shortErr(e))
+		}
+		gatePass, gateHash, e := newAppGate()
+		if e != nil {
+			return res, fmt.Errorf("giriş parolası üretilemedi: %s", shortErr(e))
+		}
+		conf, ok := withAppGate(old, gateHash)
+		if !ok {
+			return res, fmt.Errorf("sanal host beklenen biçimde değil ya da zaten bir parola korumasında; elle kontrol edin")
+		}
+		if e := l.H.WriteFile(caddyPath, []byte(conf), 0o644); e != nil {
+			return res, e
+		}
+		restore := func() {
+			_ = l.H.WriteFile(caddyPath, []byte(withNewline(old)), 0o644)
+			_ = run("systemctl", "reload", "caddy")
+		}
+		if e := run("caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"); e != nil {
+			restore()
+			return res, fmt.Errorf("Caddy yapılandırması geçersiz: %s", shortErr(e))
+		}
+		if e := run("systemctl", "reload", "caddy"); e != nil {
+			restore()
+			return res, fmt.Errorf("Caddy yeniden yüklenemedi: %s", shortErr(e))
+		}
+		inst.Gated = true
+		st.Apps[op.ID] = inst
+		if e := l.appsSave(ctx, st); e != nil {
+			restore()
+			return res, e
+		}
+		add(inst.Domain + ": parola kapısı kondu (kullanıcı " + appGateUser + "); parola yalnızca şimdi gösterilir")
+		steps := res.Steps
+		_ = l.appsList(ctx, &res)
+		res.Steps = steps
+		res.GateUser, res.GatePass = appGateUser, gatePass
 		return res, nil
 	case "start", "stop", "remove":
 		if !sites.ValidAppID(op.ID) {
 			return res, fmt.Errorf("geçersiz uygulama kimliği")
 		}
-		st := l.appsLoad(ctx)
+		st, e := l.appsLoad(ctx)
+		if e != nil {
+			return res, e
+		}
 		inst, ok := st.Apps[op.ID]
 		if !ok {
 			return res, fmt.Errorf("uygulama bulunamadı")
@@ -223,13 +488,25 @@ func (l *Linux) Apps(op sites.AppOp) (res sites.AppResult, err error) {
 			}
 			add(op.ID + ": " + op.Op)
 		} else {
-			_ = run("docker", "rm", "-f", appPrefix+op.ID)
-			_ = l.H.Remove(caddyDir + "/" + inst.Domain + ".caddy")
-			_ = run("systemctl", "reload", "caddy")
-			add("konteyner ve sanal host kaldırıldı")
+			// The record is dropped only when the container is really gone: with a failing `docker rm -f` (daemon busy)
+			// the container used to keep running and holding its port, unlisted and impossible to remove from the panel.
+			if e := run("docker", "rm", "-f", appPrefix+op.ID); e != nil {
+				return res, fmt.Errorf("konteyner kaldırılamadı, kayıt korundu (yeniden deneyin): %s", shortErr(e))
+			}
+			add("konteyner kaldırıldı")
+			if e := l.H.Remove(caddyDir + "/" + inst.Domain + ".caddy"); e != nil {
+				add("UYARI: sanal host dosyası silinemedi: " + shortErr(e))
+			} else if e := run("systemctl", "reload", "caddy"); e != nil {
+				add("UYARI: Caddy yeniden yüklenemedi: " + shortErr(e))
+			} else {
+				add("sanal host kaldırıldı")
+			}
 			if op.Purge {
-				_ = run("docker", "volume", "rm", appPrefix+op.ID)
-				add("veri silindi")
+				if e := run("docker", "volume", "rm", appPrefix+op.ID); e != nil {
+					add("UYARI: veri silinemedi (volume " + appPrefix + op.ID + "): " + shortErr(e))
+				} else {
+					add("veri silindi")
+				}
 			} else {
 				add("veri korundu (volume " + appPrefix + op.ID + ")")
 			}
@@ -239,7 +516,7 @@ func (l *Linux) Apps(op sites.AppOp) (res sites.AppResult, err error) {
 			}
 		}
 		steps := res.Steps
-		l.appsList(ctx, &res)
+		_ = l.appsList(ctx, &res)
 		res.Steps = steps
 		return res, nil
 	}

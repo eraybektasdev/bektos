@@ -88,13 +88,13 @@ func (s *Server) uptimeAll(w http.ResponseWriter, r *http.Request) {
 	rows := []uptimeRow{}
 	for _, site := range list {
 		row := uptimeRow{SiteID: site.ID, Domain: site.Domain, Status: site.Status, Up: true}
-		d30, e := s.st.UptimeFor(site.Domain, now.Add(-30*24*time.Hour), now, siteDownAfter)
+		// one read of the 30 day rows; the 7 day and 1 day views are slices of it
+		d, e := s.st.UptimeWindows(site.Domain, now, siteDownAfter, 30*24*time.Hour, 7*24*time.Hour, 24*time.Hour)
 		if e != nil {
 			writeErr(w, 500, "geçmiş okunamadı")
 			return
 		}
-		d7, _ := s.st.UptimeFor(site.Domain, now.Add(-7*24*time.Hour), now, siteDownAfter)
-		d1, _ := s.st.UptimeFor(site.Domain, now.Add(-24*time.Hour), now, siteDownAfter)
+		d30, d7, d1 := d[0], d[1], d[2]
 		row.Up, row.Pct24, row.Pct7, row.Pct30 = d30.Up, d1.Pct, d7.Pct, d30.Pct
 		row.AvgMS, row.Checks, row.Down = d1.AvgMS, d1.Checks, len(d7.Incidents)
 		rows = append(rows, row)

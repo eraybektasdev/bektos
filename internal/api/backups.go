@@ -91,6 +91,9 @@ func (s *Server) uploadRemote(domain, name string) (done bool, errMsg string) {
 	if !s.remoteOn() {
 		return false, ""
 	}
+	if s.backupJobsOn() { // iş olarak: bağlantı süresi sınırı yok, hareketsizlik ajanda kesilir (backupjob.go)
+		return s.uploadRemoteJob(domain, name)
+	}
 	if _, err := s.prov.Remote(sites.RemoteOp{Op: "upload", Domain: domain, Name: name}); err != nil {
 		return false, err.Error()
 	}
@@ -117,15 +120,26 @@ func (s *Server) createBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "yalnız veritabanı yedeği yalnızca WordPress siteleri için")
 		return
 	}
-	s.createMu.Lock()
-	defer s.createMu.Unlock()
-	b, err := s.doBackup(site.Domain, body.Scope)
+	if s.backupJobsOn() { // arka plan işi: yanıt kısa sürede ya da 202 ile döner (backupjob.go)
+		e, job, err := s.startBackupJob(site.Domain, sites.BackupOp{Job: sites.BackupJobBackup, Scope: body.Scope}, s.backupPost(userOf(r).Username, s.clientIP(r), site.Domain))
+		if err != nil {
+			s.audit(r, "backup.failed", site.Domain)
+			writeErr(w, 500, "yedek alınamadı: "+err.Error())
+			return
+		}
+		s.answerBackupJob(w, r, e, job)
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(backupHTTPLimit)) // the server's write timeout is for small replies
+	b, err := s.doBackupLocked(site.Domain, body.Scope)
 	if err != nil {
 		s.audit(r, "backup.failed", site.Domain)
 		writeErr(w, 500, "yedek alınamadı: "+err.Error())
 		return
 	}
 	s.audit(r, "backup.create", site.Domain+" "+b.Name)
+	// the off-server copy is outside createMu (like the scheduler): a slow or stuck depot must not queue every other site
+	// operation behind it
 	up, uerr := s.uploadRemote(site.Domain, b.Name)
 	b.Remote = up
 	if uerr != "" {
@@ -135,6 +149,10 @@ func (s *Server) createBackup(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"name": b.Name, "size": b.Size, "created_at": b.CreatedAt, "local": b.Local, "scope": sites.BackupScopeOf(b.Name), "remote": up, "remote_error": uerr})
 }
+
+// backupHTTPLimit is how long the HTTP reply of a backup, restore or file restore may take: the agent allows such an
+// operation up to 3 hours.
+const backupHTTPLimit = 3*time.Hour + 20*time.Minute
 
 type restoreReq struct {
 	ConfirmDomain string `json:"confirm_domain"`
@@ -156,6 +174,17 @@ func (s *Server) restoreBackup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "geri yüklemek mevcut siteyi değiştirir: confirm_domain alanına alan adını ("+site.Domain+") yazın")
 		return
 	}
+	if s.backupJobsOn() {
+		e, job, err := s.startBackupJob(site.Domain, sites.BackupOp{Job: sites.BackupJobRestore, Name: name}, s.restorePost(userOf(r).Username, s.clientIP(r), site.Domain, name))
+		if err != nil {
+			s.audit(r, "backup.restore.failed", site.Domain+" "+name)
+			writeErr(w, 500, "geri yüklenemedi: "+err.Error())
+			return
+		}
+		s.answerBackupJob(w, r, e, job)
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(backupHTTPLimit))
 	s.createMu.Lock()
 	defer s.createMu.Unlock()
 	res, err := s.prov.Restore(site.Domain, name)
@@ -412,7 +441,11 @@ func (s *Server) remoteSet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	s.audit(r, "remote.set", c.Bucket)
+	detail := c.Bucket
+	if c.ClearPassphrase {
+		detail += " (şifreleme kapatıldı)"
+	}
+	s.audit(r, "remote.set", detail)
 	writeJSON(w, 200, res.Status)
 }
 

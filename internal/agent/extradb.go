@@ -99,8 +99,7 @@ func (l *Linux) ExtraDB(domain string, op sites.ExtraDBOp) (res sites.ExtraDBRes
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
@@ -145,7 +144,10 @@ func (l *Linux) ExtraDB(domain string, op sites.ExtraDBOp) (res sites.ExtraDBRes
 		if len(dbs) >= sites.MaxExtraDBs {
 			return res, fmt.Errorf("bir site için en çok %d ek veritabanı açılabilir", sites.MaxExtraDBs)
 		}
-		pw := randPassword(24)
+		pw, e := randPassword(24)
+		if e != nil {
+			return res, e
+		}
 		n := l.mainConnLimit(ctx, id)
 		sql := fmt.Sprintf("CREATE DATABASE `%[1]s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci;\n"+
 			"CREATE USER '%[1]s'@'localhost' IDENTIFIED BY '%[2]s';\n"+
@@ -163,7 +165,10 @@ func (l *Linux) ExtraDB(domain string, op sites.ExtraDBOp) (res sites.ExtraDBRes
 		if found == nil {
 			return res, fmt.Errorf("veritabanı bulunamadı")
 		}
-		pw := randPassword(24)
+		pw, e := randPassword(24)
+		if e != nil {
+			return res, e
+		}
 		if _, e := l.H.Run(ctx, fmt.Sprintf("ALTER USER '%[1]s'@'localhost' IDENTIFIED BY '%[2]s';\nFLUSH PRIVILEGES;\n", full, pw), "mysql"); e != nil {
 			return res, fmt.Errorf("parola sıfırlanamadı: %w", redact(e, pw))
 		}

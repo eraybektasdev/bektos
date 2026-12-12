@@ -131,6 +131,12 @@ func (l *Linux) CatalogInstall(ctx context.Context, op sites.ExtOp) (sites.ExtRe
 	if l.hostEntryExists(ctx, in.Domain) {
 		return sites.ExtResult{}, sites.CatalogConflictf("%s zaten bir sitenin alt alan adı / park / ek alan adı olarak kullanılıyor; önce oradan kaldırın", in.Domain)
 	}
+	// The Docker app store (apps.go) keeps its vhosts in the same folder but is not in the panel's site list nor in the
+	// hosts directory: writing this domain's vhost over one of them would take the app offline, and a failed install
+	// would then delete it. Any vhost file already there means the name is taken.
+	if _, e := l.H.Run(ctx, "", "test", "-e", caddyDir+"/"+in.Domain+".caddy"); e == nil {
+		return sites.ExtResult{}, sites.CatalogConflictf("%s için zaten bir site veya uygulama (Docker uygulaması dahil) var", in.Domain)
+	}
 	var res sites.CatalogInstall
 	var steps []string
 	if e.SiteKind == "static" {
@@ -160,8 +166,7 @@ func (l *Linux) catalogStatic(ctx context.Context, e sites.CatalogEntry, in site
 		return res, nil, err
 	}
 	steps = append(steps, pr.Steps...)
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(in.Domain)()
 	id, home := ident(in.Domain), sitesRoot+"/"+in.Domain
 	defer func() {
 		if err != nil { // şablon yazılamadıysa ya da kurulum iptal edildiyse yeni site de geri alınır
@@ -310,17 +315,13 @@ func (l *Linux) catalogPHP(ctx context.Context, e sites.CatalogEntry, in sites.C
 	// Ajanın genel kilidi yalnızca sistem yapılandırmasına dokunan kısa adımlarda tutulur (kullanıcı, havuz, veritabanı;
 	// sonra ACL, Caddy, cron). Uzun süren arşiv açma / composer / artisan adımları kilitsiz çalışır: yalnızca bu sitenin
 	// henüz panelde kaydı olmayan dizinine dokunurlar, bu sırada diğer ajan işlemleri (yedek, site ekleme) bekletilmez.
-	// Aynı alan adına ikinci bir kurulumu panelin kurulum kilidi (createMu) engeller.
-	l.mu.Lock()
-	locked := true
-	lock := func(on bool) {
-		if on && !locked {
-			l.mu.Lock()
-		} else if !on && locked {
-			l.mu.Unlock()
-		}
-		locked = on
-	}
+	// Aynı alan adına ikinci bir kurulumu panelin kurulum kilidi (createMu) engeller. Site kilidi tüm işlem boyunca
+	// tutulur (kaldırma/yedek aynı siteye bu sırada giremez); genel kilit aşağıdaki lock() ile açılıp kapanır ve
+	// ertelenen işlevde (panikte de) bırakılır; site kilidi en son açılır (sitelock.go sırası).
+	defer l.sl.lock(domain)()
+	gh := l.holdGlobal()
+	defer gh.release() // ertelenmiş işlevlerin en sonunda (panikte de) genel kilit bırakılır; site kilidi ondan sonra
+	lock := gh.set
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	public := home + "/public"
@@ -329,7 +330,10 @@ func (l *Linux) catalogPHP(ctx context.Context, e sites.CatalogEntry, in sites.C
 		docroot = public + "/" + e.DocRoot
 	}
 	sock := "/run/php/" + id + ".sock"
-	dbPass := randHex(16)
+	dbPass, err := randHex(16)
+	if err != nil {
+		return res, nil, err
+	}
 	poolPath := poolFile(phpVer, id)
 	caddyPath := caddyDir + "/" + domain + ".caddy"
 	title := in.Title
@@ -450,7 +454,10 @@ func (l *Linux) catalogPHP(ctx context.Context, e sites.CatalogEntry, in sites.C
 	adminUser, adminPass := "", ""
 	switch e.Setup {
 	case sites.SetupAutoconfig:
-		adminUser, adminPass = in.AdminUser, randHex(10)
+		adminUser = in.AdminUser
+		if adminPass, err = randHex(10); err != nil {
+			return
+		}
 		if adminUser == "" {
 			adminUser = "admin"
 		}

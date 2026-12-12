@@ -1,4 +1,5 @@
 "use client";
+import { StatCard, EmptyState } from "../../components/ingot/shell/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DataTable, Modal, Icons as I } from "../../components/ingot/shell/kit";
 import { confirmDialog, promptDialog, choiceDialog } from "../dialogs";
@@ -177,7 +178,7 @@ export default function BackupManager({ ui, api, sites, me, h }) {
   const errs = list.filter((s) => data[s.id]?.error).length;
   const on = list.filter((s) => data[s.id]?.sched?.enabled).length;
   const failed = list.filter((s) => data[s.id]?.sched?.last_status === "failed").length;
-  const stat = (label, v) => <div className="ig-card" style={{ padding: 16, flex: "1 1 160px" }}><div className="ig-muted">{label}</div><div style={{ fontSize: 24, fontWeight: 600 }}>{v}</div></div>;
+  const stat = (label, v) => <StatCard label={label} value={v} />;
   const globalAuto = list.map((s) => data[s.id]?.sched).find(Boolean)?.global_auto;
 
   const edSite = ed?.site;
@@ -193,7 +194,7 @@ export default function BackupManager({ ui, api, sites, me, h }) {
     {msg && <div className="bk-banner" data-tone={msg.tone}><span>{msg.text}</span><button className="ig-ghost" onClick={() => setMsg(null)}>Kapat</button></div>}
     {errs > 0 && <div className="bk-banner" data-tone="warn"><span>Bazı sitelerin yedek bilgisi okunamadı</span><button className="ig-ghost" onClick={load}>Yeniden dene</button></div>}
     {list.length === 0
-      ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Yedeklenebilir site yok</p></div>
+      ? <div className="ig-card"><EmptyState title="Yedeklenebilir site yok" description="İlgili siteleri oluşturduğunuzda bu bölümden yönetebilirsiniz." site /></div>
       : <DataTable title="Site başına yedekleme" rows={rows} toolbar={toolbar} searchText={(r) => r.site.domain} empty="Eşleşen site yok." columns={columns} actions={actions} />}
     <Note>Zamanlaması olmayan siteler {globalAuto === false ? "otomatik yedeklenmez (sunucu -auto-backup=false ile başlatılmış)" : "günde bir kez tam yedeklenir"}; bir site için zamanlama kaydedince yalnızca o zamanlama geçerli olur. Zamanlar UTC’dir. Askıdaki site yedeklenmez; geri açılınca kaçırılan yedek bir kez alınır.</Note>
     <Note>Yedekler sunucu diskinde durur; sunucu giderse onlar da gider. Sunucu dışına kopya için sol menüdeki “Yedekleme” sayfasından uzak depo (S3) tanımlayın.</Note>

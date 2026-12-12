@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -308,6 +309,9 @@ func (s *Store) CreateResellerSite(rid int64, domain, kind, status string, port 
 	}
 	id, _ := r.LastInsertId()
 	if _, err := tx.Exec(`INSERT INTO reseller_sites(site_id,reseller_id) VALUES(?,?)`, id, rid); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(`DELETE FROM settings WHERE key=?`, "hook_"+strconv.FormatInt(id, 10)); err != nil { // stale webhook secret of a reused id
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

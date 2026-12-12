@@ -23,7 +23,7 @@ MCP: `list_files`, `read_file`, `write_file`, `delete_file` (çöpe taşır), `c
 
 ## Zip / unzip
 - **Zip**: seçilen en çok 200 öğe, en çok 1 GB (sıkıştırılmamış) yeni bir `.zip` dosyasına paketlenir; var olan dosyanın üzerine yazılmaz; arşiv kendi içine alınmaz, bağlantılar izlenmez (bağlantı olarak saklanır; ama içinde bağlantı olan arşiv sonradan açılamaz), `wp-config.php` eklenmez. Arşiv geçici adla yazılıp yeniden adlandırılır.
-- **Unzip**: varsayılan olarak var olan dosyaların üzerine **yazmaz** (atlar). *Üzerine yaz* seçeneği sitenin alan adını yazarak onaylanır (`confirm_domain`; eski içerik geri alınamaz, önce yedek alın). Reddedilenler: `..` / mutlak yol içeren, **sembolik bağlantı içeren**, bozuk, 100.000'den fazla girişli ya da 2 GB'tan fazlaya açılacak arşivler (zip bombası). Çıkan dosyaların sahibi site kullanıcısıdır; `wp-config.php` arşivden çıkarılmaz. MCP'de üzerine yazma yoktur.
+- **Unzip**: varsayılan olarak var olan dosyaların üzerine **yazmaz** (atlar). *Üzerine yaz* seçeneği sitenin alan adını yazarak onaylanır (`confirm_domain`; eski içerik geri alınamaz, önce yedek alın). Giriş listesi akışla, kırpılmadan okunur (büyük arşivde ortadaki bir bağlantı ya da kötü yol gizlenemez). Reddedilenler: `..` / mutlak yol içeren, **sembolik bağlantı içeren**, bozuk, 100.000'den fazla girişli ya da 2 GB'tan fazlaya açılacak arşivler (zip bombası). Çıkan dosyaların sahibi site kullanıcısıdır; `wp-config.php` arşivden çıkarılmaz. MCP'de üzerine yazma yoktur.
 - Sunucuda `zip` ve `unzip` paketleri gerekir (`install/install.sh` kurar).
 
 ## Çöp kutusu

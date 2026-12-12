@@ -34,6 +34,11 @@ func (l *Linux) Files(domain string, op sites.FileOp) (res sites.FileResult, err
 	u := func(stdin, name string, args ...string) (string, error) {
 		return l.H.Run(ctx, stdin, "runuser", append([]string{"-u", id, "--", name}, args...)...)
 	}
+	// ul streams the output of a command run as the site user line by line (listings that may be longer than what
+	// Host.Run keeps); see runLines.
+	ul := func(name string, args []string, fn func(string) error) error {
+		return runLines(ctx, l.H, "runuser", append([]string{"-u", id, "--", name}, args...), fn)
+	}
 	base := home + "/public"
 	if k == "app" {
 		base = home + "/current"
@@ -225,7 +230,7 @@ func (l *Linux) Files(domain string, op sites.FileOp) (res sites.FileResult, err
 		return l.filesZip(op, abs, u, rootReal, protected)
 
 	case "unzip":
-		return l.filesUnzip(op, abs, u, rootReal, protected)
+		return l.filesUnzip(op, abs, u, ul, rootReal, protected)
 
 	case "trash", "trash_list", "trash_restore", "trash_purge", "trash_empty":
 		return l.filesTrash(op, abs, u, rootReal, trashDir)

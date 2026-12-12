@@ -58,9 +58,11 @@ func (s *Server) suspendToggle(w http.ResponseWriter, r *http.Request, on bool) 
 		op, name, status = "suspend.on", "site.suspend", "suspended"
 	}
 	// provision / yedekleme ile yarışmasın
-	s.createMu.Lock()
-	res, err := s.prov.Ext(sites.ExtOp{Op: op, Domain: site.Domain})
-	s.createMu.Unlock()
+	res, err := func() (sites.ExtResult, error) {
+		s.createMu.Lock()
+		defer s.createMu.Unlock() // released even if the provisioner panics
+		return s.prov.Ext(sites.ExtOp{Op: op, Domain: site.Domain})
+	}()
 	if err != nil {
 		s.audit(r, name+".failed", site.Domain)
 		writeErr(w, 400, err.Error())

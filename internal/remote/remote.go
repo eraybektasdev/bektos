@@ -114,6 +114,52 @@ type Remote struct {
 	Store ObjectStore
 	Cfg   Config
 	Dir   string // local backup root: Dir/<domain>/<name>
+	// Progress, when set, is called whenever data moves (a chunk of the archive read for encryption or upload, or a
+	// chunk downloaded). The caller turns it into an activity-based deadline: a transfer that keeps moving is never cut
+	// by a fixed ceiling, one that stops is.
+	Progress func()
+}
+
+func (r *Remote) tick() {
+	if r.Progress != nil {
+		r.Progress()
+	}
+}
+
+// tickReader reports every read to fn.
+type tickReader struct {
+	io.Reader
+	fn func()
+}
+
+func (t tickReader) Read(p []byte) (int, error) {
+	n, err := t.Reader.Read(p)
+	if n > 0 {
+		t.fn()
+	}
+	return n, err
+}
+
+// tickFile is a file whose reads (sequential and positional: the multipart upload re-reads parts with ReadAt) are reported.
+type tickFile struct {
+	*os.File
+	fn func()
+}
+
+func (t tickFile) Read(p []byte) (int, error) {
+	n, err := t.File.Read(p)
+	if n > 0 {
+		t.fn()
+	}
+	return n, err
+}
+
+func (t tickFile) ReadAt(p []byte, off int64) (int, error) {
+	n, err := t.File.ReadAt(p, off)
+	if n > 0 {
+		t.fn()
+	}
+	return n, err
 }
 
 func (r *Remote) prefix(domain string) string {
@@ -144,7 +190,7 @@ func (r *Remote) Upload(ctx context.Context, domain, name string) error {
 	if r.Cfg.Passphrase != "" {
 		path = filepath.Join(r.Dir, domain, ".upload-"+name+".enc")
 		defer os.Remove(path)
-		if err := encryptFile(src, path, r.Cfg.Passphrase); err != nil {
+		if err := encryptFile(src, path, r.Cfg.Passphrase, r.tick); err != nil {
 			return fmt.Errorf("şifrelenemedi: %w", err)
 		}
 	}
@@ -157,18 +203,23 @@ func (r *Remote) Upload(ctx context.Context, domain, name string) error {
 	if err != nil {
 		return err
 	}
-	if err := r.Store.Put(ctx, r.key(domain, name), f, st.Size()); err != nil {
+	if err := r.Store.Put(ctx, r.key(domain, name), tickFile{File: f, fn: r.tick}, st.Size()); err != nil {
 		return fmt.Errorf("yüklenemedi: %w", err)
 	}
+	r.tick() // the upload may have ended with a long wait for the depot's answer; the listing and pruning below start fresh
 	return r.Prune(ctx, domain)
 }
 
-func encryptFile(src, dst, pass string) error {
-	in, err := os.Open(src)
+func encryptFile(src, dst, pass string, tick func()) error {
+	f, err := os.Open(src)
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer f.Close()
+	var in io.Reader = f
+	if tick != nil {
+		in = tickReader{Reader: f, fn: tick}
+	}
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -237,7 +288,9 @@ func (r *Remote) Delete(ctx context.Context, domain, name string) error {
 }
 
 // Fetch downloads (and, if needed, decrypts) a remote copy into the local backup directory.
-// Nothing partial is left behind on failure.
+// Nothing partial is left behind on failure. With a passphrase set only the encrypted (.enc) object is accepted:
+// a plain object under the same name could have been put there by anyone with write access to the bucket, and
+// the archive is unpacked and its database dump loaded by the root agent.
 func (r *Remote) Fetch(ctx context.Context, domain, name string) error {
 	if !sites.ValidBackupName(name) {
 		return errors.New("geçersiz yedek adı")
@@ -247,20 +300,39 @@ func (r *Remote) Fetch(ctx context.Context, domain, name string) error {
 		return err
 	}
 	var rc io.ReadCloser
+	var size int64
 	var err error
 	encrypted := false
 	k := r.prefix(domain) + name
-	if rc, _, err = r.Store.Get(ctx, k); err != nil {
-		if rc, _, err = r.Store.Get(ctx, k+".enc"); err != nil {
+	if r.Cfg.Passphrase != "" {
+		if rc, size, err = r.Store.Get(ctx, k+".enc"); err != nil {
+			if prc, _, perr := r.Store.Get(ctx, k); perr == nil {
+				prc.Close()
+				return errors.New("uzak depoda bu yedeğin yalnız şifresiz kopyası var; şifreleme parolası ayarlıyken şifresiz yedek kabul edilmez")
+			}
+			return fmt.Errorf("uzak yedek indirilemedi: %w", err)
+		}
+		encrypted = true
+	} else if rc, size, err = r.Store.Get(ctx, k); err != nil {
+		if rc, size, err = r.Store.Get(ctx, k+".enc"); err != nil {
 			return fmt.Errorf("uzak yedek indirilemedi: %w", err)
 		}
 		encrypted = true
 	}
 	defer rc.Close()
-	tmp := filepath.Join(dir, ".fetch-"+name)
-	defer os.Remove(tmp)
-	out, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	var body io.Reader = rc
+	if r.Progress != nil {
+		body = tickReader{Reader: rc, fn: r.Progress}
+	}
+	// a fresh name per call (O_EXCL): two requests fetching the same archive never write into one file
+	out, err := os.CreateTemp(dir, ".fetch-"+name+".*")
 	if err != nil {
+		return err
+	}
+	tmp := out.Name()
+	defer os.Remove(tmp)
+	if err := out.Chmod(0o600); err != nil {
+		out.Close()
 		return err
 	}
 	if encrypted {
@@ -268,9 +340,13 @@ func (r *Remote) Fetch(ctx context.Context, domain, name string) error {
 			out.Close()
 			return errors.New("yedek şifreli ama şifreleme parolası ayarlı değil")
 		}
-		err = crypt.Decrypt(out, rc, r.Cfg.Passphrase)
+		err = crypt.Decrypt(out, body, r.Cfg.Passphrase)
 	} else {
-		_, err = io.Copy(out, rc)
+		var n int64
+		n, err = io.Copy(out, body)
+		if err == nil && size > 0 && n != size { // a cut-off body must not become a "valid" local archive
+			err = fmt.Errorf("eksik indirme (%d / %d bayt)", n, size)
+		}
 	}
 	if cerr := out.Close(); err == nil {
 		err = cerr

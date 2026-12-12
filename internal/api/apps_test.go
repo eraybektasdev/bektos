@@ -38,14 +38,24 @@ func TestAppsEndpoints(t *testing.T) {
 	if r := do(t, h, "POST", "/api/v1/apps/n8n-abc123/stop", "{}", ck); r.Code != 200 {
 		t.Fatal(r.Code, r.Body)
 	}
+	if r := do(t, h, "POST", "/api/v1/apps/n8n-abc123/open", "{}", ck); r.Code != 200 {
+		t.Fatal(r.Code, r.Body)
+	}
+	if prov.ops[len(prov.ops)-1].Op != "open" {
+		t.Fatalf("open işlemi ajana iletilmedi: %+v", prov.ops[len(prov.ops)-1])
+	}
 	if r := do(t, h, "POST", "/api/v1/apps/..%2Fx/stop", "{}", ck); r.Code == 200 {
 		t.Fatal("geçersiz kimlik kabul edildi")
 	}
-	last := prov.ops[len(prov.ops)-1]
+	last := prov.ops[len(prov.ops)-2]
 	if last.Op != "stop" || last.ID != "n8n-abc123" {
 		t.Fatalf("%+v", last)
 	}
 	if got := prov.ops[1].Domain; got != "flow.example.com" {
 		t.Fatalf("alan adı normalleşmedi: %s", got)
+	}
+	gr := do(t, h, "POST", "/api/v1/apps/n8n-abc123/gate", "{}", ck)
+	if gr.Code != 200 || prov.ops[len(prov.ops)-1].Op != "gate" || prov.ops[len(prov.ops)-1].ID != "n8n-abc123" {
+		t.Fatalf("gate işlemi ajana iletilmedi: %d %+v", gr.Code, prov.ops[len(prov.ops)-1])
 	}
 }

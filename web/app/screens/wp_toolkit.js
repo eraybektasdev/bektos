@@ -1,4 +1,5 @@
 "use client";
+import { StatCard, EmptyState } from "../../components/ingot/shell/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal, Tabs } from "../../components/ingot/shell/kit";
 import { confirmDialog, promptDialog } from "../dialogs";
@@ -195,7 +196,7 @@ export default function WpToolkit({ ui, me, api, sites, h }) {
 
   return <>
     <PageHeader title="WordPress Toolkit" sub="Otomatik güncelleme politikası, wordpress.org'dan eklenti/tema arama ve kurma, WordPress kullanıcı yönetimi ve staging için serialize güvenli arama-değiştirme. Her değiştiren işlem sunucuda doğrulanır; riskli olanlar yedek alır ve site bozulursa geri yükler." />
-    {list.length === 0 ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Henüz WordPress sitesi yok</p></div> : <>
+    {list.length === 0 ? <div className="ig-card"><EmptyState title="Henüz WordPress sitesi yok" description="İlgili siteleri oluşturduğunuzda bu bölümden yönetebilirsiniz." site /></div> : <>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
         <Field label="Site"><select className="ig-field" value={sid} onChange={(e) => setSid(Number(e.target.value))}>
           {list.map((s) => <option key={s.id} value={s.id}>{s.domain}{s.status === "suspended" ? " (askıda)" : ""}</option>)}</select></Field>

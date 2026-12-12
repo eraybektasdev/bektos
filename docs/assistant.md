@@ -9,7 +9,7 @@ Panel → Asistan. API: `GET/PUT/DELETE /api/v1/assistant`, `POST /api/v1/assist
 - Araç çıktıları (günlük, tarama sonucu) modele "güvenilmeyen veri" olarak verilir; yine de yanıltıcı metin modeli yanlış bir şey söyletebilir. Yanıtı panelde doğrulayın.
 - API anahtarı panel veritabanında saklanır, arayüze geri gösterilmez, denetim günlüğüne yazılmaz.
 - Model servisi adresi https olmalıdır ve iç ağ adreslerine bağlanılmaz (webhook bildirimleriyle aynı koruma); bu yüzden yerel modeller (Ollama) desteklenmez.
-- Aynı anda tek konuşma; en fazla 8 model çağrısı, 3 dakika zaman aşımı.
+- Aynı anda tek konuşma; en fazla 8 model çağrısı, 3 dakika zaman aşımı. Süre, panel araç çağrılarını da (örn. site tarama) kapsar: dolunca çağrı bırakılır, konuşma kilidi ve geçici token serbest kalır. Bir panel işleyicisi çökerse (panik) araç artık "başarılı, boş yanıt" almaz: açık bir 500 hata yanıtı ("panel işlemi beklenmedik bir hatayla durdu; sonuç alınamadı") döner, ayrıntı yalnız panel günlüğüne yazılır.
 
 ## Gizlilik
 Sorduğunuz sorular ve araçların döndürdüğü site bilgileri (alan adları, günlük satırları, tarama sonuçları) seçtiğiniz sağlayıcıya gönderilir.

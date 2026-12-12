@@ -33,8 +33,7 @@ func (l *Linux) provisionStatic(req sites.Request) (res sites.Result, err error)
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
@@ -99,6 +98,7 @@ func (l *Linux) provisionStatic(req sites.Request) (res sites.Result, err error)
 	}); err != nil {
 		return
 	}
+	l.recordSiteKind(ctx, domain, "static")
 	res.Credentials = map[string]string{"login_url": "https://" + domain + "/", "note": "Dosyalarınızı panelden Dosyalar bölümü ya da SFTP ile public klasörüne yükleyin."}
 	return res, nil
 }

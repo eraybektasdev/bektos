@@ -22,8 +22,7 @@ func (l *Linux) extWP(op sites.ExtOp) (sites.ExtResult, error) {
 	if err != nil {
 		return sites.ExtResult{}, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSiteWP(domain)() // wp-cli runs tenant code: the site's own lock only, never the agent-wide one
 	ctx := context.Background()
 	home := sitesRoot + "/" + domain
 	if k, e := l.siteKind(ctx, home); e != nil || k != "wordpress" {
@@ -57,7 +56,18 @@ func (l *Linux) extWP(op sites.ExtOp) (sites.ExtResult, error) {
 				return sites.ExtResult{}, fmt.Errorf("etkin tema silinemez")
 			}
 		}
+		if act == "update" {
+			// the same guarded path as the "update" screen: backup first, the site loaded with every plugin and theme
+			// afterwards, the backup restored when it does not load (a bare `wp plugin update` left a broken site behind)
+			r, e := l.wpUpdateLocked(ctx, domain, wpPlan{plugins: kind == "plugin", themes: kind == "theme", slug: slug})
+			return sites.ExtResult{Steps: r.Steps}, e
+		}
 		before := l.httpCode(ctx, domain)
+		prevTheme := ""
+		if act == "activate" && kind == "theme" {
+			out, _ := wp("theme", "list", "--status=active", "--field=name")
+			prevTheme = strings.TrimSpace(lastLine(out))
+		}
 		args := []string{kind, act, slug}
 		if act == "delete" && kind == "plugin" {
 			args = []string{"plugin", "delete", slug, "--deactivate"}
@@ -65,10 +75,30 @@ func (l *Linux) extWP(op sites.ExtOp) (sites.ExtResult, error) {
 		if out, e := wp(args...); e != nil {
 			return sites.ExtResult{}, fmt.Errorf("%s", shortErr(fmt.Errorf("%s", firstLine(out, e))))
 		}
-		if act == "activate" || act == "update" {
-			if after := l.httpCode(ctx, domain); before > 0 && before < 500 && (after == 0 || after >= 500) && act == "activate" {
-				_, _ = wp(kind, "deactivate", slug) // a theme cannot be deactivated: switching is the owner's call
-				return sites.ExtResult{}, fmt.Errorf("etkinleştirme siteyi bozdu (HTTP %d), geri alındı", after)
+		if act == "activate" {
+			broke := ""
+			// loads WordPress WITH all plugins and themes: a fatal error in the new one shows here even when the
+			// error page answers HTTP 200
+			if out, e := l.H.Run(ctx, "", "runuser", "-u", id, "--", "wp", "--path="+public, "eval", "echo 'bektos-ok';"); e != nil || !strings.Contains(out, "bektos-ok") {
+				broke = "site yüklenemedi: " + shortErr(e)
+			} else if after := l.httpCode(ctx, domain); before > 0 && before < 500 && (after == 0 || after >= 500) {
+				broke = fmt.Sprintf("HTTP %d", after)
+			}
+			if broke != "" {
+				// a plugin is switched off again; a theme cannot be deactivated, so the previous one is activated
+				var re error
+				switch {
+				case kind == "plugin":
+					_, re = wp("plugin", "deactivate", slug)
+				case prevTheme != "" && prevTheme != slug:
+					_, re = wp("theme", "activate", prevTheme)
+				default:
+					re = fmt.Errorf("önceki tema bilinmiyor")
+				}
+				if re != nil {
+					return sites.ExtResult{}, fmt.Errorf("etkinleştirme siteyi bozdu (%s); geri ALINAMADI (%s): %s %s elle değiştirilmeli", broke, shortErr(re), kind, slug)
+				}
+				return sites.ExtResult{}, fmt.Errorf("etkinleştirme siteyi bozdu (%s), geri alındı", broke)
 			}
 		}
 		return sites.ExtResult{Steps: []string{kind + " " + slug + ": " + act}}, nil
@@ -152,7 +182,11 @@ func (l *Linux) wpAdminLogin(ctx context.Context, domain, id, public string, wp 
 		return sites.ExtResult{}, fmt.Errorf("yönetici kullanıcı bulunamadı")
 	}
 	_, _ = l.H.Run(ctx, "", "find", public, "-maxdepth", "1", "-name", "bektos-sso-*.php", "-mmin", "+5", "-delete")
-	name := "bektos-sso-" + randHex(16) + ".php"
+	token, err := randHex(16)
+	if err != nil {
+		return sites.ExtResult{}, err
+	}
+	name := "bektos-sso-" + token + ".php"
 	code := fmt.Sprintf(`<?php
 if (time() > %d) { @unlink(__FILE__); http_response_code(404); exit; }
 @unlink(__FILE__);
@@ -166,11 +200,7 @@ wp_safe_redirect(admin_url());
 exit;
 `, time.Now().Add(2*time.Minute).Unix(), user)
 	path := public + "/" + name
-	if e := l.H.WriteFile(path, []byte(code), 0o644); e != nil {
-		return sites.ExtResult{}, e
-	}
-	if _, e := l.H.Run(ctx, "", "chown", id+":"+id, path); e != nil {
-		_ = l.H.Remove(path)
+	if e := l.writeOwned(ctx, sitesRoot+"/"+domain, path, []byte(code), 0o644, id); e != nil {
 		return sites.ExtResult{}, e
 	}
 	return jsonResult(map[string]string{"url": "https://" + domain + "/" + name, "user": user})

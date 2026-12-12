@@ -2,3 +2,4 @@
 
 - Askıya alma, kısıtlı token ve ek veritabanı işlemleri konteynerde ve sunucuda denendi. Sunucu denemesi önceki derlemeye aittir.
 - Yedekleme, e-posta, trafik, izleme, PHP kurulumu ve uygulama kataloğu için geliştirme çalışmaları yapıldı.
+- 9 Aralık tarihli [denetim raporu](denetim-2026-12-09.md) bulguları ve doğrulama gereksinimlerini içerir.

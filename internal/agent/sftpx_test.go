@@ -266,7 +266,7 @@ func TestSFTPXAddPassword(t *testing.T) {
 		t.Fatalf("%v", h.cmds)
 	}
 	conf := h.files[sftpxConf]
-	for _, w := range []string{"Match User " + login, "ChrootDirectory " + jail, "ForceCommand internal-sftp -d /files\n", "PasswordAuthentication yes", "PermitTTY no", "AllowTcpForwarding no", "AuthorizedKeysFile /etc/ssh/bektos-keys/%u"} {
+	for _, w := range []string{"Match User " + login, "ChrootDirectory " + jail, "ForceCommand internal-sftp -d /files -P " + sftpNoLinks + "\n", "PasswordAuthentication yes", "PermitTTY no", "AllowTcpForwarding no", "AuthorizedKeysFile /etc/ssh/bektos-keys/%u"} {
 		if !strings.Contains(conf, w) {
 			t.Fatalf("%q yok:\n%s", w, conf)
 		}
@@ -567,7 +567,8 @@ func TestSFTPXSweepQuota(t *testing.T) {
 	if strings.Contains(sftpxOverDeny, "remove") || strings.Contains(sftpxOverDeny, "rmdir") {
 		t.Fatal("silme engellenmemeli: yer açılabilmeli")
 	}
-	if strings.Count(conf, "-P") != 1 {
+	// the account without a quota is only denied links (as every account), not writes
+	if strings.Count(conf, "-P "+sftpxOverDeny) != 1 || !strings.Contains(conf, "internal-sftp -d /files -P "+sftpNoLinks+"\n") {
 		t.Fatal("kotasız hesap kısıtlanmamalı")
 	}
 	if !h.has("pkill -f ^sshd: " + login + "[ @]") {
@@ -580,13 +581,13 @@ func TestSFTPXSweepQuota(t *testing.T) {
 	if ev := sweep(); len(ev) != 1 || ev[0].Over {
 		t.Fatalf("%+v", ev)
 	}
-	if strings.Contains(h.files[sftpxConf], "-P") {
+	if strings.Contains(h.files[sftpxConf], "-P "+sftpxOverDeny) {
 		t.Fatal("kısıt kalkmalı")
 	}
 	// the quota is raised/removed while over: the account is released at once
 	h.du["/srv/sites/ornek.com/public"] = "999999"
 	sweep()
-	if _, err := sxCall(t, l, sites.ExtOp{Op: "sftpx.update", Str: map[string]string{"name": "deploy"}, Num: map[string]int{"quota_mb": 0}}); err != nil || strings.Contains(h.files[sftpxConf], "-P") {
+	if _, err := sxCall(t, l, sites.ExtOp{Op: "sftpx.update", Str: map[string]string{"name": "deploy"}, Num: map[string]int{"quota_mb": 0}}); err != nil || strings.Contains(h.files[sftpxConf], "-P "+sftpxOverDeny) {
 		t.Fatalf("%v", err)
 	}
 }
@@ -674,5 +675,112 @@ func TestUserdelRetriesWhileProcessesLinger(t *testing.T) {
 	_, _ = (&Linux{H: h2}).userdel(context.Background(), "wabc")
 	if got := len(h2.sxHost.cmds) - n0; got != 1 {
 		t.Errorf("başka hatalarda yeniden denenmemeli, komut sayısı = %d", got)
+	}
+}
+
+// duLockHost records whether the agent lock was free whenever `du` ran, and how often it ran.
+type duLockHost struct {
+	*sxHost
+	l      *Linux
+	duRuns int
+	heldDu int
+}
+
+func (d *duLockHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
+	if name == "du" {
+		d.duRuns++
+		if d.l.mu.TryLock() {
+			d.l.mu.Unlock()
+		} else {
+			d.heldDu++
+		}
+	}
+	return d.sxHost.Run(ctx, stdin, name, args...)
+}
+
+// `du` on a huge site takes minutes: it must run outside the agent-wide lock (list/add answer and the sweep), and
+// accounts that share a folder are measured once.
+func TestSFTPXMeasuresUsageOutsideLock(t *testing.T) {
+	l, h := sxLinux()
+	d := &duLockHost{sxHost: h, l: l}
+	l.H = d
+	if _, err := sxCall(t, l, sxAdd("aa", "public", nil, map[string]int{"quota_mb": 100})); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sxCall(t, l, sxAdd("bb", "public", nil, map[string]int{"quota_mb": 200})); err != nil {
+		t.Fatal(err)
+	}
+	d.duRuns, d.heldDu = 0, 0
+	res, err := sxCall(t, l, sites.ExtOp{Op: "sftpx.list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.duRuns != 1 {
+		t.Fatalf("aynı klasör bir kez ölçülmeli, du %d kez çalıştı", d.duRuns)
+	}
+	if len(res.Accounts) != 2 || res.Accounts[0].UsedKB < 0 || res.Accounts[1].UsedKB != res.Accounts[0].UsedKB {
+		t.Fatalf("kullanım iki hesapta da görünmeli: %+v", res.Accounts)
+	}
+	d.duRuns = 0
+	if _, err := l.Ext(sites.ExtOp{Op: "sftpx.sweep"}); err != nil {
+		t.Fatal(err)
+	}
+	if d.duRuns == 0 {
+		t.Fatal("tarama du çalıştırmadı")
+	}
+	if d.heldDu != 0 {
+		t.Fatalf("du %d kez genel ajan kilidi tutulurken çalıştı", d.heldDu)
+	}
+}
+
+// DOSY-SAG-2: sshd'ye uygulanamayan kota durumu diske kaydedilmiş kalıyor ve sonraki taramada
+// "kayıtlı == hesaplanan" olduğu için hiç düzeltilmiyordu (hesap kota aşımına rağmen yazmaya devam eder).
+func TestSFTPXSweepRevertsStateWhenApplyFails(t *testing.T) {
+	l, h := sxLinux()
+	if _, err := sxCall(t, l, sxAdd("deploy", "public", nil, map[string]int{"quota_mb": 100})); err != nil {
+		t.Fatal(err)
+	}
+	h.du["/srv/sites/ornek.com/public"] = "102400"
+	h.sshdFails = true
+	if _, err := l.Ext(sites.ExtOp{Op: "sftpx.sweep"}); err == nil {
+		t.Fatal("sshd hatası bildirilmeli")
+	}
+	if st := h.files[sftpxState+"/ornek.com.json"]; strings.Contains(st, `"over_quota":true`) {
+		t.Fatalf("uygulanamayan durum kaydedilmiş kaldı: %s", st)
+	}
+	// sshd düzelince bir sonraki tarama aşımı yakalar ve uygular
+	h.sshdFails = false
+	r, err := l.Ext(sites.ExtOp{Op: "sftpx.sweep"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ev []sites.SFTPQuotaEvent
+	_ = json.Unmarshal(r.Data, &ev)
+	if len(ev) != 1 || !ev[0].Over {
+		t.Fatalf("olay kayboldu: %+v", ev)
+	}
+	if !strings.Contains(h.files[sftpxConf], "-P "+sftpxOverDeny) {
+		t.Fatalf("kısıt uygulanmadı: %s", h.files[sftpxConf])
+	}
+}
+
+// DOSY-SAG-4: klasör değişiminde bağlama yeniden kurulduktan sonra commit (sshd) başarısız olursa
+// bağlama birimi yeni klasörde kalıyor, panel eski klasörü gösteriyordu.
+func TestSFTPXUpdateRestoresMountWhenCommitFails(t *testing.T) {
+	l, h := sxLinux()
+	login := ident("ornek.com") + "_deploy"
+	if _, err := sxCall(t, l, sxAdd("deploy", "public", nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	unit := "var-lib-bektosjail-" + login + "-files.mount"
+	h.sshdFails = true
+	if _, err := sxCall(t, l, sites.ExtOp{Op: "sftpx.update", Str: map[string]string{"name": "deploy", "dir": "public/uploads"}}); err == nil {
+		t.Fatal("sshd hatası bildirilmeli")
+	}
+	if u := h.files["/etc/systemd/system/"+unit]; !strings.Contains(u, "What=/srv/sites/ornek.com/public\n") || strings.Contains(u, "uploads") {
+		t.Fatalf("bağlama birimi eski klasöre dönmeli: %s", u)
+	}
+	if st := h.files[sftpxState+"/ornek.com.json"]; !strings.Contains(st, `"dir":"public"`) {
+		t.Fatalf("durum eski klasörü göstermeli: %s", st)
 	}
 }

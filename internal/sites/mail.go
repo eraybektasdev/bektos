@@ -99,8 +99,9 @@ func ValidMailLocal(s string) error {
 }
 
 func ValidMailPassword(p string) error {
-	if len(p) < 10 || len(p) > 200 {
-		return fmt.Errorf("parola 10-200 karakter olmalı")
+	// bcrypt 72 bayttan uzun parolada hata verir: sınır bayt cinsindendir.
+	if len(p) < 10 || len(p) > 72 {
+		return fmt.Errorf("parola 10-72 bayt olmalı (Türkçe karakterler 2 bayt sayılır)")
 	}
 	if strings.ContainsAny(p, "\r\n\x00") {
 		return fmt.Errorf("parolada satır sonu olamaz")

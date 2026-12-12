@@ -248,7 +248,7 @@ func TestMailAutoReply(t *testing.T) {
 			t.Errorf("%s kabul edildi", name)
 		}
 	}
-	if h.has("apt-get install -y dovecot-sieve") {
+	if h.has("apt-get -o DPkg::Lock::Timeout=120 install -y dovecot-sieve") {
 		t.Fatal("geçersiz istekler paket kurdurmamalı")
 	}
 	h.cmds = nil
@@ -256,7 +256,7 @@ func TestMailAutoReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !h.has("apt-get install -y dovecot-sieve") || !h.has("sievec "+mailStateDir+"/check.sieve") || !res.Sieve {
+	if !h.has("apt-get -o DPkg::Lock::Timeout=120 install -y dovecot-sieve") || !h.has("sievec "+mailStateDir+"/check.sieve") || !res.Sieve {
 		t.Fatalf("sieve kurulmalı ve betik sievec ile denetlenmeli: %v", h.cmds)
 	}
 	script := h.files["/var/vmail/ornek.com/ali/.dovecot.sieve"]
@@ -521,5 +521,89 @@ func TestMailAliasCannotCloseForwardLoop(t *testing.T) {
 	}
 	if _, err := l.Mail(sites.MailOp{Op: "alias_add", Domain: "ornek.com", Local: "*", Dest: "yok@ornek.com"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Deleting a mailbox sends its address through the aliases / catch-all: that can close a circle with a forwarder that
+// was fine before (box_del and alias_del had no loop check, alias_add had).
+func TestMailBoxDelCannotCloseForwardLoop(t *testing.T) {
+	l, h := newMailX(t)
+	if _, err := l.Mail(sites.MailOp{Op: "fwd_set", Domain: "ornek.com", Local: "ali", Dests: []string{"veli@ornek.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Mail(sites.MailOp{Op: "alias_add", Domain: "ornek.com", Local: "*", Dest: "ali@ornek.com"}); err != nil {
+		t.Fatal(err)
+	}
+	state := h.files[mailState]
+	h.fakeHost.cmds = nil
+	// veli is deleted: veli@ → catch-all → ali@ → veli@
+	if _, err := l.Mail(sites.MailOp{Op: "box_del", Domain: "ornek.com", Local: "veli"}); err == nil || !strings.Contains(err.Error(), "döngü") {
+		t.Fatalf("kutu silme döngüyü kapatıyor, reddedilmeli: %v", err)
+	}
+	if h.files[mailState] != state || h.has("rm -rf") {
+		t.Fatalf("reddedilen silme durumu ya da veriyi değiştirmemeli: %v", h.cmds)
+	}
+	// without the forwarder the same deletion is fine
+	if _, err := l.Mail(sites.MailOp{Op: "fwd_del", Domain: "ornek.com", Local: "ali"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Mail(sites.MailOp{Op: "box_del", Domain: "ornek.com", Local: "veli"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMailAliasDelCannotCloseForwardLoop(t *testing.T) {
+	l, h := newMailX(t)
+	for _, op := range []sites.MailOp{
+		{Op: "fwd_set", Domain: "ornek.com", Local: "ali", Dests: []string{"info@ornek.com"}},
+		{Op: "alias_add", Domain: "ornek.com", Local: "info", Dest: "veli@ornek.com"},
+		{Op: "alias_add", Domain: "ornek.com", Local: "*", Dest: "ali@ornek.com"},
+	} {
+		if _, err := l.Mail(op); err != nil {
+			t.Fatalf("%+v: %v", op, err)
+		}
+	}
+	state := h.files[mailState]
+	// info@ no longer maps to veli: it falls to the catch-all → ali@ → info@
+	if _, err := l.Mail(sites.MailOp{Op: "alias_del", Domain: "ornek.com", Local: "info"}); err == nil || !strings.Contains(err.Error(), "döngü") {
+		t.Fatalf("takma ad silme döngüyü kapatıyor, reddedilmeli: %v", err)
+	}
+	if h.files[mailState] != state {
+		t.Fatal("reddedilen silme kaydedilmemeli")
+	}
+}
+
+// The data (maildir, DKIM keys) is deleted only after the state is saved and the daemons accepted it.
+func TestMailDeleteKeepsDataWhenSaveOrRenderFails(t *testing.T) {
+	for _, op := range []sites.MailOp{{Op: "box_del", Domain: "ornek.com", Local: "veli"}, {Op: "domain_del", Domain: "ornek.com"}} {
+		for _, fail := range []string{"install -d -m 0700 -o root -g root " + mailStateDir, "postfix check"} {
+			l, h := newMailX(t)
+			state := h.files[mailState]
+			h.fakeHost.cmds = nil
+			h.failOn = fail
+			if _, err := l.Mail(op); err == nil {
+				t.Fatalf("%s/%s: hata bekleniyordu", op.Op, fail)
+			}
+			h.failOn = ""
+			if h.has("rm -rf") {
+				t.Fatalf("%s/%s: durum yazılamadıysa posta verisi SİLİNMEMELİ: %v", op.Op, fail, h.cmds)
+			}
+			if strings.Contains(fail, "postfix") && h.files[mailState] != state {
+				t.Fatalf("%s: render reddedilince eski durum geri konmalı:\n%s", op.Op, h.files[mailState])
+			}
+		}
+	}
+}
+
+func TestMailDeleteRemovesDataAfterSave(t *testing.T) {
+	l, h := newMailX(t)
+	h.fakeHost.cmds = nil
+	if _, err := l.Mail(sites.MailOp{Op: "box_del", Domain: "ornek.com", Local: "veli"}); err != nil {
+		t.Fatal(err)
+	}
+	rm := idx(h.fakeHost, "rm -rf -- /var/vmail/ornek.com/veli")
+	reload := lastIdx(h.fakeHost, "systemctl")
+	if rm < 0 || reload < 0 || rm < reload {
+		t.Fatalf("silme, durum yazılıp servisler yeniden yüklendikten SONRA olmalı: rm=%d reload=%d %v", rm, reload, h.cmds)
 	}
 }

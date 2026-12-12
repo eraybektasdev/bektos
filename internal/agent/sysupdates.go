@@ -53,6 +53,9 @@ func (l *Linux) SysUpdates(op sites.UpdOp) (res sites.UpdResult, err error) {
 			return res, err
 		}
 		defer l.phpj.sysEnd()
+		if op.Op == "apply" { // packages restart MariaDB/PHP-FPM: wait for wp-cli work on any site, and hold new ones back
+			defer l.lockServices()()
+		}
 		l.mu.Lock()
 		defer l.mu.Unlock()
 	}
@@ -61,7 +64,7 @@ func (l *Linux) SysUpdates(op sites.UpdOp) (res sites.UpdResult, err error) {
 	switch op.Op {
 	case "list":
 	case "check":
-		if _, e := l.H.Run(ctx, "", "apt-get", "update", "-qq"); e != nil {
+		if _, e := l.H.Run(ctx, "", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "update", "-qq"); e != nil {
 			return res, fmt.Errorf("paket listesi yenilenemedi: %s", shortErr(e))
 		}
 		add("paket listeleri yenilendi")
@@ -80,7 +83,7 @@ func (l *Linux) SysUpdates(op sites.UpdOp) (res sites.UpdResult, err error) {
 			add("bekleyen güvenlik güncellemesi yok")
 			break
 		}
-		args := append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--only-upgrade",
+		args := append([]string{"DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--only-upgrade",
 			"-o", "Dpkg::Options::=--force-confold", "--"}, names...)
 		if _, e := l.H.Run(ctx, "", "env", args...); e != nil {
 			return res, fmt.Errorf("güncelleme tamamlanamadı: %s", shortErr(e))

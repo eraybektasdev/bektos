@@ -118,8 +118,7 @@ func (l *Linux) PHP(domain string, op sites.PHPOp) (res sites.PHPResult, err err
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain

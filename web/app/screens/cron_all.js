@@ -1,4 +1,5 @@
 "use client";
+import { StatCard, EmptyState } from "../../components/ingot/shell/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DataTable, Modal, Icons as I } from "../../components/ingot/shell/kit";
 import { fanOut } from "./shared";
@@ -93,7 +94,7 @@ export default function CronAll({ ui, api, sites, me, h }) {
     ];
   };
 
-  const stat = (label, v) => <div className="ig-card" style={{ padding: 16, flex: "1 1 160px" }}><div className="ig-muted">{label}</div><div style={{ fontSize: 24, fontWeight: 600 }}>{v}</div></div>;
+  const stat = (label, v) => <StatCard label={label} value={v} />;
   const loading = list.some((s) => !data[s.id]);
   const errs = list.filter((s) => data[s.id]?.error).length;
 
@@ -108,7 +109,7 @@ export default function CronAll({ ui, api, sites, me, h }) {
     {msg && <div className="bk-banner" data-tone="warn"><span>{msg}</span></div>}
     {errs > 0 && <div className="bk-banner" data-tone="warn"><span>Bazı sitelerin görevleri okunamadı</span><button className="ig-ghost" onClick={load}>Yeniden dene</button></div>}
     {list.length === 0
-      ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Zamanlı görev destekleyen site yok</p><p className="ig-muted">Statik sitelerde zamanlı görev bulunmaz; WordPress, Next.js ve Node.js siteleri burada listelenir.</p></div>
+      ? <div className="ig-card"><EmptyState title="Zamanlı görev destekleyen site yok" description="Statik sitelerde zamanlı görev bulunmaz; WordPress, Next.js ve Node.js siteleri burada listelenir." icon={I.Clock} tone="amber" site /></div>
       : <DataTable title="Görevler" rows={rows} toolbar={toolbar} searchText={(r) => r.site.domain + " " + (r.job ? r.job.command + " " + (r.job.label || "") : "")}
           empty="Eşleşen görev yok." columns={columns} actions={actions} />}
     {!admin && <Note>Görevleri yalnızca yönetici ekleyip silebilir; burada okuyabilir ve çıktılarını görebilirsiniz.</Note>}

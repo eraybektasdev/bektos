@@ -1,4 +1,5 @@
 "use client";
+import { StatCard, EmptyState } from "../../components/ingot/shell/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DataTable, Modal, Tabs, Icons as I } from "../../components/ingot/shell/kit";
 import { fanOut } from "./shared";
@@ -152,7 +153,7 @@ export default function DomainsSsl({ ui, api, sites, me, h }) {
       </div>
       {certErr && <div className="bk-banner" data-tone="warn"><span>{certErr}</span><button className="ig-ghost" onClick={load}>Yeniden dene</button></div>}
       {certs && rows.length === 0 && !certErr
-        ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Henüz sertifika yok</p></div>
+        ? <div className="ig-card"><EmptyState title="Henüz sertifika yok" description="İlgili kayıtları eklediğinizde burada listelenir." /></div>
         : <DataTable title="Sertifikalar" rows={rows} toolbar={<Btn disabled={busy} onClick={load}>Yenile</Btn>} searchText={(r) => r.id + " " + (r.site?.domain || "")}
             empty="Eşleşen sertifika yok." columns={sslCols} actions={sslActions} />}
       {admin && <Note>Aynı alan adı için "Yeniden dene" 5 dakikada bir kullanılabilir (Let's Encrypt hız sınırı). Elle sertifika yükleme ve wildcard bu sürümde yok.</Note>}
@@ -166,7 +167,7 @@ export default function DomainsSsl({ ui, api, sites, me, h }) {
         <Note>Takma adın A kaydı bu sunucunun IP adresine yönlenmelidir.</Note>
       </div></div>}
       {!loadingA && aRows.length === 0
-        ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Henüz yönlendirme alan adı yok</p></div>
+        ? <div className="ig-card"><EmptyState title="Henüz yönlendirme alan adı yok" description="İlgili kayıtları eklediğinizde burada listelenir." /></div>
         : <DataTable title="Takma adlar" rows={aRows} searchText={(r) => r.site.domain + " " + (r.alias || "")} empty="Eşleşen takma ad yok." columns={aCols} actions={aActions} />}
     </>}
     {diagFor && <Modal title={"Sertifika teşhisi: " + diagFor} onClose={closeDiag} footer={<Btn kind="primary" onClick={closeDiag}>Kapat</Btn>}>

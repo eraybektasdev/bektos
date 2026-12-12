@@ -8,6 +8,7 @@ import (
 	"encoding/base32"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net/url"
 	"strings"
 )
@@ -16,13 +17,13 @@ const Period = 30
 
 var enc = base32.StdEncoding.WithPadding(base32.NoPadding)
 
-// NewSecret returns a random 160-bit secret, base32 encoded.
-func NewSecret() string {
+// NewSecret returns a random 160-bit secret, base32 encoded. A failing random source is an error, not a panic.
+func NewSecret() (string, error) {
 	b := make([]byte, 20)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
+	if _, err := io.ReadFull(rand.Reader, b); err != nil {
+		return "", err
 	}
-	return enc.EncodeToString(b)
+	return enc.EncodeToString(b), nil
 }
 
 // Code computes the code for a counter value (unix time / 30).

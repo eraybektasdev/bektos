@@ -1,4 +1,5 @@
 "use client";
+import { StatCard, EmptyState } from "../../components/ingot/shell/kit";
 import { confirmDialog } from "../dialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fanOut } from "./shared";
@@ -157,7 +158,7 @@ export function ScanCenter({ ui, api, sites, canScan, busy, fresh, onShown }) {
   };
 
   const t = data?.totals;
-  const stat = (label, v) => <div className="ig-card" style={{ padding: 16, flex: "1 1 140px" }}><div className="ig-muted">{label}</div><div style={{ fontSize: 24, fontWeight: 600 }}>{v}</div></div>;
+  const stat = (label, v) => <StatCard label={label} value={v} />;
   const running = bulk && !bulk.finished;
   const crit = rows.reduce((n, r) => n + (r.counts?.critical || 0) + (r.counts?.high || 0), 0);
   const med = rows.reduce((n, r) => n + (r.counts?.medium || 0), 0);

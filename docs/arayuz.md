@@ -53,3 +53,20 @@ Ayarlar sayfası dört sekmeye ayrılır: **Güvenlik** (2FA, parola), **Oturuml
 - `go test ./internal/api -run TestUXGuards`: kaynak koruma testi.
 - `test/e2e-ux.sh` (konteyner): 401 sözleşmesi, gömülü arayüz imzaları, sekmelerin uç noktaları, müşteri rolü kısıtı.
 - Tarayıcıda elle (yerel dry-run panel): geri/ileri, derin bağlantı, modal, oturum düşünce giriş ekranı ve dönüş, 375 px menü ve Ayarlar sekmeleri denendi.
+
+
+## Genel bakış ve menü düzeni (2026-12-07)
+
+Anasayfa `web/app/overview.js` ve `overview.css` içinde, mevcut Ingot Loopo `Card`, `KpiCard`, `Tabs`, `Pill` ve simgeleriyle oluşturulur. Üstte site/CPU/bellek/disk özeti, kaynak türü ve zaman aralığı seçilebilen grafik, sistem durum listesi, hızlı işlemler, siteler ve son işlemler bulunur. Veri yokken boş durum gösterilir; eksik ölçümlerden 100/100 sağlık skoru üretilmez.
+
+Sol menüde ana sayfalar görünür; ek ekranlar “Diğer araçlar / Tüm araçlar” altında açılır. Derin bağlantı veya komut aramasıyla seçilen ek ekranın grubu otomatik açılır. Menü ve içerik birbirinden bağımsız kayar; ayarlar, hesap ve dil seçimi menünün altında sabittir. Dar ekranda iki sütunlu özetler ve menü çekmecesi kullanılır. Geist yazı tipi yerelden sunulur (`web/public/fonts`, OFL lisansı dahil).
+
+Doğrulama: yerel macOS simülasyon panelinde masaüstü (1440 px) ve mobil (390 px) görünüm, menü aç/kapat, ek araçlara geçiş, yeni site sihirbazına geçiş, kaynak/zaman sekmeleri ve dil değişimi denendi. Gerçek Linux kaynak ölçümleri ve dolu site listesinin yeni dashboard üzerindeki görünümü henüz gerçek sunucu verisiyle denenmedi.
+
+## Tüm ekranlarda ortak deneyim — 2026-12-07
+
+`experience.css` ve `visuals.tsx` tüm ana ekranlarda ortak başlık, konu simgesi/rengi, kart, alan, tablo, rozet, işlem düğmesi ve boş durum düzenini uygular. Tasarım kuralları kökteki `DESIGN.md` dosyasındadır.
+
+Site sihirbazı üç aşamalıdır; alan/e-posta/hesap doğrulaması ve son kontrol içerir. Site genel sayfası dosyalar/veritabanları, geliştirme ve güvenlik araçlarını gruplar. WordPress sitesinin `#/site/{id}/php` sekmesi PHP sürümü ve sınırlarını yönetir; eski API ve sürüm geçişi onayı korunur. PHP yöneticisinde site ayarları ve sunucu sürümleri ayrı sekmelerdir. Ortak pencereler odak çevrimi ve odağı geri verme içerir.
+
+Doğrulama: 40 ana ekran + yeni site ekranı 390 px dar görünümde tarandı; sayfa taşması görülmedi. Site yönetiminin 9 sekmesi fixture verisiyle açıldı. PHP formunun yükleme/POST tutarlılığı, ayar kaydı ve sürüm onayı geçici fixture sunucusunda denendi; gerçek sunucuya hiçbir işlem gönderilmedi. Rota/simge/native-dialog kontrolleri ile 11 Go arayüz koruma testi geçti. Gerçek sunucu işlemleri bu UI çalışmasının kapsamına dahil değildir.

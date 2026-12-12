@@ -1,4 +1,5 @@
 "use client";
+import { StatCard, EmptyState } from "../../components/ingot/shell/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Card, DataTable, Icons as I } from "../../components/ingot/shell/kit";
 import { fmtKB, fmtBytes } from "./shared";
@@ -79,7 +80,7 @@ export default function FilesDisk({ ui, api, sites, me, h }) {
       <Card title="En büyük 3 site">{!usage ? "…" : big.length === 0 ? <span className="ig-muted">–</span> : big.map((r) => <div className="ig-list-row" key={r.id}><span style={{ flex: 1 }}>{r.site.domain}</span><span>{fmtKB(r.t)}</span></div>)}</Card>
     </div>
     {sites.length === 0
-      ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Henüz site yok</p></div>
+      ? <div className="ig-card"><EmptyState title="Henüz site yok" description="İlgili siteleri oluşturduğunuzda bu bölümden yönetebilirsiniz." site /></div>
       : <DataTable title="Site başına disk" rows={rows} toolbar={toolbar} searchText={(r) => r.site.domain} empty="Eşleşen site yok." columns={columns} actions={actions} />}
     <Note>Disk kotası uygulanmıyor; değerler bilgi amaçlıdır. Yer açmak için eski yedekleri silebilirsiniz.</Note>
     {cur && <Card title={cur.domain + ": en üst düzey klasörler"} sub="Kök dizin">

@@ -23,6 +23,7 @@ const (
 	pfVDomains   = "/etc/postfix/bektos_vdomains"
 	pfVMailbox   = "/etc/postfix/bektos_vmailbox"
 	pfVAlias     = "/etc/postfix/bektos_valias"
+	pfSenderMap  = "/etc/postfix/bektos_sendermap" // MAIL FROM address -> SASL login names allowed to use it
 	dcUsers      = "/etc/dovecot/bektos-users"
 	dcConf       = "/etc/dovecot/dovecot.conf"
 	dkimDir      = "/etc/opendkim"
@@ -102,6 +103,9 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 	st := l.mailLoad(ctx)
 	prev, _ := json.Marshal(st) // to put the old state back when the daemons refuse the new one
 	var ext mailExtOut
+	// Data (maildirs, DKIM keys) is removed only after the new state is saved and the daemons accepted it: a failed save
+	// or render used to leave a mailbox in the state whose messages were already gone.
+	var purge []string
 
 	var domain string
 	if op.Domain != "" {
@@ -162,7 +166,7 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 			}
 		}
 		st.Domains = keep
-		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", vmailRoot+"/"+domain, dkimDir+"/keys/"+domain)
+		purge = append(purge, vmailRoot+"/"+domain, dkimDir+"/keys/"+domain)
 		add("alan adı ve tüm posta kutuları silindi")
 	case "box_add", "box_pass":
 		d := st.dom(domain)
@@ -218,6 +222,7 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 		if d == nil || ValidLocalIdx(d, op.Local) < 0 {
 			return res, fmt.Errorf("posta kutusu bulunamadı")
 		}
+		loopsBefore := st.loopAddrs()
 		var keep []mBox
 		for _, b := range d.Boxes {
 			if b.Local != op.Local {
@@ -225,7 +230,11 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 			}
 		}
 		d.Boxes = keep
-		_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", vmailRoot+"/"+domain+"/"+op.Local) // takes the auto reply script with it
+		// the address now resolves through aliases / the catch-all: that must not close a circle with a forwarder
+		if a := newLoop(loopsBefore, st); a != "" {
+			return res, fmt.Errorf("bu kutuyu silmek bir yönlendirme döngüsü oluşturur (%s sonunda kendisine geri yönleniyor): önce o yönlendirmeyi değiştirin", a)
+		}
+		purge = append(purge, vmailRoot+"/"+domain+"/"+op.Local) // takes the auto reply script with it
 		add("posta kutusu ve içindeki iletiler silindi")
 	case "alias_add":
 		d := st.dom(domain)
@@ -269,6 +278,7 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 		if d == nil {
 			return res, fmt.Errorf("alan adı bulunamadı")
 		}
+		loopsBefore := st.loopAddrs()
 		var keep []mAlias
 		for _, a := range d.Aliases {
 			if a.Local != op.Local {
@@ -279,6 +289,10 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 			return res, fmt.Errorf("takma ad bulunamadı")
 		}
 		d.Aliases = keep
+		// without this alias the address falls through to the catch-all, which may lead back into a forwarder
+		if a := newLoop(loopsBefore, st); a != "" {
+			return res, fmt.Errorf("bu takma adı silmek bir yönlendirme döngüsü oluşturur (%s sonunda kendisine geri yönleniyor): önce o yönlendirmeyi değiştirin", a)
+		}
 		add("takma ad silindi")
 	default:
 		return res, fmt.Errorf("bilinmeyen işlem")
@@ -289,22 +303,26 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 			return res, err
 		}
 		if err = l.mailRender(ctx, st); err != nil {
-			if op.Op != "domain_del" && op.Op != "box_del" { // those removed data; the rest is undone completely
-				var old mState
-				if json.Unmarshal(prev, &old) == nil {
-					// re-rendering the old state only rewrites the scripts it has; one written now for a mailbox
-					// that had no auto reply would stay active, so it goes first
-					for _, p := range newSieveScripts(old, st) {
-						_ = l.H.Remove(p)
-					}
-					_ = l.mailSave(ctx, old)
-					_ = l.mailRender(ctx, old)
+			// every operation is undone completely: nothing has been deleted yet (purge runs below)
+			var old mState
+			if json.Unmarshal(prev, &old) == nil {
+				// re-rendering the old state only rewrites the scripts it has; one written now for a mailbox
+				// that had no auto reply would stay active, so it goes first
+				for _, p := range newSieveScripts(old, st) {
+					_ = l.H.Remove(p)
 				}
+				_ = l.mailSave(ctx, old)
+				_ = l.mailRender(ctx, old)
 			}
 			return res, fmt.Errorf("posta ayarları yazılamadı: %s", shortErr(err))
 		}
 		for _, p := range ext.cleanup {
 			_ = l.H.Remove(p)
+		}
+		if len(purge) > 0 { // the state no longer refers to it: now the data can go
+			if _, e := l.H.Run(ctx, "", "rm", append([]string{"-rf", "--"}, purge...)...); e != nil {
+				add("UYARI: posta verisi tamamen silinemedi (" + shortErr(e) + "); " + strings.Join(purge, ", ") + " elle silinmeli")
+			}
 		}
 		if ext.kick != "" { // only now is the new hash live; an earlier kick let a client log in again with the old password
 			_, _ = l.H.Run(ctx, "", "doveadm", "kick", ext.kick) // best effort (nothing to kick is fine)
@@ -314,6 +332,17 @@ func (l *Linux) Mail(op sites.MailOp) (res sites.MailResult, err error) {
 	out.Password = ext.password
 	ext.fillUsage(&out)
 	return out, nil
+}
+
+// newLoop returns the first forwarding address whose mail circles in st but did not before (before = st.loopAddrs()
+// taken ahead of the change), "" when the change closed no circle.
+func newLoop(before map[string]bool, st mState) string {
+	for _, a := range st.sortedLoopAddrs() {
+		if !before[a] {
+			return a
+		}
+	}
+	return ""
 }
 
 func ValidLocalIdx(d *mDom, local string) int {
@@ -385,6 +414,77 @@ func (l *Linux) dkimKey(ctx context.Context, domain string) error {
 	return e
 }
 
+// mailSenderMap builds the submission "who may send as which address" map: a mailbox owns its own address, and an
+// alias (or the domain catch-all, "@domain") is owned by the mailboxes it points at. Anything not listed here is
+// refused on port 587, so one customer's mailbox cannot send DKIM-signed mail as another domain (or another mailbox).
+func mailSenderMap(doms []mDom) string {
+	boxes := map[string]bool{}
+	for _, d := range doms {
+		for _, b := range d.Boxes {
+			boxes[strings.ToLower(b.Local+"@"+d.Name)] = true
+		}
+	}
+	owners := map[string][]string{}
+	add := func(key, login string) {
+		for _, o := range owners[key] {
+			if o == login {
+				return
+			}
+		}
+		owners[key] = append(owners[key], login)
+	}
+	for _, d := range doms {
+		for _, b := range d.Boxes {
+			a := strings.ToLower(b.Local + "@" + d.Name)
+			add(a, a)
+		}
+		for _, al := range d.Aliases {
+			key := strings.ToLower(al.Local + "@" + d.Name)
+			if al.Local == "*" {
+				key = "@" + strings.ToLower(d.Name)
+			}
+			if dest := strings.ToLower(strings.TrimSpace(al.Dest)); boxes[dest] { // an alias to an outside address has no owner here
+				add(key, dest)
+			}
+		}
+	}
+	keys := make([]string, 0, len(owners))
+	for k := range owners {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var sb strings.Builder
+	for _, k := range keys {
+		sort.Strings(owners[k])
+		fmt.Fprintf(&sb, "%s %s\n", k, strings.Join(owners[k], ", "))
+	}
+	return sb.String()
+}
+
+// mailPolicy applies the abuse limits. Idempotent, so it also upgrades installs set up before it existed:
+//   - submission: the logged-in mailbox must own the MAIL FROM address (pfSenderMap);
+//   - main.cf: per-client message/recipient rate limits, and "mynetworks" is no longer exempt from them, so PHP code
+//     that talks to 127.0.0.1:25 (which is DKIM-signed for every hosted domain) cannot send unlimited mail.
+func (l *Linux) mailPolicy(ctx context.Context) error {
+	if _, e := l.H.Run(ctx, "", "postconf", mailPolicyMain...); e != nil {
+		return e
+	}
+	if _, e := l.H.Run(ctx, "", "postconf", mailPolicySubmission...); e != nil {
+		return e
+	}
+	// local sending (PHP mail() / sendmail) bypasses smtpd, so the limits above never see it: per-user wrapper.
+	// Best effort here (the setup reports a failure as a warning); an older install gets it on its next change.
+	_ = l.mailLocalLimit(ctx)
+	return nil
+}
+
+var mailPolicyMain = []string{"-e",
+	"smtpd_client_message_rate_limit=100", "smtpd_client_recipient_rate_limit=300", "smtpd_client_event_limit_exceptions="}
+
+var mailPolicySubmission = []string{"-P",
+	"submission/inet/smtpd_sender_login_maps=hash:" + pfSenderMap,
+	"submission/inet/smtpd_sender_restrictions=reject_sender_login_mismatch,permit_sasl_authenticated"}
+
 // mailRender regenerates every map file from the state and reloads the daemons.
 func (l *Linux) mailRender(ctx context.Context, st mState) error {
 	var vd, vm, va, users, kt, sg strings.Builder
@@ -434,13 +534,15 @@ func (l *Linux) mailRender(ctx context.Context, st mState) error {
 		mode       uint32
 	}{
 		{pfVDomains, vd.String(), 0o644}, {pfVMailbox, vm.String(), 0o644}, {pfVAlias, va.String(), 0o644},
+		{pfSenderMap, mailSenderMap(doms), 0o644},
 		{dcUsers, users.String(), 0o640}, {dkimDir + "/KeyTable", kt.String(), 0o644}, {dkimDir + "/SigningTable", sg.String(), 0o644},
 	}
 	// dovecot.conf is generated from the state too (quota plugin, per-user quota rule, Sieve); an older install gets
 	// upgraded the first time anything changes. The previous file is put back if the new one does not validate.
 	wantConf := dovecotConf(st.Hostname, st.Sieve)
 	oldConf, confErr := l.H.Run(ctx, "", "cat", "--", dcConf)
-	confChanged := st.Hostname != "" && (confErr != nil || oldConf != wantConf)
+	// Run trims what cat prints, the generated text ends with a newline: compare trimmed or dovecot restarts on every change.
+	confChanged := st.Hostname != "" && (confErr != nil || !sameDropIn(oldConf, wantConf))
 	if confChanged {
 		files = append(files, struct {
 			path, data string
@@ -460,10 +562,14 @@ func (l *Linux) mailRender(ctx context.Context, st mState) error {
 	if _, e := l.H.Run(ctx, "", "chown", "root:dovecot", dcUsers); e != nil { // the auth process runs as dovecot
 		return e
 	}
-	for _, p := range []string{pfVDomains, pfVMailbox, pfVAlias} {
+	for _, p := range []string{pfVDomains, pfVMailbox, pfVAlias, pfSenderMap} {
 		if _, e := l.H.Run(ctx, "", "postmap", p); e != nil {
 			return e
 		}
+	}
+	if e := l.mailPolicy(ctx); e != nil {
+		restoreConf()
+		return fmt.Errorf("postfix sınırları uygulanamadı: %w", e)
 	}
 	for _, d := range doms {
 		_, _ = l.H.Run(ctx, "", "install", "-d", "-m", "0700", "-o", "vmail", "-g", "vmail", vmailRoot+"/"+d.Name)
@@ -619,7 +725,7 @@ func (l *Linux) mailSetup(ctx context.Context, st *mState, hostname string, add 
 		if err := run("postfix postfix/main_mailer_type select Internet Site\npostfix postfix/mailname string "+host+"\n", "debconf-set-selections"); err != nil {
 			return err
 		}
-		if err := run("", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "postfix", "dovecot-imapd", "dovecot-lmtpd", "opendkim", "opendkim-tools", "openssl"); err != nil {
+		if err := run("", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "postfix", "dovecot-imapd", "dovecot-lmtpd", "opendkim", "opendkim-tools", "openssl"); err != nil {
 			return fmt.Errorf("paketler kurulamadı: %s", shortErr(err))
 		}
 		add("postfix, dovecot ve opendkim kuruldu")
@@ -713,8 +819,60 @@ func (l *Linux) mailSetup(ctx context.Context, st *mState, hostname string, add 
 			return fmt.Errorf("%s başlatılamadı: %s", u, shortErr(e))
 		}
 	}
+	l.mailBruteforce(ctx, add)
+	for _, w := range l.mailLocalLimit(ctx) {
+		add(w)
+	}
 	add("e-posta sunucusu ayarlandı (" + host + ")")
 	return nil
+}
+
+const (
+	f2bMailFilter = "/etc/fail2ban/filter.d/bektos-mail-auth.conf"
+	f2bMailJail   = "/etc/fail2ban/jail.d/bektos-mail-auth.conf"
+	mailLogFile   = "/var/log/mail.log"
+)
+
+// mailFilter matches failed logins: Dovecot IMAP (993/143) and Postfix submission (587) SASL, which Dovecot answers.
+const mailFilter = `[Definition]
+failregex = imap-login: (?:Info: )?(?:Disconnected|Aborted login)(?: by client)? \(auth failed[^)]*\):.*\brip=<HOST>,
+            warning: \S+\[<HOST>\]: SASL (?:LOGIN|PLAIN) authentication failed
+ignoreregex =
+`
+
+func mailJail(logfile bool) string {
+	return f2bJail("bektos-mail-auth", "dovecot + SYSLOG_IDENTIFIER=postfix/submission/smtpd", logfile, 6, "submission,imap,imaps")
+}
+
+// f2bJail builds a fail2ban jail drop-in. journalIdents is the journalmatch value (journal backend); logfile switches to
+// reading /var/log/mail.log (rsyslog) instead.
+func f2bJail(name, journalIdents string, logfile bool, maxretry int, ports string) string {
+	src := "backend = systemd\njournalmatch = SYSLOG_IDENTIFIER=" + journalIdents + "\n"
+	if logfile {
+		src = "backend = auto\nlogpath = " + mailLogFile + "\n"
+	}
+	return "[" + name + "]\nenabled = true\nfilter = " + name + "\n" + src +
+		"maxretry = " + strconv.Itoa(maxretry) + "\nfindtime = 10m\nbantime = 1h\nport = " + ports + "\nbanaction = nftables[type=multiport]\n"
+}
+
+// mailBruteforce puts IMAP and submission password guessing under fail2ban. It never fails the setup (the mail
+// server works without it) but says so when the protection could not be switched on.
+func (l *Linux) mailBruteforce(ctx context.Context, add func(string)) {
+	if _, e := l.H.Run(ctx, "", "test", "-x", "/usr/bin/fail2ban-client"); e != nil {
+		add("UYARI: fail2ban kurulu değil; e-posta parola denemelerine karşı koruma açılamadı (apt install fail2ban)")
+		return
+	}
+	_, logErr := l.H.Run(ctx, "", "test", "-f", mailLogFile) // no rsyslog on a minimal image: read the journal instead
+	if l.H.WriteFile(f2bMailFilter, []byte(mailFilter), 0o644) != nil || l.H.WriteFile(f2bMailJail, []byte(mailJail(logErr == nil)), 0o644) != nil {
+		add("UYARI: e-posta için fail2ban koruması yazılamadı")
+		return
+	}
+	if _, e := l.H.Run(ctx, "", "fail2ban-client", "reload"); e != nil {
+		_ = l.H.Remove(f2bMailJail)
+		add("UYARI: e-posta için fail2ban koruması yüklenemedi: " + shortErr(e))
+		return
+	}
+	add("e-posta giriş koruması açıldı: 10 dakikada 6 başarısız giriş → 1 saat engel")
 }
 
 // mailTLS copies Caddy's certificate for the mail host (daily refresh by cron) or, failing that, makes a
@@ -725,13 +883,21 @@ func (l *Linux) mailTLS(ctx context.Context, st *mState, host string, add func(s
 		return err
 	}
 	var crt string
+look:
 	for i := 0; i < 15 && crt == ""; i++ {
 		out, e := l.H.Run(ctx, "", "find", "/var/lib/caddy", "-path", "*/"+host+"/"+host+".crt")
 		if e == nil && strings.TrimSpace(out) != "" {
 			crt = strings.TrimSpace(strings.Split(out, "\n")[0])
 			break
 		}
-		time.Sleep(certWait)
+		if i == 14 { // the last look is not followed by a wait
+			break
+		}
+		select { // the wait ends with the caller's context (it runs under the agent lock)
+		case <-ctx.Done():
+			break look
+		case <-time.After(certWait):
+		}
 	}
 	if crt != "" && strings.HasSuffix(crt, ".crt") && !strings.ContainsAny(crt, " '\"\n") {
 		key := strings.TrimSuffix(crt, ".crt") + ".key"

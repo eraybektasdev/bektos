@@ -2,10 +2,12 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/bektos/bektos/internal/agent"
@@ -16,15 +18,25 @@ import (
 	"github.com/bektos/bektos/internal/vuln"
 )
 
+// version: derleme sırasında -ldflags "-X main.version=..." ile verilir (Makefile VERSION); verilmezse "dev".
+var version = "dev"
+
 func main() {
+	showVersion := flag.Bool("version", false, "sürümü yazıp çık")
 	addr := flag.String("addr", "127.0.0.1:8443", "dinleme adresi")
 	db := flag.String("db", "bektos.db", "SQLite dosyası")
 	secure := flag.Bool("secure-cookies", false, "HTTPS arkasında true yapın")
 	agentSock := flag.String("agent-socket", "", "panel-agent unix socket (boşsa dry-run: sunucuda hiçbir şey değişmez)")
 	autoUpdate := flag.Bool("auto-update", true, "zafiyet veritabanını (bektoswp/NVD) günde bir otomatik güncelle")
 	trustProxy := flag.Bool("trust-proxy", false, "Caddy arkasındaysa true: istemci IP'sini X-Forwarded-For'dan al (yalnızca loopback'ten gelen istekte)")
+	setupTokenFile := flag.String("setup-token-file", "", "ilk kurulum belirteci dosyası (boşsa -db ile aynı dizinde setup-token); hiç kullanıcı yokken POST /api/v1/setup bu belirteci ister")
+	proxySecretFile := flag.String("proxy-secret-file", "", "-trust-proxy için vekil sırrı dosyası (boşsa -db ile aynı dizinde proxy-secret); Caddy bunu X-Bektos-Proxy başlığıyla ekler, sırsız istekte X-Forwarded-For yok sayılır")
 	autoBackup := flag.Bool("auto-backup", true, "zamanlaması olmayan tüm siteleri günde bir otomatik yedekle (site başına ayar yoksa son 7 yedek saklanır)")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("paneld", version)
+		return
+	}
 
 	st, err := store.Open(*db)
 	if err != nil {
@@ -41,6 +53,26 @@ func main() {
 	srv := api.New(st, prov)
 	srv.SecureCookies = *secure
 	srv.TrustProxy = *trustProxy
+	if *proxySecretFile == "" {
+		*proxySecretFile = filepath.Join(filepath.Dir(*db), "proxy-secret")
+	}
+	if srv.TrustProxy {
+		b, err := os.ReadFile(*proxySecretFile)
+		if sec := strings.TrimSpace(string(b)); err == nil && len(sec) >= 16 {
+			srv.ProxySecret = sec
+		} else {
+			log.Printf("UYARI: -trust-proxy açık ama vekil sırrı okunamadı (%s): X-Forwarded-For yok sayılacak, istemci adresi bağlantı adresidir", *proxySecretFile)
+		}
+	}
+	if *setupTokenFile == "" {
+		*setupTokenFile = filepath.Join(filepath.Dir(*db), "setup-token")
+	}
+	srv.SetupTokenFile = *setupTokenFile
+	if made, err := srv.EnsureSetupToken(); err != nil {
+		log.Printf("UYARI: kurulum belirteci hazırlanamadı (%s): %v", *setupTokenFile, err)
+	} else if made {
+		log.Printf("İlk yönetici için kurulum belirteci oluşturuldu: %s (dosyayı okuyun; panel kurulum ekranında istenir)", *setupTokenFile)
+	}
 	srv.PanelPort = api.PanelPort(*addr)
 	srv.FeedPath = filepath.Join(filepath.Dir(*db), "vuln-feed.json")
 	if u := os.Getenv("BEKTOS_VULN_FEED_URL"); u != "" {

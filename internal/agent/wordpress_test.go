@@ -49,6 +49,10 @@ func (f *fakeHost) Run(_ context.Context, stdin, name string, args ...string) (s
 		return "define('AUTH_KEY','x');", nil
 	case "readlink":
 		return f.prevLink, nil
+	case "mktemp": // like the real tool: the template with its X run filled in
+		if len(args) > 0 {
+			return strings.Replace(args[len(args)-1], "XXXXXX", "Ab12Cd", 1), nil
+		}
 	case "ls":
 		return "20200101000000 20200102000000 20200103000000 20200104000000 notes.txt", nil
 	}

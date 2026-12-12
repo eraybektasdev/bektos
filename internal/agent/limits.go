@@ -49,8 +49,7 @@ func (l *Linux) extLimits(op sites.ExtOp) (res sites.ExtResult, err error) {
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain

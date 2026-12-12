@@ -13,6 +13,7 @@ const EVENTS = [
   ["login_failed", "Başarısız girişler", "Aynı adresten 10 dakikada 5 başarısız giriş ya da geçersiz token denemesi olduğunda."],
   ["wp_update", "WordPress güncellemesi", "Otomatik güncelleme politikası bir sitede başarısız olduğunda (site bozulduysa yedekten geri yüklenir)."],
   ["sftp_quota", "SFTP kotası", "Kotalı bir SFTP hesabı sınırı aşıp yazmaya kapandığında; yer açılınca da haber verilir."],
+  ["site_link", "Site dışına çıkan bağ", "Bir sitenin public/ klasöründe, başka bir siteye ya da sunucu dosyalarına giden sembolik bağ bulunup silindiğinde (silinemezse kritik) ve bağ taraması tamamlanamadığında (zaman aşımı, ajan yanıtsız)."],
 ];
 const KIND_LABEL = Object.fromEntries(EVENTS.map(([k, l]) => [k, l]));
 KIND_LABEL.custom = "Genel";

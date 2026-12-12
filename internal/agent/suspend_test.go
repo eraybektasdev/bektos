@@ -371,3 +371,45 @@ func TestSSLRetry(t *testing.T) {
 		t.Fatal("olmayan site")
 	}
 }
+
+// curlHost: memHost'un curl yanıtını değiştirir (bozuk site simülasyonu).
+type curlHost struct {
+	*memHost
+	code string
+}
+
+func (c *curlHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
+	if name == "curl" {
+		c.memHost.cmds = append(c.memHost.cmds, "curl "+strings.Join(args, " "))
+		return c.code, nil
+	}
+	return c.memHost.Run(ctx, stdin, name, args...)
+}
+
+// AGEN-SAG-5: geri açma sonrası site zaten canlıyken sağlık denetimi başarısız olursa durum 'askıda'
+// kalıyor ve site (yazma uçları dahil) kalıcı kilitleniyordu. Denetim artık yalnız uyarı adımıdır.
+func TestSuspendOffHealthFailureIsAdvisory(t *testing.T) {
+	l, h := wpSite()
+	if _, err := l.Ext(suspendOp("suspend.on")); err != nil {
+		t.Fatal(err)
+	}
+	l.H = &curlHost{memHost: h, code: "500"}
+	res, err := l.Ext(suspendOp("suspend.off"))
+	if err != nil {
+		t.Fatalf("sağlık denetimi hatası geri açmayı başarısız saymamalı: %v", err)
+	}
+	if !strings.Contains(strings.Join(res.Steps, "|"), "UYARI") {
+		t.Errorf("uyarı adımı yok: %v", res.Steps)
+	}
+	if !strings.Contains(h.files["/etc/caddy/sites/ornek.com.caddy"], "php_fastcgi") {
+		t.Error("asıl vhost dönmedi")
+	}
+	for _, e := range []string{"json", "caddy", "pool"} {
+		if _, ok := h.files["/var/lib/bektos/suspended/ornek.com."+e]; ok {
+			t.Errorf("askı durumu kaldı (kalıcı kilit): %s", e)
+		}
+	}
+	if l.isSuspended(context.Background(), "ornek.com") {
+		t.Error("site hâlâ askıda görünüyor")
+	}
+}

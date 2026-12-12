@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"os"
 	"os/user"
+	"runtime/debug"
 	"strconv"
 	"time"
 
@@ -123,8 +125,23 @@ func Serve(sock, group string, p sites.Provisioner) error {
 	}
 }
 
+// recoverHandler: bir işlem paniklerse (nil/dizin hatası, crypto/rand hatası vb.) yalnız o bağlantı hata yanıtı alır;
+// root ajan süreci ve diğer işlemler yaşar. `go handle` kendi gorutininde çalıştığı için yakalanmayan panik tüm
+// süreci öldürürdü. Kilitler ve geri almalar işlemlerin kendi defer'leriyle açılır; yarım kalan dış etki (kısmen
+// yazılmış dosya vb.) geri alınamaz, bu yüzden yanıt bunu söyler. Çağrı doğrudan ertelenen işlevden yapılmalı
+// (recover yalnız orada işe yarar), bu yüzden değer parametre olarak gelir.
+func recoverHandler(c net.Conn, r any) {
+	if r == nil {
+		return
+	}
+	log.Printf("agent: işlem paniği (yakalandı, süreç sürüyor): %v\n%s", r, debug.Stack())
+	_ = c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+	_ = json.NewEncoder(c).Encode(Response{Error: "ajan içinde beklenmeyen hata; işlem yarım kalmış olabilir, durumu kontrol edin (ayrıntı ajan günlüğünde)"})
+}
+
 func handle(c net.Conn, p sites.Provisioner) {
 	defer c.Close()
+	defer func() { recoverHandler(c, recover()) }()
 	_ = c.SetDeadline(time.Now().Add(15 * time.Minute))
 	var req Request
 	dec := json.NewDecoder(limitReader(c))
@@ -134,7 +151,12 @@ func handle(c net.Conn, p sites.Provisioner) {
 		_ = enc.Encode(Response{Error: "geçersiz istek"})
 		return
 	}
+	if isBackupLongOp(req) { // the 15 minute default would cut the answer of a big backup/restore/remote upload
+		_ = c.SetDeadline(time.Now().Add(backupOpLimit + 5*time.Minute))
+	}
 	switch req.Op {
+	case "ping": // canlılık yoklaması (panelin /health ucu): kilit ve sağlayıcıya dokunmaz, hemen yanıtlar
+		_ = enc.Encode(Response{OK: true})
 	case "provision":
 		res, err := p.Provision(req.Site)
 		if err != nil {
@@ -289,6 +311,9 @@ func handle(c net.Conn, p sites.Provisioner) {
 		if req.ExtOp.Op == "catalog.install" {
 			_ = c.SetDeadline(time.Now().Add(catalogInstallLimit)) // indirme + açma + composer dakikalar sürer
 		}
+		if req.ExtOp.Op == "links.sweep" {
+			_ = c.SetDeadline(time.Now().Add(LinkSweepBudget + 5*time.Minute)) // a sweep over many sites has its own, longer budget
+		}
 		if ci, ok := p.(catalogInstaller); ok && req.ExtOp.Op == "catalog.install" {
 			// panel bağlantıyı kapatırsa ya da süre dolarsa kurulum iptal edilir ve geri alınır (sahipsiz site kalmaz)
 			ctx, cancel := connContext(c)
@@ -411,6 +436,10 @@ func handle(c net.Conn, p sites.Provisioner) {
 	case "security":
 		if req.Sec == nil {
 			_ = enc.Encode(Response{Error: "geçersiz istek"})
+			return
+		}
+		if req.Sec.Op == "scan" { // 15 dakikalık bağlantı bir taramayı taşıyamaz: iş kimliğiyle (scan_start/scan_status) çalışır
+			_ = enc.Encode(Response{Error: "güvenlik taraması arka plan işi olarak başlatılır (scan_start), sonucu scan_status verir"})
 			return
 		}
 		sr, err := p.Security(req.Domain, *req.Sec)
@@ -556,6 +585,21 @@ type Client struct{ Socket string }
 
 func (c Client) call(req Request) (Response, error) { return c.callFor(req, 15*time.Minute) }
 
+// backupCallLimit is how long the panel waits for a backup, restore, backup-manager or remote-upload answer: a little
+// longer than the agent's own bound (backupOpLimit), so the agent never keeps working after the panel gave up.
+const backupCallLimit = backupOpLimit + 10*time.Minute
+
+// isBackupLongOp tells the requests that may legitimately run for hours: archiving, restoring or copying a multi-GB site.
+func isBackupLongOp(req Request) bool {
+	switch req.Op {
+	case "backup", "restore", "backupx":
+		return true
+	case "remote":
+		return req.Remote != nil && req.Remote.Op == "upload"
+	}
+	return false
+}
+
 // callFor is call with its own deadline (a multi-GB SQL import runs far longer than the usual 15 minutes).
 func (c Client) callFor(req Request, d time.Duration) (Response, error) {
 	conn, err := net.DialTimeout("unix", c.Socket, 5*time.Second)
@@ -575,6 +619,19 @@ func (c Client) callFor(req Request, d time.Duration) (Response, error) {
 		return resp, errors.New(resp.Error)
 	}
 	return resp, nil
+}
+
+// pingTimeout: ajan bu sürede yanıt vermezse panel /health ucu "degraded" der.
+var pingTimeout = 3 * time.Second // var: tests shorten it
+
+// Ping asks the agent whether it is alive: nil when it answered (an older agent that does not know the op still
+// answers, with an error text, and counts as alive); an error when the socket is missing, refused or silent.
+func (c Client) Ping() error {
+	resp, err := c.callFor(Request{Op: "ping"}, pingTimeout)
+	if err != nil && resp.Error != "" {
+		return nil // the agent replied
+	}
+	return err
 }
 
 func (c Client) Provision(r sites.Request) (sites.Result, error) {
@@ -606,12 +663,15 @@ func (c Client) Deprovision(domain string) error {
 }
 
 func (c Client) Backup(domain string) (sites.BackupInfo, error) {
-	resp, err := c.call(Request{Op: "backup", Domain: domain})
+	resp, err := c.callFor(Request{Op: "backup", Domain: domain}, backupCallLimit)
 	if err != nil || resp.Backup == nil {
 		return sites.BackupInfo{}, err
 	}
 	return *resp.Backup, nil
 }
+
+// SupportsBackupJobs: the agent runs backup, restore and the remote copy as background jobs (backupjob.go).
+func (Client) SupportsBackupJobs() bool { return true }
 
 func (c Client) Backups(domain string) ([]sites.BackupInfo, error) {
 	resp, err := c.call(Request{Op: "backups", Domain: domain})
@@ -619,7 +679,7 @@ func (c Client) Backups(domain string) ([]sites.BackupInfo, error) {
 }
 
 func (c Client) BackupAdmin(domain string, op sites.BackupOp) (sites.BackupResult, error) {
-	resp, err := c.call(Request{Op: "backupx", Domain: domain, BackupOp: &op})
+	resp, err := c.callFor(Request{Op: "backupx", Domain: domain, BackupOp: &op}, backupCallLimit)
 	if err != nil || resp.BackupRes == nil {
 		return sites.BackupResult{}, err
 	}
@@ -672,7 +732,7 @@ type streamBody struct {
 func (s *streamBody) Close() error { return s.c.Close() }
 
 func (c Client) Restore(domain, name string) (sites.Result, error) {
-	resp, err := c.call(Request{Op: "restore", Domain: domain, Name: name})
+	resp, err := c.callFor(Request{Op: "restore", Domain: domain, Name: name}, backupCallLimit)
 	return resp.Result, err
 }
 
@@ -696,6 +756,9 @@ func (c Client) Ext(op sites.ExtOp) (sites.ExtResult, error) {
 	d := 15 * time.Minute
 	if op.Op == "catalog.install" {
 		d = catalogInstallLimit
+	}
+	if op.Op == "links.sweep" {
+		d = LinkSweepBudget + 10*time.Minute
 	}
 	resp, err := c.callFor(Request{Op: "ext", ExtOp: &op}, d)
 	if err != nil || resp.ExtRes == nil {
@@ -856,7 +919,12 @@ func (c Client) Cron(domain string, op sites.CronOp) (sites.CronResult, error) {
 }
 
 func (c Client) Remote(op sites.RemoteOp) (sites.RemoteResult, error) {
-	resp, err := c.call(Request{Op: "remote", Remote: &op})
+	req := Request{Op: "remote", Remote: &op}
+	d := 15 * time.Minute
+	if isBackupLongOp(req) {
+		d = backupCallLimit
+	}
+	resp, err := c.callFor(req, d)
 	if err != nil || resp.RemoteRes == nil {
 		return sites.RemoteResult{}, err
 	}

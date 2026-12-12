@@ -261,8 +261,7 @@ func (l *Linux) Redirects(domain string, op sites.RedirectOp) (res sites.Redirec
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	suspended := l.isSuspended(ctx, domain)
 	vhost := caddyDir + "/" + domain + ".caddy"

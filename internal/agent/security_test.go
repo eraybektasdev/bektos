@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -18,6 +19,9 @@ type secHost struct {
 	realpath string
 	isLink   bool
 	clam     bool
+	grepErr  error // grep bu hatayı döndürür (çıktı yine de verilir)
+	clamErr  error // clamscan bu hatayı döndürür
+	clamOut  *string
 }
 
 func (s *secHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
@@ -63,12 +67,16 @@ func (s *secHost) Run(ctx context.Context, stdin, name string, args ...string) (
 		}
 		return "", errNo
 	case "grep":
+		if s.grepErr != nil {
+			return "", s.grepErr
+		}
 		for k, v := range s.grep {
 			if strings.Contains(c, k) {
 				return v, nil
 			}
 		}
-		return "", errNo
+		// gerçek grep: eşleşme yok = çıkış 1 (hata değil, tarama eksik sayılmaz)
+		return "", exec.Command("sh", "-c", "exit 1").Run()
 	case "runuser":
 		if s.coreErr {
 			return "", errString("no network")
@@ -79,6 +87,13 @@ func (s *secHost) Run(ctx context.Context, stdin, name string, args ...string) (
 	case "find":
 		return "/srv/sites/ornek.com/public/wp-content/uploads/2024/x.php\n", nil
 	case "clamscan":
+		if s.clamOut != nil || s.clamErr != nil {
+			out := ""
+			if s.clamOut != nil {
+				out = *s.clamOut
+			}
+			return out, s.clamErr
+		}
 		return "/srv/sites/ornek.com/public/wp-content/y.php: Php.Trojan.Agent FOUND\n", nil
 	}
 	return "", nil
@@ -199,7 +214,7 @@ func TestQuarantine(t *testing.T) {
 	if err != nil || len(res.Steps) != 1 {
 		t.Fatalf("%v %+v", err, res)
 	}
-	if !h.has("mv -- /srv/sites/ornek.com/public/wp-content/y.php /var/backups/bektos/ornek.com/quarantine/") || !h.has("install -d -m 0700 -o root -g root /var/backups/bektos") {
+	if !h.has("mv -n -- /srv/sites/ornek.com/public/wp-content/y.php /var/backups/bektos/ornek.com/quarantine/") || !h.has("install -d -m 0700 -o root -g root /var/backups/bektos") {
 		t.Fatalf("%v", h.cmds)
 	}
 }
@@ -207,4 +222,94 @@ func TestQuarantine(t *testing.T) {
 func (s *secHost) Remove(p string) error {
 	delete(s.files, p)
 	return s.fakeHost.Remove(p)
+}
+
+// scanProbeHost looks at the agent locks from inside a (slow) grep: the scan runs for minutes on a large site and must
+// not hold l.mu then, and a second scan must be refused rather than queued.
+type scanProbeHost struct {
+	*secHost
+	l            *Linux
+	probed       bool
+	mainFree     bool
+	secondScanOK error
+}
+
+func (p *scanProbeHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
+	if name == "grep" && !p.probed {
+		p.probed = true
+		if p.l.mu.TryLock() {
+			p.mainFree = true
+			p.l.mu.Unlock()
+		}
+		_, p.secondScanOK = p.l.Security("ornek.com", sites.SecurityOp{Op: "scan"})
+	}
+	return p.secHost.Run(ctx, stdin, name, args...)
+}
+
+func TestScanDoesNotHoldAgentLock(t *testing.T) {
+	l, h := newSec()
+	p := &scanProbeHost{secHost: h, l: l}
+	l.H = p
+	if _, err := l.Security("ornek.com", sites.SecurityOp{Op: "scan"}); err != nil {
+		t.Fatal(err)
+	}
+	if !p.probed {
+		t.Fatal("grep çalışmadı")
+	}
+	if !p.mainFree {
+		t.Fatal("tarama sürerken genel ajan kilidi (l.mu) tutuluyor: tüm ajan işlemleri bekler")
+	}
+	if p.secondScanOK == nil {
+		t.Fatal("tarama sürerken ikinci tarama reddedilmeli")
+	}
+	if _, err := l.Security("ornek.com", sites.SecurityOp{Op: "scan"}); err != nil {
+		t.Fatalf("tarama bitince kilit serbest kalmalı: %v", err)
+	}
+}
+
+// AGEN-SAG-2: clamscan/grep hataları ve zaman aşımı yok sayılıp sonuç "temiz" yazılıyordu.
+func TestMalwareScanFailuresAreNotClean(t *testing.T) {
+	// clamscan çıkış 2 (imza veritabanı yok / G/Ç hatası) ya da öldürüldü (zaman aşımı): temiz değil
+	for name, cerr := range map[string]error{"çıkış 2": realExit(t, 2), "öldürüldü/zaman aşımı": errString("signal: killed")} {
+		l, h := newSec()
+		h.clam, h.clamErr = true, cerr
+		empty := ""
+		h.clamOut = &empty
+		res, err := l.Security("ornek.com", sites.SecurityOp{Op: "scan"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Clam != "error" || !res.Incomplete {
+			t.Errorf("%s: Clam=%q Incomplete=%v (error/true beklenir)", name, res.Clam, res.Incomplete)
+		}
+	}
+	// çıkış 1 = virüs bulundu: hata değil
+	l, h := newSec()
+	h.clam, h.clamErr = true, realExit(t, 1)
+	out := "/srv/sites/ornek.com/public/wp-content/y.php: Php.Trojan.Agent FOUND\n"
+	h.clamOut = &out
+	if res, _ := l.Security("ornek.com", sites.SecurityOp{Op: "scan"}); res.Clam != "found" || res.Incomplete {
+		t.Errorf("çıkış 1: Clam=%q Incomplete=%v", res.Clam, res.Incomplete)
+	}
+	// temiz çıkış 0
+	l, h = newSec()
+	h.clam = true
+	empty := ""
+	h.clamOut = &empty
+	if res, _ := l.Security("ornek.com", sites.SecurityOp{Op: "scan"}); res.Clam != "clean" || res.Incomplete {
+		t.Errorf("temiz: Clam=%q Incomplete=%v", res.Clam, res.Incomplete)
+	}
+	// grep: çıkış 1 (eşleşme yok) normal; çıkış 2 ya da zaman aşımı eksik tarama
+	l, h = newSec()
+	h.grepErr = realExit(t, 1)
+	if res, _ := l.Security("ornek.com", sites.SecurityOp{Op: "scan"}); res.Incomplete {
+		t.Error("grep çıkış 1 (eşleşme yok) eksik tarama sayılmamalı")
+	}
+	for _, ge := range []error{realExit(t, 2), errString("signal: killed")} {
+		l, h = newSec()
+		h.grepErr = ge
+		if res, _ := l.Security("ornek.com", sites.SecurityOp{Op: "scan"}); !res.Incomplete {
+			t.Errorf("grep hatası (%v) eksik tarama sayılmalı", ge)
+		}
+	}
 }

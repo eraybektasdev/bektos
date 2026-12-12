@@ -8,13 +8,14 @@ Her olay için üç kanal ayrı ayrı açılıp kapatılır: **panel zili**, **w
 | Olay | Ne zaman |
 |---|---|
 | `backup_failed` Yedek hatası | Otomatik yedek ya da uzak (S3) yedek yüklemesi başarısız olunca |
-| `site_down` Site erişilemiyor | Aktif bir site, dakikalık yoklamalarda **art arda 2 kez** yanıt vermezse (kritik); düzelince "yeniden çalışıyor" (bilgi) |
+| `site_down` Site erişilemiyor | Aktif bir site, dakikalık yoklamalarda **art arda 2 kez** yanıt vermezse (kritik); düzelince "yeniden çalışıyor" (bilgi). Aynı turda 5'ten fazla site düşerse (Caddy ya da sunucu ağı gibi ortak neden) tek toplu olay üretilir ("N site aynı anda yanıt vermiyor", ilk 10 alan adı listelenir); aynısı toparlanma için de geçerlidir. Eşzamanlı webhook/e-posta gönderimi en çok 6 ile sınırlıdır |
 | `security_scan` Güvenlik taraması | WordPress taraması orta ve üstü bulgu verirse ya da zararlı yazılım taraması şüpheli dosya / değişmiş çekirdek dosyası bulursa |
 | `ssl_expiry` SSL süresi | Sertifikanın bitmesine 14 gün (uyarı) / 7 gün (kritik) kala ve süre dolunca; aynı sertifika için günde en çok bir kez |
 | `disk_full` Disk dolu | Disk %85 (uyarı) ya da %95 (kritik) |
 | `memory_high` Bellek yüksek | Bellek %92 |
 | `login_failed` Başarısız girişler | Aynı IP'den 10 dakikada 5 başarısız giriş ya da geçersiz token denemesi (pencere başına bir kez) |
 | `sftp_quota` SFTP kotası | Kotalı bir ek SFTP hesabı sınırı aşıp yazmaya kapanınca (uyarı; aynı hesap için saatte en çok bir kez); yer açılınca denetim kaydına `sftp.quota.ok` düşer. Bkz. `sftp.md` |
+| `site_link` Site dışına çıkan bağ | Bir sitenin `public/` klasöründe, site dışında ve kullanıcının okuyamadığı bir yere giden sembolik bağ bulunup silinince (uyarı; silinemediyse kritik; site başına saatte en çok bir kez); ayrıca bağ taraması tamamlanamayınca (zaman aşımı, `readlink -m` yok, ajan yanıtsız; uyarı, saatte bir). Bkz. `sftp.md` |
 | `wp_update` WordPress güncellemesi | Zamanlı güncelleme politikası bir sitede başarısız olunca (kritik; site bozulduysa yedekten geri yüklenmiştir, bkz. `wp-toolkit.md`) |
 
 - **Site yoklaması:** `paneld` her dakika, durumu `active` olan her siteye bu sunucudaki Caddy üzerinden (`127.0.0.1:443`, SNI ve `Host` = alan adı; olmazsa `:80`) `GET /` atar. Bağlantı hatası ya da HTTP 5xx = kapalı; 2xx-4xx (yönlendirme ve parola koruması dahil) = açık. Sertifika doğrulanmaz (amaç erişilebilirlik). Askıya alınmış siteler yoklanmaz. Paneli ya da Caddy'yi yeniden başlatınca ilk yoklama 90 sn sonra olur.

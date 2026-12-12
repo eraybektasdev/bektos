@@ -106,9 +106,11 @@ func (s *Server) updateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "rol admin, viewer veya client olmalı")
 		return
 	}
-	if b.Password != nil && (len(*b.Password) < 10 || len(*b.Password) > 200) {
-		writeErr(w, 400, "parola 10-200 karakter olmalı")
-		return
+	if b.Password != nil {
+		if msg := passwordProblem(*b.Password); msg != "" {
+			writeErr(w, 400, msg)
+			return
+		}
 	}
 	s.userMu.Lock()
 	defer s.userMu.Unlock()

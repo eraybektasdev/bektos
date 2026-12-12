@@ -25,8 +25,7 @@ func (l *Linux) Cron(domain string, op sites.CronOp) (res sites.CronResult, err 
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain

@@ -1,9 +1,12 @@
 "use client";
+import { StatCard, EmptyState } from "../../components/ingot/shell/kit";
 import { confirmDialog } from "../dialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DataTable, Modal, Icons as I } from "../../components/ingot/shell/kit";
 import { fanOut } from "./shared";
 import PhpVersions from "./php_install";
+import { PhpSettingsForm, phpFormError } from "../php-settings";
+import { Card, Tabs } from "../../components/ingot/shell/kit";
 
 const FIELDS = [["memory_limit", "Bellek sınırı", "256M"], ["upload_max_filesize", "En büyük yükleme", "64M"], ["post_max_size", "post_max_size", "64M"], ["max_execution_time", "max_execution_time (sn)", "60"], ["max_input_vars", "max_input_vars", "3000"]];
 const NUMERIC = ["max_execution_time", "max_input_vars"];
@@ -23,6 +26,7 @@ export default function PhpAll({ ui, api, sites, me, h }) {
   const canWrite = me.role !== "viewer";
   const wps = sites.filter((s) => s.kind === "wordpress");
   const others = sites.length - wps.length;
+  const [view, setView] = useState("sites");
   const [data, setData] = useState({}); // id -> php yanıtı | { error }
   const [sel, setSel] = useState(() => new Set());
   const [edit, setEdit] = useState(null); // { site, version, form }
@@ -116,7 +120,7 @@ export default function PhpAll({ ui, api, sites, me, h }) {
     { label: "Gelişmiş", icon: I.Hammer, onClick: () => h.php(r.site), hidden: !ok(r.site) },
     { label: "Yeniden dene", icon: I.Refresh, onClick: load, hidden: !r.d?.error },
   ];
-  const stat = (label, v) => <div className="ig-card" style={{ padding: 16, flex: "1 1 120px" }}><div className="ig-muted">{label}</div><div style={{ fontSize: 24, fontWeight: 600 }}>{v}</div></div>;
+  const stat = (label, v) => <StatCard label={label} value={v} />;
   const toolbar = <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
     {canWrite && picked.length > 0 && <>
       <span className="ig-muted">{picked.length} site seçili</span>
@@ -130,14 +134,15 @@ export default function PhpAll({ ui, api, sites, me, h }) {
 
   return <>
     <PageHeader title="PHP yöneticisi" sub="Tüm WordPress sitelerinin PHP sürümü ve sınırları. Değişiklikte yapılandırma denenir; site yanıt vermezse eski haline döner." />
-    <div className="ig-card" style={{ padding: 16, marginBottom: 12 }}>
-      <div className="ig-strong">Kurulu PHP sürümleri</div>
+    <Tabs label="PHP yönetim bölümleri" value={view} onChange={setView} items={[{ id: "sites", label: "Site ayarları", icon: I.Globe }, ...(me.role === "admin" ? [{ id: "runtime", label: "Sunucu sürümleri", icon: I.Server }] : [])]} />
+    {view === "runtime" && <>{me.role === "admin" && <PhpVersions ui={ui} api={api} onChanged={load} />}</>}
+    {view === "sites" && <>
+    <Card title="Kurulu PHP sürümleri" icon={I.Hammer} tone="violet">
       {loading && loaded.length === 0 ? <div className="ig-muted">…</div>
         : versions.length === 0 ? <div className="ig-muted">Sürüm bilgisi yok</div>
         : <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>{versions.map((v) => <Pill key={v} tone={isOld(v, top) ? "warn" : undefined}>{"PHP " + v + ": " + installed[v] + " site"}</Pill>)}</div>}
-      <Note>{me.role === "admin" ? "Yeni sürüm kurmak için aşağıdaki \"PHP sürümü kur / kaldır\" bölümünü kullanın (docs/php.md). " : "Yeni sürüm kurmayı yalnızca yönetici yapabilir. "}Kurulu en yeni sürümden iki minör geride olan siteler sarı rozetle işaretlenir.</Note>
-    </div>
-    {me.role === "admin" && <PhpVersions ui={ui} api={api} onChanged={load} />}
+      <Note>{me.role === "admin" ? "Yeni sürüm kurmak için Sunucu sürümleri sekmesini kullanın. " : "Yeni sürüm kurmayı yalnızca yönetici yapabilir. "}Kurulu en yeni sürümden iki minör geride olan siteler sarı rozetle işaretlenir.</Note>
+    </Card>
     <div style={{ display: "flex", gap: 12, flexWrap: "wrap", marginBottom: 12 }}>
       {stat("WordPress sitesi", wps.length)}
       {stat("Eski sürümde", loading ? "…" : loaded.filter((s) => isOld(data[s.id].version, top)).length)}
@@ -146,15 +151,15 @@ export default function PhpAll({ ui, api, sites, me, h }) {
     {errs > 0 && <div className="bk-banner" data-tone="warn"><span>Bazı sitelerin PHP bilgisi okunamadı</span><button className="ig-ghost" onClick={load}>Yeniden dene</button></div>}
     {progress && <div className="bk-banner" data-tone="info"><span>Uygulanıyor {progress.done + 1} / {progress.total}: {progress.current}</span></div>}
     {wps.length === 0
-      ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>WordPress sitesi yok</p>{me.role === "admin" && <Btn kind="primary" onClick={() => h.goto("newsite")}>Yeni WordPress sitesi</Btn>}</div>
+      ? <div className="ig-card"><EmptyState title="WordPress sitesi yok" description="WordPress sitelerinizi oluşturduktan sonra PHP sürümünü ve kaynak sınırlarını buradan yönetebilirsiniz." icon={I.Hammer} tone="violet" site /></div>
       : <DataTable title="WordPress siteleri" rows={rows} toolbar={toolbar} searchText={(r) => r.site.domain} empty="Eşleşen site yok." columns={columns} actions={actions} />}
     {others > 0 && <Note>PHP kullanmayan {others} site (Next.js, Node.js, statik) tabloda yer almaz.</Note>}
-    {edit && editData && <Modal title={"PHP ayarları: " + edit.site.domain} onClose={() => setEdit(null)} footer={<><Btn onClick={() => setEdit(null)}>Vazgeç</Btn><Btn kind="primary" disabled={busy} onClick={saveEdit}>Uygula</Btn></>}>
+    </>}
+    {edit && editData && <Modal title={"PHP ayarları: " + edit.site.domain} onClose={() => setEdit(null)} footer={<><Btn onClick={() => setEdit(null)}>Vazgeç</Btn><Btn kind="primary" disabled={busy || !!phpFormError(edit.form)} onClick={saveEdit}>Uygula</Btn></>}>
       <div className="bk-stack">
         {msg && <div className="bk-banner" data-tone={msg.tone}><span>{msg.text}</span></div>}
-        <Field label="PHP sürümü"><select className="ig-field" value={edit.version} onChange={(e) => setEdit({ ...edit, version: e.target.value })}>{(editData.installed || []).map((v) => <option key={v} value={v}>PHP {v}{v === editData.version ? " (şu an)" : ""}</option>)}</select></Field>
-        <Note>Boş bırakılan alan PHP varsayılanını kullanır.</Note>
-        {formFields(edit.form, (f) => setEdit({ ...edit, form: f }))}
+        <PhpSettingsForm ui={ui} data={editData} value={{ ...edit.form, version: edit.version }} onChange={({ version, ...form }) => setEdit({ ...edit, version, form })} disabled={busy} />
+        {phpFormError(edit.form) && <div className="bk-banner" data-tone="neg" role="alert">{phpFormError(edit.form)}</div>}
       </div>
     </Modal>}
     {bulk && <Modal title={bulk.kind === "version" ? "Seçililerin PHP sürümünü değiştir" : "Seçililere sınırları uygula"} onClose={() => setBulk(null)}

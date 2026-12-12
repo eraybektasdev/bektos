@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Card, Modal } from "../../components/ingot/shell/kit";
+import { Card, Modal, Icons as I } from "../../components/ingot/shell/kit";
 
 // Uygulama kataloğu (bkz. docs/uygulama-katalogu.md). Veri: GET /catalog; kurulum: POST /catalog/{id}/install.
 // Katalog panelin kodunda sabittir: istemci adres, özet ya da komut göndermez; yalnızca alan adı ve birkaç seçenek.
@@ -59,7 +59,7 @@ export default function AppCatalog({ ui, api, me, h, run, busy }) {
     {data === undefined && <Note>Yükleniyor…</Note>}
     {data === null && <div className="bk-banner" data-tone="warn"><span>Katalog okunamadı.</span><button className="ig-ghost" onClick={load}>Yeniden dene</button></div>}
     {data && !data.host?.known && <Note>Sunucu bilgisi alınamadı (panel ajansız çalışıyor olabilir): uygunluk denetimi kurulum anında yapılır.</Note>}
-    {apps.map((a) => <Card key={a.id} title={a.name + " " + a.version} sub={a.type}
+    <div className="bk-catalog-grid">{apps.map((a) => <Card key={a.id} icon={a.id.includes("nextcloud") ? I.CloudServer : a.id.includes("matomo") ? I.ChartBar : a.site_kind === "static" ? I.Globe : I.Package} tone={a.id.includes("matomo") ? "cyan" : a.site_kind === "static" ? "amber" : "violet"} title={a.name + " " + a.version} sub={a.type}
       action={canInstall ? <Btn kind="primary" disabled={!!busy || blocked(a)} onClick={() => open(a)}>Kur</Btn> : null}>
       <div className="bk-stack">
         <span>{a.description}</span>
@@ -86,7 +86,7 @@ export default function AppCatalog({ ui, api, me, h, run, busy }) {
           {a.installed.map((i) => <div key={i.site_id} className="ig-list-row"><button type="button" className="ig-ghost" onClick={() => h.open({ id: i.site_id })}>{i.domain}</button><Pill>{"sürüm " + i.version}</Pill>{i.status === "suspended" && <Pill>askıda</Pill>}</div>)}
         </div>}
       </div>
-    </Card>)}
+    </Card>)}</div>
 
     {form && <Modal title={form.app.name + " kur"} onClose={() => !busy && setForm(null)} footer={<><Btn onClick={() => setForm(null)} disabled={!!busy}>Vazgeç</Btn><Btn kind="primary" disabled={!!busy || !form.domain.trim()} onClick={install}>Kur</Btn></>}>
       <div className="bk-stack">

@@ -16,22 +16,27 @@ import (
 // fakeHost.stdins; accounts are tracked by reading the CREATE USER / DROP USER statements it receives.
 type dbtHost struct {
 	*fakeHost
-	domain     string
-	tables     string // rows for the table listing
-	maintOut   string // rows answered to CHECK/ANALYZE/OPTIMIZE/REPAIR
-	userRows   string
-	schemaRows string
-	globalRows string
-	accts      []string // "user\thost" of non-local accounts
-	listen     string   // `ss` output
-	linked     bool     // test -L succeeds
-	noFile     bool     // the staged dump does not exist
-	restartErr error
-	failMysql  string // a mysql statement containing this fails
-	failBash   bool
-	optionsN   string
-	sleeps     int
-	extraDBs   []string
+	domain         string
+	tables         string // rows for the table listing
+	maintOut       string // rows answered to CHECK/ANALYZE/OPTIMIZE/REPAIR
+	userRows       string
+	schemaRows     string
+	globalRows     string
+	accts          []string // "user\thost" of non-local accounts
+	listen         string   // `ss` output
+	linked         bool     // test -L succeeds
+	noFile         bool     // the staged dump does not exist
+	restartErr     error
+	failMysql      string // a mysql statement containing this fails
+	failBash       bool
+	failBashN      int  // the first N bash runs (dump loads) fail
+	bashOK         int  // the first N bash runs succeed before failBashN / failBash apply
+	emptyAfterDrop bool // a DROP TABLE leaves the table list empty
+	optionsN       string
+	sleeps         int
+	extraDBs       []string
+	onBash         func() // called (once) when a dump load starts; the load then fails
+	ctxAware       bool   // like OSHost: a command whose context is already cancelled does not run and returns ctx.Err()
 }
 
 func newDBT(domain string) (*Linux, *dbtHost) {
@@ -42,6 +47,9 @@ func newDBT(domain string) (*Linux, *dbtHost) {
 var acctRe = regexp.MustCompile(`(CREATE|DROP) USER (?:IF EXISTS )?'([^']+)'@'([^']+)'`)
 
 func (h *dbtHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
+	if h.ctxAware && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	out, err := h.fakeHost.Run(ctx, stdin, name, args...)
 	if err != nil {
 		return out, err
@@ -67,12 +75,28 @@ func (h *dbtHost) Run(ctx context.Context, stdin, name string, args ...string) (
 		if strings.Contains(strings.Join(args, " "), "dbdump") {
 			return "/var/tmp/bektos-dbdump.Ab12Cd", nil
 		}
-		return "/var/tmp/bektos-dbimp.Ab12Cd", nil
+		if strings.Contains(strings.Join(args, " "), "dbimp") {
+			return "/var/tmp/bektos-dbimp.Ab12Cd", nil
+		}
 	case "stat":
 		return "2048", nil
 	case "ss":
 		return h.listen, nil
 	case "bash":
+		if h.onBash != nil {
+			f := h.onBash
+			h.onBash = nil
+			f()
+			return "", errors.New("signal: killed")
+		}
+		if h.bashOK > 0 {
+			h.bashOK--
+			return "", nil
+		}
+		if h.failBashN > 0 {
+			h.failBashN--
+			return "", errors.New("bash: mysql: ERROR 1064 (42000) at line 3: syntax error")
+		}
 		if h.failBash {
 			return "", errors.New("bash: mysql: ERROR 1146 (42S02) at line 3: Table 'x' doesn't exist")
 		}
@@ -98,6 +122,9 @@ func (h *dbtHost) Run(ctx context.Context, stdin, name string, args ...string) (
 			return "wp_", nil
 		}
 	case "mysql":
+		if h.emptyAfterDrop && strings.Contains(stdin, "DROP TABLE IF EXISTS") {
+			h.tables = ""
+		}
 		if h.failMysql != "" && strings.Contains(stdin, h.failMysql) {
 			return "", errors.New("ERROR 1064 (42000) near 'x'")
 		}
@@ -344,23 +371,29 @@ func TestDBToolsImportRunsAsTemporaryUser(t *testing.T) {
 		}
 		return -1
 	}
-	iBackup, iMove, iWipe, iCreate, iRun, iDrop := idx("tar --acls"), idx("mv -- "+importDir+"/"+staged), idx("DROP TABLE IF EXISTS `"+id+"`.`wp_posts`, `"+id+"`.`wp_options`"), idx("CREATE USER 'bkimp_"), idx("bash -c"), idx("DROP USER IF EXISTS 'bkimp_")
-	if iBackup < 0 || iMove < 0 || iWipe < 0 || iCreate < 0 || iRun < 0 || iDrop < 0 || !(iBackup < iMove && iMove < iWipe && iWipe < iCreate && iCreate < iRun && iRun < iDrop) {
-		t.Fatalf("sıra yanlış: yedek=%d taşı=%d sil=%d kullanıcı=%d çalıştır=%d kaldır=%d\n%s", iBackup, iMove, iWipe, iCreate, iRun, iDrop, joined)
+	iBackup, iMove, iWipe := idx("tar --acls"), idx("mv -- "+importDir+"/"+staged), idx("DROP TABLE IF EXISTS `"+id+"`.`wp_posts`, `"+id+"`.`wp_options`")
+	// wipe=true: the dump is tried in a scratch database first (user, load, drop user, drop database), then the tables go,
+	// then the real load runs with its own throw-away user
+	iTrialUser, iTrialRun, iTrialDrop := idx("CREATE USER 'bkimp_"), idx("bash -c"), idx("DROP USER IF EXISTS 'bkimp_")
+	iRun, iDrop := lastIdxOf(h, "bash -c"), lastIdxOf(h, "DROP USER IF EXISTS 'bkimp_")
+	iCreate := lastIdxOf(h, "CREATE USER 'bkimp_")
+	if iBackup < 0 || iMove < 0 || iWipe < 0 || iCreate < 0 || iRun < 0 || iDrop < 0 || iTrialUser < 0 || !(iBackup < iMove && iMove < iTrialUser && iTrialUser < iTrialRun && iTrialRun < iTrialDrop && iTrialDrop < iWipe && iWipe < iCreate && iCreate < iRun && iRun < iDrop) {
+		t.Fatalf("sıra yanlış: yedek=%d taşı=%d deneme=%d/%d/%d sil=%d kullanıcı=%d çalıştır=%d kaldır=%d\n%s", iBackup, iMove, iTrialUser, iTrialRun, iTrialDrop, iWipe, iCreate, iRun, iDrop, joined)
 	}
 	if !strings.Contains(h.allSQL(), "GRANT ALL PRIVILEGES ON `"+id+"`.* TO 'bkimp_") || strings.Contains(h.allSQL(), "ON *.*") {
 		t.Fatalf("geçici kullanıcı yalnız hedef veritabanına yetkili olmalı: %s", h.allSQL())
 	}
 	run := h.fakeHost.cmds[iRun]
-	if !strings.Contains(run, "--defaults-extra-file=") || !strings.Contains(run, "gzip -dc") || !strings.HasSuffix(run, " "+id+" gz") || !strings.Contains(run, "/var/tmp/bektos-dbimp.Ab12Cd/dump.sql.gz") {
+	if !strings.Contains(run, "--defaults-extra-file=") || !strings.Contains(run, "gzip -dc") || !strings.HasSuffix(run, " "+id+" gz "+id) || !strings.Contains(run, "/var/tmp/bektos-dbimp.Ab12Cd/dump.sql.gz") {
 		t.Fatalf("çalıştırma: %s", run)
 	}
-	if strings.Contains(run, "-u root") || strings.Contains(run, "mysql -N") {
+	if strings.Contains(run, "-u root") || strings.Contains(run, "mysql -N") || !strings.Contains(run, "runuser -u \"$5\" -- mysql") {
 		t.Fatal("döküm root ile çalışmamalı")
 	}
-	cnf := h.fakeHost.files["/var/tmp/bektos-dbimp.Ab12Cd/client.cnf"]
-	pw := regexp.MustCompile(`password=(\S+)`).FindStringSubmatch(cnf)
-	if pw == nil || h.fakeHost.modes["/var/tmp/bektos-dbimp.Ab12Cd/client.cnf"] != 0o600 {
+	cnfPath := sqlTmpPrefix + "Ab12Cd/client.cnf"
+	cnf := h.fakeHost.files[cnfPath]
+	pw := regexp.MustCompile(`password="(\S+)"`).FindStringSubmatch(cnf)
+	if pw == nil || h.fakeHost.modes[cnfPath] != 0o400 || !h.fakeHost.has("chown -h "+id+":"+id+" "+cnfPath) {
 		t.Fatalf("kimlik dosyası: %q", cnf)
 	}
 	for _, c := range h.fakeHost.cmds {
@@ -695,5 +728,245 @@ func TestConnectionLimitCoversRemoteAccounts(t *testing.T) {
 	}
 	if strings.Contains(h.allSQL(), "'"+ident("diger.com")+"'@'192.0.2.5'") {
 		t.Fatal("başka sitenin hesabına dokunulmamalı")
+	}
+}
+
+// wipe=true used to drop every table before the dump had been looked at; a failing load left the site empty.
+func wipeImport(t *testing.T, h *dbtHost, l *Linux) (sites.DBToolResult, error) {
+	t.Helper()
+	h.tables = "wp_posts\tInnoDB\t1\t1\t1\t0\tx\nwp_options\tInnoDB\t1\t1\t1\t0\tx"
+	return dbtOp(l, sites.DBToolOp{Op: "import", File: "sql-7-d.sql.gz", Wipe: true})
+}
+
+func lastIdxOf(h *dbtHost, sub string) int {
+	n := -1
+	for i := range h.fakeHost.cmds {
+		if strings.Contains(h.fakeHost.cmds[i]+" "+h.fakeHost.stdins[i], sub) {
+			n = i
+		}
+	}
+	return n
+}
+
+func firstIdx(h *dbtHost, sub string) int {
+	for i := range h.fakeHost.cmds {
+		if strings.Contains(h.fakeHost.cmds[i]+" "+h.fakeHost.stdins[i], sub) {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestDBToolsImportWipeRejectsCorruptDumpBeforeDrop(t *testing.T) {
+	l, h := newDBT(dbtDom)
+	h.fakeHost.failOn = "gzip -t"
+	_, err := wipeImport(t, h, l)
+	if err == nil || !strings.Contains(err.Error(), "hiçbir şey değiştirilmedi") {
+		t.Fatalf("%v", err)
+	}
+	if strings.Contains(h.allSQL(), "DROP TABLE") || h.fakeHost.has("bash -c") || h.fakeHost.has("before.sql") {
+		t.Fatalf("bozuk döküm için tablo silinmemeli: %v", h.fakeHost.cmds)
+	}
+	// an empty plain dump is refused too
+	l, h = newDBT(dbtDom)
+	h.fakeHost.failOn = "test -s"
+	h.tables = "wp_posts\tInnoDB\t1\t1\t1\t0\tx"
+	if _, err := dbtOp(l, sites.DBToolOp{Op: "import", File: "sql-7-d.sql", Wipe: true}); err == nil || strings.Contains(h.allSQL(), "DROP TABLE") {
+		t.Fatalf("boş döküm: %v", err)
+	}
+}
+
+func TestDBToolsImportWipeRestoresWhenLoadFails(t *testing.T) {
+	l, h := newDBT(dbtDom)
+	h.bashOK, h.failBashN = 1, 1 // the trial load works, the real dump load fails, the restore of the old dump works
+	_, err := wipeImport(t, h, l)
+	if err == nil || !strings.Contains(err.Error(), "döküm yüklenemedi") || !strings.Contains(err.Error(), "içe aktarmadan önceki haline döndürüldü") {
+		t.Fatalf("%v", err)
+	}
+	dumpAt, dropAt := firstIdx(h, "--result-file=/var/tmp/bektos-dbimp.Ab12Cd/before.sql"), firstIdx(h, "DROP TABLE IF EXISTS")
+	if dumpAt < 0 || dropAt < 0 || dumpAt > dropAt {
+		t.Fatalf("silmeden önce mevcut durum dökülmeli: döküm=%d silme=%d", dumpAt, dropAt)
+	}
+	loads := 0
+	last := ""
+	for _, c := range h.fakeHost.cmds {
+		if strings.HasPrefix(c, "bash -c") {
+			loads++
+			last = c
+		}
+	}
+	if loads != 3 || !strings.Contains(last, "/var/tmp/bektos-dbimp.Ab12Cd/before.sql") || !strings.HasSuffix(last, " plain "+ident(dbtDom)) {
+		t.Fatalf("eski döküm geri yüklenmeli (yükleme=%d): %s", loads, last)
+	}
+}
+
+func TestDBToolsImportWipeReportsFailedRestore(t *testing.T) {
+	l, h := newDBT(dbtDom)
+	h.bashOK, h.failBash = 1, true // the trial load works; the real load and the restore both fail
+	_, err := wipeImport(t, h, l)
+	if err == nil || !strings.Contains(err.Error(), "döndürülemedi") || !strings.Contains(err.Error(), "güvenlik yedeği") {
+		t.Fatalf("geri yükleme başarısızsa açıkça söylenmeli: %v", err)
+	}
+}
+
+func TestDBToolsImportWipeNoSnapshotNoDrop(t *testing.T) {
+	l, h := newDBT(dbtDom)
+	h.fakeHost.failOn = "before.sql"
+	_, err := wipeImport(t, h, l)
+	loads := 0
+	for _, c := range h.fakeHost.cmds {
+		if strings.HasPrefix(c, "bash -c") {
+			loads++
+		}
+	}
+	if err == nil || strings.Contains(h.allSQL(), "DROP TABLE") || loads != 1 { // only the trial ran
+		t.Fatalf("döküm alınamazsa tablo silinmemeli: %v (yükleme=%d)", err, loads)
+	}
+}
+
+func TestDBToolsImportWipeLoadWithoutTablesRestores(t *testing.T) {
+	l, h := newDBT(dbtDom)
+	h.emptyAfterDrop = true // the "successful" load created nothing
+	_, err := wipeImport(t, h, l)
+	if err == nil || !strings.Contains(err.Error(), "hiç tablo oluşturmadı") || !strings.Contains(err.Error(), "döndürüldü") {
+		t.Fatalf("%v", err)
+	}
+	if !h.fakeHost.has("before.sql") {
+		t.Fatal("eski döküm yeniden yüklenmeli")
+	}
+}
+
+var trialDBRe = regexp.MustCompile("bektos_chk_[0-9a-f]{12}")
+
+func countBash(h *dbtHost) (n int) {
+	for _, c := range h.fakeHost.cmds {
+		if strings.HasPrefix(c, "bash -c") {
+			n++
+		}
+	}
+	return n
+}
+
+// A dump that is readable (gzip ok, not empty) can still stop with a syntax error half way. With wipe=true the tables were
+// already gone by then; now the dump has to load completely into a scratch database before the first table is dropped.
+func TestDBToolsImportWipeTrialLoadFailureChangesNothing(t *testing.T) {
+	l, h := newDBT(dbtDom)
+	id := ident(dbtDom)
+	h.failBashN = 1 // the first load, the trial, stops on a syntax error
+	_, err := wipeImport(t, h, l)
+	if err == nil || !strings.Contains(err.Error(), "deneme yüklemesinde başarısız") || !strings.Contains(err.Error(), "hiçbir şey değiştirilmedi") {
+		t.Fatalf("%v", err)
+	}
+	if strings.Contains(h.allSQL(), "DROP TABLE") || h.fakeHost.has("before.sql") || countBash(h) != 1 {
+		t.Fatalf("deneme başarısızsa tenant veritabanına dokunulmamalı: %v", h.fakeHost.cmds)
+	}
+	name := trialDBRe.FindString(h.allSQL())
+	if name == "" || !strings.Contains(h.allSQL(), "CREATE DATABASE `"+name+"`") || !strings.Contains(h.allSQL(), "DROP DATABASE IF EXISTS `"+name+"`") {
+		t.Fatalf("deneme veritabanı oluşturulup silinmeli: %s", h.allSQL())
+	}
+	// the throw-away login only has rights on the scratch database; the tenant's database is not named by any grant
+	if !strings.Contains(h.allSQL(), "GRANT ALL PRIVILEGES ON `"+name+"`.* TO 'bkimp_") || strings.Contains(h.allSQL(), "ON `"+id+"`.*") {
+		t.Fatalf("yetki yalnız deneme veritabanında olmalı: %s", h.allSQL())
+	}
+	run := ""
+	for _, c := range h.fakeHost.cmds {
+		if strings.HasPrefix(c, "bash -c") {
+			run = c
+		}
+	}
+	if strings.Contains(run, " --force") || !strings.Contains(run, " "+name+" gz "+id) {
+		t.Fatalf("deneme --force olmadan, deneme veritabanına yüklemeli: %s", run)
+	}
+	if !strings.Contains(h.allSQL(), "DROP USER IF EXISTS 'bkimp_") {
+		t.Fatal("geçici kullanıcı silinmeli")
+	}
+}
+
+func TestDBToolsImportWipeTrialDatabaseDroppedAfterSuccessToo(t *testing.T) {
+	l, h := newDBT(dbtDom)
+	res, err := wipeImport(t, h, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := trialDBRe.FindString(h.allSQL())
+	create, drop, wipe := firstIdx(h, "CREATE DATABASE `"+name+"`"), firstIdx(h, "DROP DATABASE IF EXISTS `"+name+"`"), firstIdx(h, "DROP TABLE IF EXISTS")
+	if name == "" || !(create >= 0 && create < drop && drop < wipe) {
+		t.Fatalf("deneme veritabanı silmeden önce kaldırılmalı: oluştur=%d kaldır=%d sil=%d", create, drop, wipe)
+	}
+	if countBash(h) != 2 {
+		t.Fatalf("deneme + gerçek yükleme beklenir: %d", countBash(h))
+	}
+	if !strings.Contains(strings.Join(res.Steps, "|"), "deneme") {
+		t.Fatalf("adımlar: %v", res.Steps)
+	}
+}
+
+func TestDBToolsImportWipeTrialDatabaseCleanupFailureWarns(t *testing.T) {
+	l, h := newDBT(dbtDom)
+	h.failMysql = "DROP DATABASE IF EXISTS"
+	res, err := wipeImport(t, h, l)
+	if err != nil {
+		t.Fatalf("temizlik hatası içe aktarmayı durdurmamalı: %v", err)
+	}
+	if !strings.Contains(strings.Join(res.Steps, "|"), "UYARI: deneme veritabanı silinemedi") {
+		t.Fatalf("uyarı adımı: %v", res.Steps)
+	}
+}
+
+func TestDBToolsImportWithoutWipeHasNoTrial(t *testing.T) {
+	l, h := newDBT(dbtDom)
+	if _, err := dbtOp(l, sites.DBToolOp{Op: "import", File: "sql-7-d.sql.gz"}); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(h.allSQL(), "bektos_chk_") || countBash(h) != 1 {
+		t.Fatalf("wipe olmadan deneme yapılmamalı: %v", h.fakeHost.cmds)
+	}
+}
+
+// The trial database is dropped on a context that outlives the one of an import that timed out or was cancelled.
+// The host behaves like OSHost: nothing runs on a cancelled context. (With a host that ignores its context this test
+// could not tell the cleanup on the import's context from the cleanup on a surviving one.)
+func TestDBToolsTrialLoadCleansUpOnCancelledContext(t *testing.T) {
+	l, h := newDBT(dbtDom)
+	h.ctxAware = true
+	ctx, cancel := context.WithCancel(context.Background())
+	// the import is cancelled while the scratch database's dump is loading
+	h.onBash = cancel
+	var steps []string
+	err := l.trialLoad(ctx, ident(dbtDom), ident(dbtDom), "/var/tmp/x/dump.sql", false, func(m string) { steps = append(steps, m) })
+	if err == nil {
+		t.Fatal("iptal edilen yükleme başarısız olmalı")
+	}
+	name := trialDBRe.FindString(h.allSQL())
+	if name == "" || !strings.Contains(h.allSQL(), "CREATE DATABASE `"+name+"`") {
+		t.Fatalf("deneme veritabanı oluşturulmamış: %s", h.allSQL())
+	}
+	if !strings.Contains(h.allSQL(), "DROP DATABASE IF EXISTS `"+name+"`") {
+		t.Fatalf("iptal edilmiş bağlamda da silinmeli: %s", h.allSQL())
+	}
+	if len(steps) != 0 {
+		t.Fatalf("silme başarılı, uyarı olmamalı: %v", steps)
+	}
+}
+
+// The trial load is told the tenant's database name (so its USE / CREATE DATABASE statements can be pointed at the
+// scratch database); the real load is not.
+func TestDBToolsImportWipeTrialLoadGetsTenantNameRealLoadDoesNot(t *testing.T) {
+	l, h := newDBT(dbtDom)
+	id := ident(dbtDom)
+	if _, err := wipeImport(t, h, l); err != nil {
+		t.Fatal(err)
+	}
+	var loads []string
+	for _, c := range h.fakeHost.cmds {
+		if strings.HasPrefix(c, "bash -c") {
+			loads = append(loads, c)
+		}
+	}
+	if len(loads) != 2 {
+		t.Fatalf("deneme + gerçek yükleme beklenir: %v", loads)
+	}
+	if !strings.HasSuffix(loads[0], " "+id+" "+id) || strings.HasSuffix(loads[1], " "+id+" "+id) || !strings.HasSuffix(loads[1], " "+id) {
+		t.Fatalf("deneme kiracı veritabanı adını almalı, gerçek yükleme almamalı:\n%s\n%s", loads[0], loads[1])
 	}
 }

@@ -769,3 +769,49 @@ func TestWatchIntervalEnv(t *testing.T) {
 		}
 	}
 }
+
+// Caddy (or the server's network) failing takes every probe down at once: 30 sites must give ONE crit event and one
+// webhook post, not 30; the recovery is one event as well. A few sites stay separate events.
+func TestWatchSiteFloodIsOneEvent(t *testing.T) {
+	f := newNfx(t, nil)
+	f.webhook()
+	for i := 0; i < 30; i++ {
+		f.st.CreateSite(fmt.Sprintf("s%02d.example.com", i), "wordpress", "active", 0, "", "")
+	}
+	var down atomic.Bool
+	down.Store(true)
+	f.srv.watch.probe = func(ctx context.Context, d string) error {
+		if down.Load() {
+			return fmt.Errorf("bağlantı reddedildi")
+		}
+		return nil
+	}
+	now := time.Now()
+	f.srv.watchSites(now)
+	f.srv.watchSites(now.Add(time.Minute))
+	f.srv.notifyWG.Wait()
+	l := f.list(f.ck, "")
+	if l.Total != 1 || l.Items[0].Level != "crit" || !strings.Contains(l.Items[0].Title, "30 site") || !strings.Contains(l.Items[0].Body, "s00.example.com") {
+		t.Fatalf("30 site için tek toplu olay beklenir: total=%d %+v", l.Total, l.Items)
+	}
+	if f.hits.Load() != 1 {
+		t.Fatalf("webhook 1 kez gönderilmeli: %d", f.hits.Load())
+	}
+	down.Store(false)
+	f.srv.watchSites(now.Add(2 * time.Minute))
+	f.srv.notifyWG.Wait()
+	if l = f.list(f.ck, ""); l.Total != 2 || l.Items[0].Level != "info" || !strings.Contains(l.Items[0].Title, "30 site") {
+		t.Fatalf("toparlanma da tek olay olmalı: %d %+v", l.Total, l.Items)
+	}
+}
+
+func TestCollapseSiteEventsKeepsSmallRounds(t *testing.T) {
+	var ev []Event
+	for i := 0; i < siteFloodMax; i++ {
+		ev = append(ev, Event{Kind: "site_down", Level: "crit", Site: fmt.Sprintf("d%d.com", i), Title: "x"})
+	}
+	ev = append(ev, Event{Kind: "disk_full", Level: "warn", Title: "y"})
+	if got := collapseSiteEvents(ev); len(got) != len(ev) {
+		t.Fatalf("eşik altında olaylar ayrı kalmalı: %d", len(got))
+	}
+}

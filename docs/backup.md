@@ -59,7 +59,22 @@ Panel → Yedek yöneticisi (ya da site Yedekler çekmecesi) → **İndir**, ya 
 - Akış kesilir ya da kısa kalırsa bağlantı koparılır; eksik arşiv tamammış gibi sunulmaz.
 - **Geri yükleme:** mevcut siteyi değiştirir, bu yüzden alan adını yazarak onaylatır. Önce mevcut durumun **güvenlik yedeği** alınır (alınamazsa geri yükleme hiç başlamaz), sonra arşiv açılır, veritabanı ve dosyalar değiştirilir; uygulamalar durdurulup yeniden başlatılır. Arşiv site türüyle uyuşmuyorsa hiçbir şeye dokunulmaz.
 
+## Arka plan işi (iş kimliği ve durum sorgusu)
+Yedek alma, geri yükleme, tekil geri yükleme ve uzak kopya yükleme ajanda **arka plan işi** olarak çalışır (kötü amaçlı yazılım taramasıyla aynı kalıp: [malware.md](malware.md)). Eskiden panel bağlantısı koptuğunda (tarayıcı kapandı, proxy kesti, panel yeniden başladı) ajan işi bitiriyor ama kimse sonucu göremiyor, arayüz "başarısız" gösterebiliyordu.
+
+- `POST /api/v1/sites/{id}/backups`, `.../backups/{ad}/restore`, `.../backups/{ad}/restore-path`: işi başlatır. İş ~20 sn içinde biterse eskisi gibi **200 ve sonuçla** döner (küçük siteler değişmez); bitmezse **202** ve `{"job":{"id","state":"running","step",...}}`. Aynı işlem (aynı site, tür, kapsam/ad/yol) yeniden istenirse çalışan işe bağlanır, ikinci iş başlamaz; sitede başka tür bir iş sürerken istek açık nedenle reddedilir.
+- `GET /api/v1/sites/{id}/backups/job[?id=<iş kimliği>]`: son işin durumu. `state`: `running` (+ `step`: "sırada (ajan başka bir işlemi bitiriyor)", "yedek alınıyor", "geri yükleniyor"...), `done` (sonuç alanları da gövdede: `name/size/remote/remote_error` ya da `steps`), `failed` (`error`), `none` (ajan bu kimliği tanımıyor: bir günden eski, yerine yenisi geldi ya da kayıt yok). Salt okunur token okuyabilir.
+- Arayüz 202'de "Yedek alınıyor… (adım)" göstererek 3 sn'de bir yoklar; sayfayı kapatsanız da iş sunucuda sürer.
+- İşin bitişindeki panel adımları (denetim kaydı `backup.create` / `backup.restore` / `.failed` ve uzak kopyanın yüklenmesi) isteğin değil, **site başına tek izleyici gorutininindir**; istek kopsa da çalışır ve denetim kaydı isteği yapan kullanıcı adıyla yazılır. Uzak kopya da ayrı bir ajan işidir (kendi yuvası: yedek/geri yükleme ile birbirini beklemez).
+- **Durum nerede tutulur:** ajan belleğinde ve site başına küçük bir dosyada (`/var/lib/bektos/backup-jobs/<alan>.main.json`, uzak kopya için `.upload.json`, 0600 root). Ajan yeniden başlarsa süren iş `failed` görünür: "ajan yeniden başladı; işlem yarıda kaldı ve sonucu bilinmiyor" (iş gerçekte tamamlanmış ya da yarım kalmış olabilir; yedek listesini ve siteyi elle kontrol edin). Biten iş 24 saat / 100 kayıt tutulur.
+- **Sınır:** panel yeniden başlarsa izleyici kaybolur: iş ajanda biter ve `GET` ile okunur, ama o işin denetim kaydı ve uzak kopyası panelce YAZILMAZ/YÜKLENMEZ (yedek yerelde durur; bir sonraki zamanlı yedek yeniden dener). Zamanlayıcı (otomatik yedek) iş kalıbını kullanmaz, eşzamanlı çağrı yapar (zaten panel gorutinidir; ajan bağlantısı en çok 3 saat 10 dk).
+- Panel ve ajan birlikte güncellenmelidir: eski bir ajan `job_start` op'unu tanımaz (panel ajan istemcisi iş desteğini bildirir ve eski ajanla eşzamanlı yola düşmez; hata görünür).
+
+## Ajan kilidi kapsamı (geri yükleme)
+Ajan, site değiştiren işlemleri alan adı başına bir kilitle ve paylaşılan kaynaklar için genel kilitle (`l.mu`) yürütür (düzen: [wp-toolkit.md](wp-toolkit.md) "Ajan kilitleri"); yedek alma ve geri yükleme site kilidinin yanında genel kilidi de alır, yani bu işlemler sürerken başka sitelerin genel-kilitli işlemleri hâlâ bekler. Geri yükleme için kapsam **daraltıldı**: yalnızca arşivi *okuyan* yavaş adımlar kilitten önce yapılır (uzakta kalan kopyanın indirilmesi/şifre çözme, üye listesi, site türüne uygunluk, bağ denetimi); kilit yalnız canlı siteye dokunan kısmı kapsar (güvenlik yedeği, aşama dizinine açma, veritabanı yükleme, dosya değişimi). Böylece çok GB'lık bir uzak yedeğin indirilmesi diğer sitelerin işlemlerini bekletmez; arşiv hatalıysa güvenlik yedeği hiç alınmaz. Tekil geri yüklemede de uzak kopyanın indirilmesi kilit dışındadır. **Hâlâ kilit altında:** yedek alma (tar/mysqldump), güvenlik yedeği, arşivi açma, veritabanı yükleme ve dosya değişimi: çok büyük bir sitenin yedeği/geri yüklemesi sürerken diğer sitelerin kurulum/silme/güncelleme gibi işlemleri sıra bekler.
+
 ## Sınırlar (dürüst liste)
+- **Çok büyük yedeklerde dosya listesi:** geri yükleme, klon, taşıma ve gezgin yedeğin üye listesini akışla ve eksiksiz okur (eskiden `Run` çıktısı 1 MiB'ta kırpılır, büyük arşivde `db.sql`/`wp-config.php` kaybolup iyi yedek "uyumlu değil" sayılabilirdi). Liste 64 MiB'ı (yaklaşık yarım milyon dosya) aşarsa işlem AÇIK HATAYLA durur ("arşivdeki dosya listesi çok büyük"), asla kırpılmış listeyle devam edilmez. Bağ denetimi bundan bağımsız, sınırsızdır (bkz. [import.md](import.md)).
 - **Yedekler aynı diskte.** Sunucu diski giderse yedekler de gider. Sunucu dışına kopya için aşağıdaki "Uzak yedek"i (S3) kullanın.
 - **Geri yükleme aynı siteye yapılır;** farklı bir alan adına kopya için *Klonla* (yedekten) kullanılır.
 - **Zamanlama dakika çözünürlüğündedir ve UTC'dir;** yerel saat dilimi yoktur. Aynı anda çok sayıda site aynı dakikaya zamanlanırsa yedekler sırayla alınır (ilk yedekler bitene kadar sonrakiler bekler).
@@ -68,6 +83,9 @@ Panel → Yedek yöneticisi (ya da site Yedekler çekmecesi) → **İndir**, ya 
 - **WordPress döküm sırasında dosyalar ile veritabanı tam aynı anda alınmaz** (önce veritabanı, sonra dosyalar). Çok yoğun yazılan sitelerde küçük tutarsızlık olabilir.
 - Node uygulamasının kendi dışındaki veriler (harici veritabanı vb.) yedeğe girmez.
 - Büyük sitelerde yedek sırasında diskte arşiv boyutu kadar boş yer gerekir; disk doluluğu henüz denetlenmez.
+- **Süre sınırı:** yedek, geri yükleme ve tekil geri yükleme komutları en çok 3 saat sürebilir (önceden 10 dakikada kesiliyordu). Bu 3 saatlik süre işlem **ajan kilidini aldıktan sonra** başlar: başka bir işlemin arkasında bekleyen yedek, bekleme süresini kendi süresinden yemez (eskiden saat kilitten önce başlıyordu). Uzak kopya yüklemesinin sabit tavanı YOKTUR: yalnız **hareketsizlik** kesilir (10 dakika boyunca arşivden hiç veri okunmaz/yüklenmezse iptal; 50 GB'lık bir arşiv yavaş hatta saatlerce sürebilir, ilerledikçe devam eder). Yerel arşivleme ve geri yüklemede de ilerleme izlenmez, bu yüzden 3 saatlik komut tavanı oradadır; bundan uzun süren tek bir `tar`/`mysqldump` kesilir ve hata görünür.
+- **Canlı dosya değişirse:** yedek sırasında bir dosya (günlük, önbellek, yükleme) değişirse GNU tar çıkış kodu 1 verir; arşiv geçerli sayılır ve yedek başarılı olur (kod 2 ve üstü hata). Veritabanı `--single-transaction` ile tutarlı alınır.
+- **Uygulama (Node) geri yükleme:** arşivde `releases`, `.env` ve `current` üçü de yoksa hiçbir şeye dokunulmaz. Geri yüklerken mevcut dosyalar önce kenara alınır, yenileri yerleşince silinir; herhangi bir adım hata verirse eskileri geri konur ve servis yeniden başlatılır (geri konamazsa eski dosyaların yeri hata iletisinde yazar).
 
 ## WordPress güncelleme güvenlik ağı
 Panel → site → *Güncelle* (ya da `POST /api/v1/sites/{id}/update`, MCP `update_wordpress`): çekirdek, eklenti ve temaları günceller.
@@ -88,6 +106,8 @@ S3 uyumlu bir depo (Amazon S3, Cloudflare R2, Backblaze B2, Hetzner Object Stora
 
 Ayarlar kaydedilmeden önce depoya deneme dosyası yazılıp okunur; çalışmayan ayar kaydedilmez.
 
+**Kaydederken boş bırakılan alanlar "değiştirme" demektir:** gizli anahtar ve şifreleme parolası panele geri okunamadığından form onları boş getirir; boş bırakmak mevcut değeri korur (örneğin yalnızca saklama sayısını değiştirmek şifrelemeyi kapatmaz). Şifrelemeyi kapatmak için ayrı **Şifrelemeyi kapat** kutusu (API: `clear_passphrase: true`) ve onay gerekir; kapatınca yeni yedekler şifresiz yüklenir, uzaktaki mevcut `.enc` kopyalar parola olmadan açılamaz.
+
 **Şifreleme.** Parola girerseniz dosya yüklenmeden önce AES-256-GCM ile şifrelenir (anahtar scrypt ile
 parolanızdan türetilir; 64 KiB parçalar, kesilme/yer değiştirme/değiştirme algılanır). Uzak depo sağlayıcısı
 site dosyalarınızı ve veritabanı parolalarınızı göremez. **Parolayı kaybederseniz uzak yedekler açılamaz;
@@ -102,7 +122,7 @@ ile yapılamaz: ele geçirilmiş bir token yedeklerin akacağı yeri değiştire
 **Sınırlar (dürüstçe).**
 - WordPress yedeği ek veritabanlarını da içerir (`extra-<ad>.sql`); geri yüklemede silinmiş ek veritabanı yeniden oluşturulmaz, atlanır.
 - Yalnızca S3 uyumlu depo; SFTP/Google Drive yok.
-- Tek PUT ile yükleme (en çok ~5 GB arşiv); şifreleme için geçici olarak arşiv boyutunda ek disk gerekir.
+- 64 MiB'ı aşan arşivler S3 çok parçalı yükleme (multipart) ile gider (64 MiB parçalar, başarısız parça 3 kez denenir, hata olursa yarım yükleme iptal edilir); küçükler tek PUT'tur. Şifreleme için geçici olarak arşiv boyutunda ek disk gerekir. Bağlantı, **her iki yönde** 5 dakika boyunca hiç bayt akmazsa kesilir (takılı depo işlemi sonsuza dek bekletmez); bir yönde ilerleme (örneğin yavaş bir yükleme) diğer yönün bekleme süresini de yeniler, yani yavaş ama sürekli yükleme kesilmez (eskiden yanıt bekleyen okuma tarafı 5 dakikada zaman aşımına uğrayıp yavaş yüklemeyi ortadan kesiyordu).
 - Panel ele geçirilirse saldırgan oturumla ayarı başka depoya yönlendirebilir; bu yüzden yönetici hesabında 2FA açın.
 - Güvenlik yedekleri (geri yükleme/güncelleme öncesi otomatik alınanlar) da diğerleri gibi uzağa gider.
 - Tüm sunucunun sıfırdan kurtarılması (yeni sunucuda uzak yedekten site listesini geri getirme) henüz yok: önce siteyi panelde yeniden oluşturup sonra uzak yedeği geri yüklersiniz.

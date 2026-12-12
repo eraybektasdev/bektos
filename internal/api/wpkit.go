@@ -391,9 +391,11 @@ func (s *Server) wpPolicyPut(w http.ResponseWriter, r *http.Request) {
 // runWPPolicy applies the stored policy of one site now. actor is the audit name (user or "zamanlayıcı").
 func (s *Server) runWPPolicy(site store.Site, p store.WPPolicy, actor, ip string, now time.Time) (sites.WPKitResult, error) {
 	op := sites.WPKitOp{Op: "policy_run", Core: p.Core, Plugins: p.Plugins, Themes: p.Themes}
-	s.createMu.Lock()
-	res, err := s.prov.WPKit(site.Domain, op)
-	s.createMu.Unlock()
+	res, err := func() (sites.WPKitResult, error) {
+		s.createMu.Lock()
+		defer s.createMu.Unlock() // released even if the provisioner panics
+		return s.prov.WPKit(site.Domain, op)
+	}()
 	status, msg := "ok", strings.Join(res.Steps, " · ")
 	switch {
 	case err != nil:

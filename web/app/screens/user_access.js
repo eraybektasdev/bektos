@@ -89,7 +89,7 @@ export default function UserAccess({ ui, api, me }) {
   ];
 
   const emailBad = edit && !validEmail(edit.email.trim());
-  const pwBad = edit && edit.password !== "" && (edit.password.length < 10 || edit.password.length > 200);
+  const pwBad = edit && edit.password !== "" && (edit.password.length < 10 || new TextEncoder().encode(edit.password).length > 72);
   const roleDemote = edit && edit.u.role === "admin" && edit.role !== "admin";
   const changed = edit && (edit.email.trim() !== (edit.u.email || "") || edit.role !== edit.u.role || edit.password !== "");
 
@@ -119,7 +119,7 @@ export default function UserAccess({ ui, api, me }) {
         {isSelf(edit.u)
           ? <Note>Kendi parolanızı Ayarlar bölümünden (mevcut parolanızla) değiştirin.</Note>
           : <Field label="Yeni parola (boş bırakırsanız değişmez)"><Txt v={edit.password} set={(v) => setEdit({ ...edit, password: v })} type="password" placeholder="en az 10 karakter" autoComplete="new-password" maxLength={200} /></Field>}
-        {pwBad && <Note>Parola 10-200 karakter olmalı.</Note>}
+        {pwBad && <Note>Parola 10-72 bayt olmalı (Türkçe karakterler 2 bayt sayılır).</Note>}
         {edit.password !== "" && !pwBad && <div className="bk-banner" data-tone="warn"><span>Parola sıfırlanınca kullanıcının tüm açık oturumları kapanır. Yeni parolayı kullanıcıya güvenli bir yolla iletin.</span></div>}
       </div>
     </Modal>}

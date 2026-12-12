@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bektos/bektos/internal/sites"
 )
@@ -72,8 +73,7 @@ func (l *Linux) DBTools(domain string, op sites.DBToolOp) (res sites.DBToolResul
 	if err = sites.ValidateDBToolOp(op); err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	if op.Op == "import" || (op.Op == "maintain" && (op.Action == "optimize" || op.Action == "repair")) {
 		ctx = longCtx(ctx)
@@ -430,8 +430,8 @@ func (l *Linux) DBDumpOpen(domain, sel string) (io.ReadCloser, int64, error) {
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
-	l.mu.Lock()
 	full, err := func() (string, error) {
+		l.mu.Lock()
 		defer l.mu.Unlock()
 		if _, e := l.H.Run(ctx, "", "test", "-d", home); e != nil {
 			return "", fmt.Errorf("site bulunamadı")
@@ -520,48 +520,135 @@ func (l *Linux) dbImport(ctx context.Context, domain, id, full, key string, op s
 	if _, e := l.H.Run(ctx, "", "test", "-L", dump); e == nil {
 		return fmt.Errorf("geçersiz döküm dosyası")
 	}
+	// A dump that is not even readable must never get as far as the wipe: a truncated upload (gzip) or an empty file
+	// would otherwise leave the site with no tables at all.
+	if gz {
+		if _, e := l.H.Run(ctx, "", "gzip", "-t", "--", dump); e != nil {
+			return fmt.Errorf("döküm dosyası bozuk veya eksik yüklenmiş (gzip denetimi başarısız), hiçbir şey değiştirilmedi: %s", shortErr(e))
+		}
+	} else if _, e := l.H.Run(ctx, "", "test", "-s", dump); e != nil {
+		return fmt.Errorf("döküm dosyası boş, hiçbir şey değiştirilmedi")
+	}
+	// wipe: the tables are dropped only after a dump of the current state sits in root's stage folder; if the load fails
+	// (or leaves no table behind) the database is put back from that dump, not left empty.
+	var wiped bool
+	before := stage + "/before.sql"
 	if op.Wipe {
+		// A readable file is not yet a loadable one: a syntax error half way through would stop the real load after the
+		// tables were gone. So the dump is first loaded, the same way, into a scratch database (dropped again on every
+		// exit); only a dump that loads completely there may replace the tenant's tables.
+		if e := l.trialLoad(ctx, id, full, dump, gz, add); e != nil {
+			return fmt.Errorf("döküm deneme yüklemesinde başarısız oldu, hiçbir şey değiştirilmedi (veritabanına dokunulmadı): %s", shortErr(e))
+		}
 		tabs, e := l.dbTables(ctx, full)
 		if e != nil {
 			return e
 		}
 		if len(tabs) > 0 {
+			if _, e := l.H.Run(ctx, "", "mysqldump", "--single-transaction", "--quick", "--result-file="+before, full); e != nil {
+				return fmt.Errorf("mevcut veritabanının dökümü alınamadı, hiçbir tablo silinmedi: %s", shortErr(e))
+			}
 			var refs []string
 			for _, t := range tabs {
 				refs = append(refs, "`"+full+"`.`"+t.Name+"`")
 			}
+			wiped = true
 			if _, e := l.H.Run(ctx, "SET FOREIGN_KEY_CHECKS=0;\nDROP TABLE IF EXISTS "+strings.Join(refs, ", ")+";\n", "mysql"); e != nil {
-				return fmt.Errorf("mevcut tablolar silinemedi: %s", shortErr(e))
+				return l.importFailed(ctx, id, full, before, pre.Name, fmt.Errorf("mevcut tablolar silinemedi: %s", shortErr(e)), true)
 			}
 			add(fmt.Sprintf("%d mevcut tablo silindi", len(tabs)))
 		}
 	}
-	user := "bkimp_" + randHex(5)
-	pw := randPassword(24)
-	cnf := stage + "/client.cnf"
-	if e := l.H.WriteFile(cnf, []byte("[client]\nuser="+user+"\npassword="+pw+"\nhost=localhost\n"), 0o600); e != nil {
-		return fmt.Errorf("geçici kimlik dosyası yazılamadı")
+	// the dump runs as a throw-away MariaDB user with rights on this database only, through a client that runs as the
+	// site user (never root): see loadDump
+	e = l.withTmpLogin(ctx, full, func(login sqlLogin) error {
+		return l.loadDump(ctx, id, login, full, dump, gz)
+	})
+	if e == nil && wiped {
+		if now, te := l.dbTables(ctx, full); te == nil && len(now) == 0 {
+			e = fmt.Errorf("döküm hiç tablo oluşturmadı")
+		}
 	}
-	dropTmp := func() {
-		_, _ = l.H.Run(context.Background(), fmt.Sprintf("DROP USER IF EXISTS '%s'@'localhost';\nFLUSH PRIVILEGES;\n", user), "mysql")
-	}
-	defer dropTmp()
-	if _, e := l.H.Run(ctx, fmt.Sprintf("CREATE USER '%[1]s'@'localhost' IDENTIFIED BY '%[2]s';\nGRANT ALL PRIVILEGES ON `%[3]s`.* TO '%[1]s'@'localhost';\nFLUSH PRIVILEGES;\n", user, pw, full), "mysql"); e != nil {
-		return fmt.Errorf("geçici kullanıcı oluşturulamadı: %w", redact(e, pw))
-	}
-	mode := "plain"
-	if gz {
-		mode = "gz"
-	}
-	const script = `set -o pipefail; if [ "$4" = gz ]; then gzip -dc -- "$1"; else cat -- "$1"; fi | mysql --defaults-extra-file="$2" --max-allowed-packet=256M --default-character-set=utf8mb4 "$3"`
-	if _, e := l.H.Run(ctx, "", "bash", "-c", script, "_", dump, cnf, full, mode); e != nil {
-		return fmt.Errorf("döküm yüklenemedi (güvenlik yedeği %s ile dönebilirsiniz): %s", pre.Name, shortErr(redact(e, pw)))
+	if e != nil {
+		return l.importFailed(ctx, id, full, before, pre.Name, fmt.Errorf("döküm yüklenemedi: %s", shortErr(e)), wiped)
 	}
 	add("döküm yüklendi")
 	if key == "main" {
 		l.prefixCheck(ctx, domain, id, add)
 	}
 	return nil
+}
+
+// trialDBPrefix starts the name of the scratch database a dump is tried in before a wipe-import. Tenant databases are
+// "w" + 11 hex characters (ident) or that name plus "_extra", so the prefix can never collide with one.
+const trialDBPrefix = "bektos_chk_"
+
+// trialLoad loads dump into a scratch database exactly as the real load would (same client, same throw-away login that
+// has rights on that database only, no --force: the first error stops it) and drops the scratch database again whatever
+// happens. It proves the dump runs to its end; it says nothing about the tenant's database, which it never touches.
+// The one difference from the real load: the dump's USE / CREATE DATABASE / DROP DATABASE statements that name the
+// tenant database (tenant) are pointed at the scratch database, because the scratch login has no rights on the tenant
+// database and must not get any (see loadDumpAs); so a dump made with --databases that the real load accepts is not
+// refused by the trial. A scratch database that cannot be dropped is reported as a warning step (it holds a copy of the
+// dump's tables).
+func (l *Linux) trialLoad(ctx context.Context, id, tenant, dump string, gz bool, add func(string)) (err error) {
+	suffix, err := randHex(6)
+	if err != nil {
+		return err
+	}
+	name := trialDBPrefix + suffix
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+		defer cancel()
+		if _, e := l.H.Run(dctx, "DROP DATABASE IF EXISTS `"+name+"`;\n", "mysql"); e != nil {
+			add("UYARI: deneme veritabanı silinemedi (" + shortErr(e) + "); elle silin: DROP DATABASE `" + name + "`")
+		}
+	}()
+	if _, e := l.H.Run(ctx, "CREATE DATABASE `"+name+"` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci;\n", "mysql"); e != nil {
+		return fmt.Errorf("deneme veritabanı oluşturulamadı: %w", e)
+	}
+	if err = l.withTmpLogin(ctx, name, func(login sqlLogin) error {
+		return l.loadDumpAs(ctx, id, login, name, dump, gz, tenant)
+	}); err != nil {
+		return err
+	}
+	add("döküm geçici bir veritabanına eksiksiz yüklenebildi (deneme); asıl yükleme şimdi yapılacak")
+	return nil
+}
+
+// importFailed turns a failed import into the error returned to the caller. When the tables had been dropped it first
+// puts the database back from the dump taken just before (on a context that survives the one that may have timed out);
+// the message says whether that worked.
+func (l *Linux) importFailed(ctx context.Context, id, full, before, safety string, cause error, wiped bool) error {
+	if !wiped {
+		return fmt.Errorf("%w (güvenlik yedeği %s ile dönebilirsiniz)", cause, safety)
+	}
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
+	defer cancel()
+	if e := l.restoreWiped(rctx, id, full, before); e != nil {
+		return fmt.Errorf("%w; veritabanı önceki haline döndürülemedi (%s), güvenlik yedeği %s ile elle dönün", cause, shortErr(e), safety)
+	}
+	return fmt.Errorf("%w; veritabanı içe aktarmadan önceki haline döndürüldü (güvenlik yedeği: %s)", cause, safety)
+}
+
+// restoreWiped drops whatever the failed load left in full and loads the pre-import dump again.
+func (l *Linux) restoreWiped(ctx context.Context, id, full, before string) error {
+	tabs, err := l.dbTables(ctx, full)
+	if err != nil {
+		return err
+	}
+	if len(tabs) > 0 {
+		var refs []string
+		for _, t := range tabs {
+			refs = append(refs, "`"+full+"`.`"+t.Name+"`")
+		}
+		if _, e := l.H.Run(ctx, "SET FOREIGN_KEY_CHECKS=0;\nDROP TABLE IF EXISTS "+strings.Join(refs, ", ")+";\n", "mysql"); e != nil {
+			return e
+		}
+	}
+	return l.withTmpLogin(ctx, full, func(login sqlLogin) error {
+		return l.loadDump(ctx, id, login, full, before, false)
+	})
 }
 
 // prefixCheck warns when the loaded dump's tables do not use the table prefix wp-config.php expects (the site would show
@@ -679,7 +766,10 @@ func (l *Linux) dbRemoteAdd(ctx context.Context, id, full, key, addr string, res
 			return fmt.Errorf("bu adres için zaten bir hesap var")
 		}
 	}
-	pw := randPassword(24)
+	pw, err := randPassword(24)
+	if err != nil {
+		return err
+	}
 	n := l.mainConnLimit(ctx, id)
 	sql := fmt.Sprintf("CREATE USER '%[1]s'@'%[2]s' IDENTIFIED BY '%[3]s';\nGRANT ALL PRIVILEGES ON `%[1]s`.* TO '%[1]s'@'%[2]s';\n"+
 		"ALTER USER '%[1]s'@'%[2]s' WITH MAX_USER_CONNECTIONS %[4]d;\nFLUSH PRIVILEGES;\n", full, ra.Host, pw, n)
@@ -772,6 +862,9 @@ func (l *Linux) DBRemote(op sites.DBRemoteOp) (st sites.DBRemoteStatus, err erro
 	case "get", "enable", "disable":
 	default:
 		return st, fmt.Errorf("bilinmeyen işlem")
+	}
+	if op.Op != "get" { // enabling/disabling restarts MariaDB: not while a wp-cli action runs on any site
+		defer l.lockServices()()
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()

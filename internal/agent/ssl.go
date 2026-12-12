@@ -70,6 +70,11 @@ func (l *Linux) SSL() ([]sites.CertInfo, error) {
 			if time.Until(end) < 0 {
 				d = -1 - int(-time.Until(end).Hours()/24)
 			}
+			// Caddy keeps one directory per issuer, so an old (e.g. expired) certificate of another CA can sit next to
+			// the valid one: the one that lasts longest describes the site.
+			if prev, ok := have[dom]; ok && prev.NotAfter >= end.UTC().Format(time.RFC3339) {
+				continue
+			}
 			have[dom] = sites.CertInfo{Domain: dom, Issuer: iss, NotAfter: end.UTC().Format(time.RFC3339), DaysLeft: d, Status: certStatus(d)}
 		}
 	}
@@ -109,8 +114,7 @@ func (l *Linux) extSSLRetry(op sites.ExtOp) (sites.ExtResult, error) {
 	if err != nil {
 		return sites.ExtResult{}, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	if _, e := l.H.Run(ctx, "", "test", "-f", caddyDir+"/"+domain+".caddy"); e != nil {
 		return sites.ExtResult{}, fmt.Errorf("site bulunamadı")

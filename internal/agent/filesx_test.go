@@ -134,14 +134,14 @@ func TestFilesZip(t *testing.T) {
 	if err != nil || res.Count != 2 {
 		t.Fatalf("%v %+v", err, res)
 	}
-	tmp := root + "/yedek.zip.bektos-new"
+	tmp := zipTmp(t, h, "yedek.zip")
 	// a name that starts with "-" is made safe with "./"; the archive is not packed into itself; wp-config.php is excluded
-	want := "env -C " + root + " zip -r -q -y -X " + tmp + " ./a ./-b -x yedek.zip.bektos-new wp-config.php"
+	want := "env -C " + root + " zip -r -q -y -X " + tmp + " ./a ./-b -x " + strings.TrimPrefix(tmp, root+"/") + " wp-config.php"
 	if !h.has(want) || !h.has("mv -n -- "+tmp+" "+root+"/yedek.zip") {
 		t.Fatalf("%v", h.cmds)
 	}
 	// the whole site
-	if _, err := l.Files("ornek.com", sites.FileOp{Op: "zip", Paths: []string{"/"}, To: "/tum.zip"}); err != nil || !h.has("zip -r -q -y -X "+root+"/tum.zip.bektos-new . -x") {
+	if _, err := l.Files("ornek.com", sites.FileOp{Op: "zip", Paths: []string{"/"}, To: "/tum.zip"}); err != nil || !h.has("zip -r -q -y -X "+zipTmp(t, h, "tum.zip")+" . -x") {
 		t.Fatalf("%v %v", err, h.cmds)
 	}
 	fileErr(t, l, sites.FileOp{Op: "zip", Paths: []string{"/a"}, To: "/yedek.tar"}, ".zip")
@@ -150,7 +150,7 @@ func TestFilesZip(t *testing.T) {
 	fileErr(t, l, sites.FileOp{Op: "zip", Paths: make([]string, sites.MaxZipPaths+1), To: "/x.zip"}, "öğe sayısı")
 	fileErr(t, l, sites.FileOp{Op: "zip", Paths: []string{"/wp-config.php"}, To: "/x.zip"}, "wp-config")
 	// ".." is cleaned before anything else: the archive lands inside the root, never at /etc
-	if _, err := l.Files("ornek.com", sites.FileOp{Op: "zip", Paths: []string{"/a"}, To: "/../../etc/x.zip"}); err != nil || !h.has("mv -n -- "+root+"/etc/x.zip.bektos-new "+root+"/etc/x.zip") || h.has(" /etc/x.zip") {
+	if _, err := l.Files("ornek.com", sites.FileOp{Op: "zip", Paths: []string{"/a"}, To: "/../../etc/x.zip"}); err != nil || !h.has("mv -n -- "+zipTmp(t, h, "etc/x.zip")+" "+root+"/etc/x.zip") || h.has(" /etc/x.zip") {
 		t.Fatalf("%v", err)
 	}
 	h.exists[root+"/var.zip"] = true
@@ -160,7 +160,7 @@ func TestFilesZip(t *testing.T) {
 	h.du = ""
 	h.fsHost.bkHost.fakeHost.failOn = "zip -r"
 	fileErr(t, l, sites.FileOp{Op: "zip", Paths: []string{"/a"}, To: "/hata.zip"}, "sıkıştırılamadı")
-	if !h.has("rm -f -- " + root + "/hata.zip.bektos-new") {
+	if !h.has("rm -f -- " + zipTmp(t, h, "hata.zip")) {
 		t.Fatal("yarım arşiv silinmeli")
 	}
 	h.fsHost.bkHost.fakeHost.failOn = ""
@@ -344,4 +344,53 @@ func TestFilesAppUsesCurrentRelease(t *testing.T) {
 	// no release yet
 	h.missing[cur] = true
 	fileErr(t, l, sites.FileOp{Op: "list", Path: "/"}, "yayınlanmış")
+}
+
+// zipTmp: ajanın en son `dest` için seçtiği geçici arşiv yolu (ad rastgele: dest.<hex>.bektos-new).
+func zipTmp(t *testing.T, h *fxHost, rel string) string {
+	t.Helper()
+	pre, suf := root+"/"+rel+".", ".bektos-new"
+	found := ""
+	for _, c := range h.cmds {
+		for _, f := range strings.Fields(c) {
+			if strings.HasPrefix(f, pre) && strings.HasSuffix(f, suf) && len(f) == len(pre)+8+len(suf) {
+				found = f
+			}
+		}
+	}
+	if found == "" {
+		t.Fatalf("%s için geçici arşiv bulunamadı: %v", rel, h.cmds)
+	}
+	return found
+}
+
+// DOSY-SAG-5: geçici arşiv adı sabitti; artakalan yarım arşive Info-ZIP girdi ekler ve karışık içerik
+// teslim edilirdi. Artık her işlem kendi rastgele adını kullanır, eski artık hiç dokunulmaz.
+func TestFilesZipTmpNameUnique(t *testing.T) {
+	h := newFX()
+	l := &Linux{H: h}
+	h.du = "100\t" + root + "/a\n100\ttotal"
+	seen := map[string]bool{}
+	for i := 0; i < 2; i++ {
+		to := "/x" + strconv.Itoa(i) + ".zip"
+		if _, err := l.Files("ornek.com", sites.FileOp{Op: "zip", Paths: []string{"/a"}, To: to}); err != nil {
+			t.Fatal(err)
+		}
+		seen[zipTmp(t, h, "x"+strconv.Itoa(i)+".zip")] = true
+	}
+	// aynı hedef iki kez: farklı geçici yollar
+	var tmps []string
+	for i := 0; i < 2; i++ {
+		delete(h.exists, root+"/ayni.zip")
+		if _, err := l.Files("ornek.com", sites.FileOp{Op: "zip", Paths: []string{"/a"}, To: "/ayni.zip"}); err != nil {
+			t.Fatal(err)
+		}
+		tmps = append(tmps, zipTmp(t, h, "ayni.zip"))
+	}
+	if tmps[0] == tmps[1] {
+		t.Fatalf("aynı geçici ad yeniden kullanıldı: %s", tmps[0])
+	}
+	if strings.HasSuffix(tmps[0], "/ayni.zip.bektos-new") {
+		t.Fatal("sabit ad kullanılmamalı")
+	}
 }

@@ -39,6 +39,8 @@ func (l *Linux) Ext(op sites.ExtOp) (sites.ExtResult, error) {
 		return l.extSSLRetry(op)
 	case "services":
 		return l.extServices()
+	case "links.sweep":
+		return l.extLinkSweep(op)
 	case "sftpx.list", "sftpx.add", "sftpx.update", "sftpx.password", "sftpx.key", "sftpx.keyclear", "sftpx.delete", "sftpx.sweep":
 		return l.extSFTPX(op)
 	}

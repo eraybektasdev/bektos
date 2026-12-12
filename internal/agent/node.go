@@ -21,8 +21,7 @@ func (l *Linux) provisionNode(req sites.Request) (res sites.Result, err error) {
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 
 	ctx := context.Background()
 	id := ident(domain)
@@ -103,6 +102,7 @@ func (l *Linux) provisionNode(req sites.Request) (res sites.Result, err error) {
 	}); err != nil {
 		return
 	}
+	l.recordSiteKind(ctx, domain, "app")
 	return res, nil
 }
 
@@ -112,20 +112,14 @@ func (l *Linux) Deploy(req sites.Request) (res sites.Result, err error) {
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	if err = l.guardSuspended(ctx, domain); err != nil {
 		return res, err
 	}
-	if req.Env != nil {
-		if err = l.writeEnv(ctx, id, home, req.Port, req.Env); err != nil {
-			return res, err
-		}
-		res.Steps = append(res.Steps, "ortam değişkenleri güncellendi")
-	}
+	// req.Env (when set) is written by release itself, right before the switch, and put back if the deploy fails
 	if err = l.release(ctx, &res, req, id, home, unitName(id), false); err != nil {
 		return sites.Result{}, err
 	}
@@ -177,11 +171,8 @@ func (l *Linux) writeEnv(ctx context.Context, id, home string, port int, env map
 	}
 	fmt.Fprintf(&b, "PORT=%d\n", port) // last: always wins
 	path := home + "/.env"
-	if err := l.H.WriteFile(path, []byte(b.String()), 0o600); err != nil {
-		return err
-	}
-	_, err := l.H.Run(ctx, "", "chown", id+":"+id, path)
-	return err
+	// home belongs to the site user (their code can plant links there): write without following any
+	return l.writeOwned(ctx, home, path, []byte(b.String()), 0o600, id)
 }
 
 // release clones, builds and activates a new release. first=true enables the unit.
@@ -198,11 +189,20 @@ func (l *Linux) release(ctx context.Context, res *sites.Result, req sites.Reques
 	fail := func(m string, e error) error { return fmt.Errorf("%s: %w", m, e) }
 
 	previous, _ := l.H.Run(ctx, "", "readlink", cur) // empty on first deploy
+	// The new environment replaces <home>/.env only after the build, and the old file is put back whenever the deploy
+	// fails, before the previous release is restarted (the unit reads that file: restarting it with the new, possibly
+	// broken, variables would leave the rollback as broken as the deploy).
+	restoreEnv := func() {}
 	defer func() {
 		if err != nil { // never leave a half-built release around
 			_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", dir)
+			restoreEnv()
 		}
 	}()
+	rollback := func() {
+		restoreEnv()
+		l.rollback(ctx, id, previous, cur, unit)
+	}
 
 	if _, e := userRun("git", "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
 		"clone", "--depth", "1", "--branch", req.Branch, "--", req.RepoURL, dir); e != nil {
@@ -223,6 +223,22 @@ func (l *Linux) release(ctx context.Context, res *sites.Result, req sites.Reques
 	}
 	add("derleme tamamlandı")
 
+	if !first && req.Env != nil {
+		envPath := home + "/.env"
+		old, oldErr := l.readAsSite(ctx, id, envPath)
+		if e := l.writeEnv(ctx, id, home, req.Port, req.Env); e != nil {
+			restoreEnv = func() { l.restoreEnvFile(id, home, old, oldErr) }
+			return fail("ortam değişkenleri yazılamadı", e)
+		}
+		var once bool
+		restoreEnv = func() {
+			if !once {
+				once = true
+				l.restoreEnvFile(id, home, old, oldErr)
+			}
+		}
+		add("ortam değişkenleri güncellendi")
+	}
 	if _, e := userRun("ln", "-sfn", dir, cur); e != nil {
 		return fail("sürüm değiştirilemedi", e)
 	}
@@ -231,14 +247,14 @@ func (l *Linux) release(ctx context.Context, res *sites.Result, req sites.Reques
 			return fail("servis başlatılamadı", e)
 		}
 	} else if _, e := l.H.Run(ctx, "", "systemctl", "restart", unit); e != nil {
-		l.rollback(ctx, id, previous, cur, unit)
+		rollback()
 		return fail("servis yeniden başlatılamadı", e)
 	}
 
 	if e := l.waitHealthy(ctx, req.Port); e != nil {
 		logs, _ := l.H.Run(ctx, "", "journalctl", "-u", unit, "-n", "15", "--no-pager", "-o", "cat")
 		if !first {
-			l.rollback(ctx, id, previous, cur, unit)
+			rollback()
 			return fmt.Errorf("uygulama yanıt vermedi, önceki sürüme dönüldü. Son günlük:\n%s", logs)
 		}
 		return fmt.Errorf("uygulama yanıt vermedi. Son günlük:\n%s", logs)
@@ -246,6 +262,18 @@ func (l *Linux) release(ctx context.Context, res *sites.Result, req sites.Reques
 	add("uygulama çalışıyor (port " + strconv.Itoa(req.Port) + ")")
 	l.pruneReleases(ctx, home)
 	return nil
+}
+
+// restoreEnvFile puts the previous <home>/.env content back (best effort, on a fresh context: the one in use may be the
+// reason for the failure). A file that could not be read before (it did not exist) is left as written.
+func (l *Linux) restoreEnvFile(id, home, old string, readErr error) {
+	if readErr != nil {
+		return
+	}
+	if old != "" && !strings.HasSuffix(old, "\n") { // Host.Run trims the output
+		old += "\n"
+	}
+	_ = l.writeOwned(context.Background(), home, home+"/.env", []byte(old), 0o600, id)
 }
 
 func (l *Linux) rollback(ctx context.Context, id, previous, cur, unit string) {

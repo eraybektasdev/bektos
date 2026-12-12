@@ -33,7 +33,7 @@ const (
 	sftpxJail  = "/var/lib/bektosjail"
 	sftpxConf  = "/etc/ssh/sshd_config.d/bektos-sftp-accounts.conf"
 	// requests an over-quota account may not make; removing files stays possible so the space can be freed
-	sftpxOverDeny = "write,mkdir,symlink,rename,setstat,fsetstat,extended"
+	sftpxOverDeny = "write,mkdir," + sftpNoLinks + ",rename,setstat,fsetstat,extended"
 )
 
 type sftpxAcct struct {
@@ -89,6 +89,9 @@ func sftpxBlock(login string, a sftpxAcct) string {
 		fc += " -R"
 	case a.OverQuota:
 		fc += " -P " + sftpxOverDeny
+	default:
+		// inside the chroot a link's target is still stored as written; Caddy resolves it against the real root
+		fc += " -P " + sftpNoLinks
 	}
 	pw := "no"
 	if a.HasPassword {
@@ -156,35 +159,41 @@ func (l *Linux) sftpxAll(ctx context.Context) map[string][]sftpxAcct {
 	return all
 }
 
-// sftpxApply rewrites the sshd drop-in from the state files, validates and reloads; a failure restores the old one.
-func (l *Linux) sftpxApply(ctx context.Context) error {
-	all := l.sftpxAll(ctx)
+// sftpxConfText is the drop-in the state files call for; "" when there is no account.
+func (l *Linux) sftpxConfText(ctx context.Context) string {
 	var logins []string
 	byLogin := map[string]sftpxAcct{}
-	for d, list := range all {
+	for d, list := range l.sftpxAll(ctx) {
 		for _, a := range list {
 			lg := sftpxLogin(d, a.Name)
 			logins = append(logins, lg)
 			byLogin[lg] = a
 		}
 	}
-	sort.Strings(logins)
-	old, oldErr := l.H.Run(ctx, "", "cat", "--", sftpxConf)
 	if len(logins) == 0 {
+		return ""
+	}
+	sort.Strings(logins)
+	var b strings.Builder
+	b.WriteString("# bektOS tarafından üretilir; elle değiştirmeyin.\n")
+	for _, lg := range logins {
+		b.WriteString(sftpxBlock(lg, byLogin[lg]))
+	}
+	return b.String()
+}
+
+// sftpxApply rewrites the sshd drop-in from the state files, validates and reloads; a failure restores the old one.
+func (l *Linux) sftpxApply(ctx context.Context) error {
+	want := l.sftpxConfText(ctx)
+	old, oldErr := l.H.Run(ctx, "", "cat", "--", sftpxConf)
+	if want == "" {
 		_ = l.H.Remove(sftpxConf)
-	} else {
-		var b strings.Builder
-		b.WriteString("# bektOS tarafından üretilir; elle değiştirmeyin.\n")
-		for _, lg := range logins {
-			b.WriteString(sftpxBlock(lg, byLogin[lg]))
-		}
-		if e := l.H.WriteFile(sftpxConf, []byte(b.String()), 0o644); e != nil {
-			return e
-		}
+	} else if e := l.H.WriteFile(sftpxConf, []byte(want), 0o644); e != nil {
+		return e
 	}
 	rollback := func() {
 		if oldErr == nil {
-			_ = l.H.WriteFile(sftpxConf, []byte(old), 0o644)
+			_ = l.H.WriteFile(sftpxConf, []byte(withNewline(old)), 0o644)
 		} else {
 			_ = l.H.Remove(sftpxConf)
 		}
@@ -274,8 +283,8 @@ func (l *Linux) extSFTPX(op sites.ExtOp) (sites.ExtResult, error) {
 	if err != nil {
 		return sites.ExtResult{}, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	unlock := l.lockSite(domain) // both locks; released early (idempotent), before the slow `du` of the answer
+	defer unlock()
 	ctx := context.Background()
 	home := sitesRoot + "/" + domain
 	if _, e := l.H.Run(ctx, "", "test", "-d", home); e != nil {
@@ -336,7 +345,10 @@ func (l *Linux) extSFTPX(op sites.ExtOp) (sites.ExtResult, error) {
 			if _, e := l.sftpxReady(ctx); e != nil {
 				return sites.ExtResult{}, e
 			}
-			pw := randPassword(20)
+			pw, e := randPassword(20)
+			if e != nil {
+				return sites.ExtResult{}, e
+			}
 			if _, e := l.H.Run(ctx, login+":"+pw+"\n", "chpasswd"); e != nil {
 				return sites.ExtResult{}, fmt.Errorf("parola ayarlanamadı: %s", shortErr(e))
 			}
@@ -379,9 +391,21 @@ func (l *Linux) extSFTPX(op sites.ExtOp) (sites.ExtResult, error) {
 		return sites.ExtResult{}, fmt.Errorf("bilinmeyen işlem")
 	}
 
-	// the answer: every account with its live state; usage is measured only where a quota exists
+	// the answer: every account with its live state; usage is measured only where a quota exists. State is saved by now,
+	// so the lock is released first: `du` on a site with millions of files takes minutes and must not stall the agent.
+	// Accounts sharing a folder are measured once.
+	unlock()
+	used := map[string]int64{}
 	for _, a := range accts {
-		info := l.sftpxInfo(ctx, domain, home, a, true)
+		info := l.sftpxInfo(ctx, domain, home, a, false)
+		if a.QuotaMB > 0 {
+			kb, ok := used[a.Dir]
+			if !ok {
+				kb = l.sftpxDu(ctx, home+"/"+a.Dir)
+				used[a.Dir] = kb
+			}
+			info.UsedKB = kb
+		}
 		res.Accounts = append(res.Accounts, info)
 		if out != nil && out.Name == a.Name {
 			c := info
@@ -497,7 +521,9 @@ func (l *Linux) sftpxAdd(ctx context.Context, domain, home string, op sites.ExtO
 	undo = append(undo, func() { _ = run("", "userdel", "-f", login) })
 
 	if auth != "key" {
-		password = randPassword(20)
+		if password, err = randPassword(20); err != nil {
+			return a, "", err
+		}
 		if err = run(login+":"+password+"\n", "chpasswd"); err != nil {
 			return a, "", fmt.Errorf("parola ayarlanamadı: %s", shortErr(err))
 		}
@@ -581,11 +607,12 @@ func (l *Linux) sftpxUpdate(ctx context.Context, domain, home string, op sites.E
 		a.Dir, remount = dir, true
 	}
 	unit, unitPath := sftpxUnit(login), "/etc/systemd/system/"+sftpxUnit(login)
+	var restore func() // klasör değişiminde bağlamayı eskisine döndürür (commit başarısız olursa da çağrılır)
 	if remount {
 		if err := l.H.WriteFile(unitPath, []byte(sftpxMountUnit(login, src)), 0o644); err != nil {
 			return err
 		}
-		restore := func() {
+		restore = func() {
 			_ = l.H.WriteFile(unitPath, []byte(sftpxMountUnit(login, home+"/"+old.Dir)), 0o644)
 			_, _ = l.H.Run(ctx, "", "systemctl", "daemon-reload")
 			_, _ = l.H.Run(ctx, "", "systemctl", "restart", unit)
@@ -602,6 +629,9 @@ func (l *Linux) sftpxUpdate(ctx context.Context, domain, home string, op sites.E
 	if err := l.sftpxCommit(ctx, domain, next); err != nil {
 		_ = l.sftpxSave(ctx, domain, accts)
 		_ = l.sftpxApply(ctx)
+		if restore != nil {
+			restore() // durum ve sshd eski haline döndü; bağlama birimi ve canlı bağlama da dönmeli
+		}
 		return err
 	}
 	accts[i] = a
@@ -666,20 +696,41 @@ func (l *Linux) sftpPurgeSite(ctx context.Context, domain string) {
 // sftpxSweep compares the usage of every account that has a quota with its limit and switches accounts between
 // normal and "no writes" mode. Returns the accounts that crossed the limit in either direction.
 func (l *Linux) sftpxSweep() (sites.ExtResult, error) {
+	ctx := context.Background()
+	// `du` runs first, without the agent lock (it can take minutes per folder); the state is read again under the lock
+	// and only accounts still present with the same folder take the measurement.
+	measured := map[string]int64{}
+	for domain, accts := range l.sftpxAll(ctx) {
+		for _, a := range accts {
+			p := sitesRoot + "/" + domain + "/" + a.Dir
+			if _, done := measured[p]; a.QuotaMB > 0 && !done {
+				measured[p] = l.sftpxDu(ctx, p)
+			}
+		}
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	ctx := context.Background()
 	events := []sites.SFTPQuotaEvent{}
 	changed := false
+	// Kaydedilen durum sshd'ye uygulanamazsa (kaydetme ya da sshd -t/reload hatası) eski hâl geri yazılır:
+	// aksi halde kayıt "aşıldı" derken sshd yazmaya izin vermeyi sürdürür ve sonraki tarama
+	// kayıtlı değer hesaplananla aynı olduğu için bunu bir daha düzeltmezdi.
+	saved := map[string][]sftpxAcct{} // alan adı -> değişmeden önceki hesaplar
+	revert := func() {
+		for d, old := range saved {
+			_ = l.sftpxSave(ctx, d, old)
+		}
+	}
 	for domain, accts := range l.sftpxAll(ctx) {
 		dirty := false
+		before := append([]sftpxAcct(nil), accts...)
 		for i := range accts {
 			a := &accts[i]
 			if a.QuotaMB <= 0 {
 				continue
 			}
-			kb := l.sftpxDu(ctx, sitesRoot+"/"+domain+"/"+a.Dir)
-			if kb < 0 {
+			kb, ok := measured[sitesRoot+"/"+domain+"/"+a.Dir]
+			if !ok || kb < 0 {
 				continue
 			}
 			over := kb >= int64(a.QuotaMB)*1024
@@ -690,7 +741,9 @@ func (l *Linux) sftpxSweep() (sites.ExtResult, error) {
 			events = append(events, sites.SFTPQuotaEvent{Domain: domain, Name: a.Name, Over: over, UsedMB: kb / 1024, QuotaMB: a.QuotaMB})
 		}
 		if dirty {
+			saved[domain] = before
 			if err := l.sftpxSave(ctx, domain, accts); err != nil {
+				revert()
 				return sites.ExtResult{}, err
 			}
 			changed = true
@@ -698,11 +751,14 @@ func (l *Linux) sftpxSweep() (sites.ExtResult, error) {
 	}
 	if changed {
 		if err := l.sftpxApply(ctx); err != nil {
+			revert() // sftpxApply sshd yapılandırmasını kendisi eski haline getirdi
 			return sites.ExtResult{}, err
 		}
 		for _, e := range events {
 			l.sftpxKill(ctx, sftpxLogin(e.Domain, e.Name)) // the new mode applies to the next connection
 		}
 	}
+	// drop-ins written by an older agent (e.g. still allowing links) are brought up to date here
+	l.sftpReconcile(ctx)
 	return jsonResult(events)
 }

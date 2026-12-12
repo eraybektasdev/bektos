@@ -19,7 +19,7 @@ const (
 )
 
 // notifyEventKeys: eşleme tablosundaki olaylar (sıra arayüzdeki sırayı belirler).
-var notifyEventKeys = []string{"backup_failed", "site_down", "security_scan", "ssl_expiry", "disk_full", "memory_high", "login_failed", "wp_update", "sftp_quota"}
+var notifyEventKeys = []string{"backup_failed", "site_down", "security_scan", "ssl_expiry", "disk_full", "memory_high", "login_failed", "wp_update", "sftp_quota", "site_link"}
 
 func validEventKey(k string) bool {
 	for _, x := range notifyEventKeys {
@@ -153,6 +153,11 @@ func levelOK(l string) string {
 	return "info"
 }
 
+// notifyParallel: aynı anda en fazla bu kadar webhook/e-posta gönderimi sürer (olay seli sunucuyu ve alıcıyı boğmasın).
+const notifyParallel = 6
+
+var notifySem = make(chan struct{}, notifyParallel)
+
 // emit olayı panel kutusuna yazar, sessiz saat değilse webhook ve e-postaya arka planda gönderir.
 // Gönderim sonucu (webhook, email, *_failed, quiet) kutudaki satıra yazılır; hatalar denetim kaydına düşer.
 func (s *Server) emit(ev Event) {
@@ -195,6 +200,8 @@ func (s *Server) emit(ev Event) {
 	s.notifyWG.Add(1)
 	go func() {
 		defer s.notifyWG.Done()
+		notifySem <- struct{}{} // at most notifyParallel sends at once; the 40 s limit starts when this one's turn comes
+		defer func() { <-notifySem }()
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
 		defer cancel()
 		var done []string

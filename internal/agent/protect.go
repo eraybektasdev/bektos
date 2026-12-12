@@ -86,8 +86,7 @@ func (l *Linux) Protect(domain string, op sites.ProtectOp) (res sites.ProtectRes
 	if _, e := sites.ValidateDomain(domain); e != nil {
 		return res, e
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	if op.Op != "list" {
 		if err = l.guardSuspended(ctx, domain); err != nil {

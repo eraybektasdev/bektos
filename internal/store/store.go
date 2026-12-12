@@ -2,11 +2,14 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/bektos/bektos/internal/system"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -14,7 +17,13 @@ import (
 
 var ErrNotFound = errors.New("not found")
 
-type Store struct{ db *sql.DB }
+// Store: db is the single read/write connection (SQLite allows one writer); rdb is a separate read-only handle for the
+// heavy audit searches, so a slow search cannot hold the connection that session and token checks need.
+type Store struct {
+	db     *sql.DB
+	rdb    *sql.DB
+	auditN atomic.Int64 // inserts since the last audit pruning
+}
 
 type User struct {
 	ID           int64   `json:"id"`
@@ -61,10 +70,26 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db}
-	return s, s.migrate()
+	if err := s.migrate(); err != nil {
+		return s, err
+	}
+	// the file exists and is in WAL mode by now; query_only makes this handle unable to write
+	rdb, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(5000)&_pragma=query_only(1)")
+	if err != nil {
+		return s, err
+	}
+	rdb.SetMaxOpenConns(2)
+	s.rdb = rdb
+	s.PruneAudit(time.Now())
+	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	if s.rdb != nil {
+		_ = s.rdb.Close()
+	}
+	return s.db.Close()
+}
 
 func (s *Store) migrate() error {
 	_, err := s.db.Exec(`
@@ -115,7 +140,8 @@ CREATE TABLE IF NOT EXISTS packages(
 	if _, err := s.db.Exec("ALTER TABLE audit ADD COLUMN ip TEXT NOT NULL DEFAULT ''"); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 		return err
 	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS audit_at ON audit(at); CREATE INDEX IF NOT EXISTS audit_actor ON audit(actor)`); err != nil {
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS audit_at ON audit(at); CREATE INDEX IF NOT EXISTS audit_actor ON audit(actor);
+CREATE INDEX IF NOT EXISTS audit_ip ON audit(ip); CREATE INDEX IF NOT EXISTS audit_action ON audit(action)`); err != nil {
 		return err
 	}
 	if _, err := s.db.Exec("ALTER TABLE tokens ADD COLUMN perms TEXT NOT NULL DEFAULT ''"); err != nil && !strings.Contains(err.Error(), "duplicate column") {
@@ -454,6 +480,9 @@ func (s *Store) CreateSite(domain, kind, status string, port int, repo, branch s
 		return nil, err
 	}
 	id, _ := r.LastInsertId()
+	// sites.id has no AUTOINCREMENT: the highest id is handed out again after a delete. A webhook secret left over from
+	// an earlier site with this id (sites deleted before DeleteSite cleaned it up) must not authorize the new one.
+	_ = s.deleteHookSecret(id)
 	return &Site{ID: id, Domain: domain, Kind: kind, Status: status, CreatedAt: now, Port: port, RepoURL: repo, Branch: branch}, nil
 }
 
@@ -493,8 +522,17 @@ func (s *Store) SetSiteStatus(id int64, status string) error {
 	return err
 }
 
+// DeleteSite removes the site row and the per-site webhook secret ("hook_<id>", see api/hook.go): the id can be reused by
+// the next site, which must not inherit a secret somebody else still knows.
 func (s *Store) DeleteSite(id int64) error {
-	_, err := s.db.Exec(`DELETE FROM sites WHERE id=?`, id)
+	if _, err := s.db.Exec(`DELETE FROM sites WHERE id=?`, id); err != nil {
+		return err
+	}
+	return s.deleteHookSecret(id)
+}
+
+func (s *Store) deleteHookSecret(id int64) error {
+	_, err := s.db.Exec(`DELETE FROM settings WHERE key=?`, "hook_"+strconv.FormatInt(id, 10))
 	return err
 }
 
@@ -505,6 +543,30 @@ func (s *Store) Audit(actor, action, detail string) { s.AuditIP(actor, action, d
 // AuditIP: işlemi isteği yapan istemci adresiyle (boş olabilir: zamanlayıcı/izleme gibi arka plan işleri) kaydeder.
 func (s *Store) AuditIP(actor, action, detail, ip string) {
 	_, _ = s.db.Exec(`INSERT INTO audit(actor,action,detail,ip,at) VALUES(?,?,?,?,?)`, actor, action, detail, ip, time.Now().Unix())
+	if s.auditN.Add(1)%auditPruneEvery == 0 {
+		s.PruneAudit(time.Now())
+	}
+}
+
+const (
+	auditKeepDays   = 365     // bundan eski denetim kayıtları silinir
+	auditKeepRows   = 1000000 // en çok bu kadar kayıt tutulur (disk ve arama süresi sınırsız büyümesin)
+	auditPruneEvery = 1000    // her bu kadar kayıttan sonra (ve açılışta) budanır
+	auditQueryLimit = 20 * time.Second
+)
+
+// PruneAudit: saklama süresini/satır sınırını aşan denetim kayıtlarını siler.
+func (s *Store) PruneAudit(now time.Time) {
+	_, _ = s.db.Exec(`DELETE FROM audit WHERE at<?`, now.Unix()-int64(auditKeepDays)*86400)
+	_, _ = s.db.Exec(`DELETE FROM audit WHERE id<=(SELECT MAX(id) FROM audit)-?`, auditKeepRows)
+}
+
+// readDB: denetim aramaları için salt okunur bağlantı (yoksa ana bağlantı).
+func (s *Store) readDB() *sql.DB {
+	if s.rdb != nil {
+		return s.rdb
+	}
+	return s.db
 }
 
 func (s *Store) ListAudit(limit int) ([]AuditEntry, error) { return s.ListAuditLike("", limit) }
@@ -585,8 +647,11 @@ func (f AuditFilter) where() (string, []any) {
 // QueryAudit: süzgece uyan kayıtlar (sayfalı) ve süzgece uyan toplam kayıt sayısı.
 func (s *Store) QueryAudit(f AuditFilter) ([]AuditEntry, int, error) {
 	w, args := f.where()
+	// a free-text search scans the whole table: it has its own read-only connection and a time limit
+	ctx, cancel := context.WithTimeout(context.Background(), auditQueryLimit)
+	defer cancel()
 	var total int
-	if err := s.db.QueryRow(`SELECT count(*) FROM audit `+w, args...).Scan(&total); err != nil {
+	if err := s.readDB().QueryRowContext(ctx, `SELECT count(*) FROM audit `+w, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
 	order := "DESC"
@@ -599,7 +664,7 @@ func (s *Store) QueryAudit(f AuditFilter) ([]AuditEntry, int, error) {
 		q += ` LIMIT ? OFFSET ?`
 		qa = append(qa, f.Limit, f.Offset)
 	}
-	rows, err := s.db.Query(q, qa...)
+	rows, err := s.readDB().QueryContext(ctx, q, qa...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -619,8 +684,10 @@ func (s *Store) QueryAudit(f AuditFilter) ([]AuditEntry, int, error) {
 
 // AuditFacets: süzgeç seçenekleri için ayrık kullanıcı, işlem ve IP listeleri (en çok 200'er).
 func (s *Store) AuditFacets() (actors, actions, ips []string, err error) {
+	ctx, cancel := context.WithTimeout(context.Background(), auditQueryLimit)
+	defer cancel()
 	col := func(c string) ([]string, error) {
-		rows, e := s.db.Query(`SELECT DISTINCT ` + c + ` FROM audit WHERE ` + c + ` <> '' ORDER BY ` + c + ` LIMIT 200`)
+		rows, e := s.readDB().QueryContext(ctx, `SELECT DISTINCT `+c+` FROM audit WHERE `+c+` <> '' ORDER BY `+c+` LIMIT 200`)
 		if e != nil {
 			return nil, e
 		}

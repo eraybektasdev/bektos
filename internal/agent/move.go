@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -35,8 +36,16 @@ func (l *Linux) Move(domain string, op sites.MoveOp) (res sites.MoveResult, err 
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	var locked []string // the site(s) this operation uses: preflight reads one, rename touches both names, import the new one, inspect none
+	switch op.Op {
+	case "preflight":
+		locked = []string{domain}
+	case "rename":
+		locked = []string{domain, op.To}
+	case "import":
+		locked = []string{op.To}
+	}
+	defer l.lockSites(locked...)()
 	ctx := longCtx(context.Background())
 	switch op.Op {
 	case "preflight":
@@ -168,6 +177,11 @@ func (l *Linux) movePreflight(ctx context.Context, old, to string) (res sites.Mo
 			}
 		}
 	}
+	if kind == "wordpress" {
+		warn("Taşıma süresince eski site bakım modunda (ziyaretçiler 503 görür); WordPress 10 dakikadan eski bakım dosyasını yok sayar, uzun taşımalarda bu süreden sonra gelen yazmalar yeni siteye geçmez")
+	} else {
+		warn("Bu site türünde bakım modu yok: yedek alındıktan sonra eski sitede yapılan dosya değişiklikleri yeni siteye geçmez ve eski siteyle birlikte silinir")
+	}
 	warn("Yedek geçmişi eski adın altında kalır; yeni adda yedekler sıfırdan başlar (işlemin güvenlik yedeği eski ad altında saklanır)")
 	warn("Yeni alan adının A kaydını bu sunucuya yönlendirin; SSL sertifikası ilk istekte otomatik alınır")
 	return res, nil
@@ -210,6 +224,15 @@ func (l *Linux) moveRename(ctx context.Context, old string, op sites.MoveOp) (re
 	warn := func(m string) { res.Warnings = append(res.Warnings, m) }
 	run := func(stdin, name string, args ...string) error { _, e := l.H.Run(ctx, stdin, name, args...); return e }
 	cat := func(p string) (string, error) { return l.H.Run(ctx, "", "cat", "--", p) }
+
+	// The old site stops taking writes (WordPress maintenance mode) from before its backup until it is removed: whatever
+	// is written after the backup would not be in the new site and would be deleted with the old one. A failure brings
+	// the old site back live (the deferred release); static and app sites have no such mode (see the preflight warning).
+	releaseOld, heldOld := func() {}, false
+	if kind == "wordpress" {
+		releaseOld, heldOld = l.holdMaintenance(ctx, old, add)
+		defer releaseOld()
+	}
 
 	// 1) a safety archive of the old site: it stays on this server whatever happens next
 	bk, e := l.backupLocked(ctx, old, false)
@@ -299,8 +322,9 @@ func (l *Linux) moveRename(ctx context.Context, old string, op sites.MoveOp) (re
 			}
 		}
 		// wp-config.php: custom constants survive, the database login is the new site's
-		oldCfg, e1 := cat(oldHome + "/public/wp-config.php")
-		newCfg, e2 := cat(newHome + "/public/wp-config.php")
+		// both trees are tenant-controlled: read as the owning site user, never as root (links)
+		oldCfg, e1 := l.readAsSite(ctx, oldID, oldHome+"/public/wp-config.php")
+		newCfg, e2 := l.readAsSite(ctx, newID, newHome+"/public/wp-config.php")
 		if e1 == nil && e2 == nil {
 			pm := wpDefineRe("DB_PASSWORD").FindStringSubmatch(newCfg)
 			if pm == nil {
@@ -308,11 +332,10 @@ func (l *Linux) moveRename(ctx context.Context, old string, op sites.MoveOp) (re
 			}
 			if merged, ok := carryWPConfig(oldCfg, old, nw, newID, pm[1]); ok {
 				p := newHome + "/public/wp-config.php"
-				if e := l.H.WriteFile(p, []byte(merged), 0o640); e != nil {
+				if e := l.writeOwned(ctx, newHome, p, []byte(merged), 0o640, newID); e != nil {
 					return fail(e)
 				}
-				_ = run("", "chown", newID+":"+newID, p)
-				_ = run("", "setfacl", "-x", "u:"+webUser, p)
+				_ = l.dropWebACL(ctx, newID, p)
 				add("wp-config.php özel sabitleri taşındı")
 			} else {
 				warn("eski wp-config.php beklenen biçimde değildi: özel sabitleri (bellek sınırı vb.) taşınmadı, panelin standart yapılandırması kullanıldı")
@@ -367,6 +390,14 @@ func (l *Linux) moveRename(ctx context.Context, old string, op sites.MoveOp) (re
 		return fail(fmt.Errorf("yeni sitenin dosyaları bulunamadı"))
 	}
 	add("yeni site doğrulandı")
+	if heldOld { // the archive was taken in maintenance mode: the copy must not stay in it
+		if e := run("", "runuser", "-u", newID, "--", "wp", "--path="+newHome+"/public", "--skip-plugins", "--skip-themes", "maintenance-mode", "deactivate"); e != nil {
+			// wp-cli failed (or the copy was not in maintenance after all): remove the file itself, as the site user
+			if e2 := run("", "runuser", "-u", newID, "--", "rm", "-f", "--", newHome+"/public/.maintenance"); e2 != nil {
+				warn("yeni sitede bakım modu kapatılamadı (wp maintenance-mode deactivate): " + shortErr(e))
+			}
+		}
+	}
 
 	// 5) the old address's redirect aliases follow the site
 	for _, a := range l.redirAliasesOf(ctx, old) {
@@ -379,6 +410,7 @@ func (l *Linux) moveRename(ctx context.Context, old string, op sites.MoveOp) (re
 
 	// 6) the old site goes
 	if e := l.deprovisionLocked(ctx, old); e != nil {
+		releaseOld() // still there: not left in maintenance mode
 		warn("eski site tamamen silinemedi (yeni site çalışıyor): " + shortErr(e))
 	} else {
 		add("eski site (" + old + ") kaldırıldı")
@@ -456,7 +488,7 @@ func (l *Linux) inspectArchive(ctx context.Context, from, name string) (a archiv
 		return a, res, e
 	}
 	arch := backupRoot + "/" + from + "/" + name
-	listing, e := l.H.Run(ctx, "", "tar", "-tzf", arch)
+	listing, e := l.tarNames(ctx, arch)
 	if e != nil {
 		return a, res, fmt.Errorf("arşiv okunamıyor: %s", shortErr(e))
 	}
@@ -543,7 +575,10 @@ func (l *Linux) staticFromArchive(ctx context.Context, archDomain, name, dst str
 		return res, e
 	}
 	arch := backupRoot + "/" + archDomain + "/" + name
-	listing, e := l.H.Run(ctx, "", "tar", "-tzf", arch)
+	listing, e := l.tarNames(ctx, arch)
+	if errors.Is(e, errListTooBig) {
+		return res, e
+	}
 	if e != nil || !listingPrefix(listing, "public/") {
 		return res, fmt.Errorf("yedek bir statik site yedeği değil")
 	}
@@ -570,10 +605,16 @@ func (l *Linux) staticFromArchive(ctx context.Context, archDomain, name, dst str
 		return
 	}
 	if err = step("yedek arşivi açıldı ("+name+")", func() error {
+		if e := l.checkArchiveLinks(ctx, arch, true); e != nil {
+			return e
+		}
 		if external {
 			return run("", "tar", "--no-same-owner", "-xzf", arch, "-C", stage)
 		}
-		return run("", "tar", "--acls", "-xzf", arch, "-C", stage)
+		if e := run("", "tar", "--acls", "--no-same-owner", "-xzf", arch, "-C", stage); e != nil {
+			return e
+		}
+		return l.refuseSpecialFiles(ctx, stage)
 	}); err != nil {
 		return
 	}
@@ -627,6 +668,7 @@ func (l *Linux) staticFromArchive(ctx context.Context, archDomain, name, dst str
 	}); err != nil {
 		return
 	}
+	l.recordSiteKind(ctx, dst, "static")
 	res.Credentials = map[string]string{"login_url": "https://" + dst + "/", "note": "Dosyalar yedekten kopyalandı."}
 	return res, nil
 }

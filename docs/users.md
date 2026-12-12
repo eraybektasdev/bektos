@@ -20,7 +20,7 @@ Hesap açmak ve site atamak için **Kullanıcılar**, var olan hesapları yönet
 
 | İşlem | API (yalnızca yönetici, tarayıcı oturumu) | Not |
 |---|---|---|
-| E-posta, rol, parola düzenle | `PATCH /api/v1/users/{id}` gövde: `email`, `role`, `password` (yalnızca gönderilenler değişir) | Hepsi doğrulanmadan hiçbiri uygulanmaz. E-posta boş = sil; büyük/küçük harf duyarsız benzersiz (409). Parola 10-200 karakter. |
+| E-posta, rol, parola düzenle | `PATCH /api/v1/users/{id}` gövde: `email`, `role`, `password` (yalnızca gönderilenler değişir) | Hepsi doğrulanmadan hiçbiri uygulanmaz. E-posta boş = sil; büyük/küçük harf duyarsız benzersiz (409). Parola 10-72 **bayt** (bcrypt sınırı; Türkçe karakterler 2 bayt sayılır): kurulum, kullanıcı, bayi ve parola değiştirme uçlarının hepsi aşımda anlaşılır 400 döner. |
 | Askıya al | `POST /api/v1/users/{id}/suspend` gövde: `{"reason": "…"}` (isteğe bağlı, ≤200) | Giriş yapamaz, açık oturumları aynı anda silinir. Veri, site ataması ve paket korunur. Zaten askıdaysa değişiklik yapmaz. |
 | Etkinleştir | `POST /api/v1/users/{id}/resume` | |
 | Açık oturumlar | `GET /api/v1/users/{id}/sessions` | `id` (çerezin özetinin ilk 16 karakteri; çerezin kendisi değil), `ip`, `user_agent`, `created_at`, `expires_at`, `current`. |

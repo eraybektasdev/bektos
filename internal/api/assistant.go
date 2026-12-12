@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -132,11 +134,46 @@ func (s *Server) assistantClear(w http.ResponseWriter, r *http.Request) {
 // inproc sends the MCP tools' HTTP calls straight into the panel's own handler.
 type inproc struct{ h http.Handler }
 
+// The handler runs in its own goroutine so that the caller's context (the assistant's deadline) ends the call: a
+// panel handler waiting on a slow agent operation can no longer keep assistantMu and the temporary token for the
+// agent's 15 minute client timeout. The abandoned handler finishes on its own (the request context is cancelled).
 func (t inproc) RoundTrip(r *http.Request) (*http.Response, error) {
 	r.RemoteAddr = "127.0.0.1:1"
 	rec := httptest.NewRecorder()
-	t.h.ServeHTTP(rec, r)
-	return rec.Result(), nil
+	done := make(chan any, 1)
+	go func() {
+		// net/http would recover a handler panic and drop the connection; here nobody else would. The panic is turned
+		// into a clear error response: recovering silently used to hand the tool whatever the handler had written so far
+		// (usually an empty 200), which the assistant read as "the call succeeded with nothing to report".
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("asistan araç çağrısı: panel işleyicisi çöktü (%s %s): %v\n%s", r.Method, r.URL.Path, p, debug.Stack())
+				done <- p
+				return
+			}
+			done <- nil
+		}()
+		t.h.ServeHTTP(rec, r)
+	}()
+	select {
+	case p := <-done:
+		if p != nil {
+			return inprocPanicResponse(r), nil
+		}
+		return rec.Result(), nil
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+}
+
+// inprocPanicResponse is the explicit 500 the tool sees when the panel handler panicked (the panic text stays in the
+// log, not in the answer).
+func inprocPanicResponse(r *http.Request) *http.Response {
+	rec := httptest.NewRecorder()
+	writeErr(rec, 500, "panel işlemi beklenmedik bir hatayla durdu; sonuç alınamadı (ayrıntı panel günlüğünde)")
+	res := rec.Result()
+	res.Request = r
+	return res
 }
 
 var assistantMu sync.Mutex // one conversation turn at a time keeps cost and load predictable
@@ -182,7 +219,10 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.st.DeleteToken(t.ID)
-	srv := &mcp.Server{BaseURL: "http://panel.internal", Token: secret, Client: &http.Client{Transport: inproc{s.self}}}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute) // covers the model calls AND the tool calls
+	defer cancel()
+	srv := &mcp.Server{BaseURL: "http://panel.internal", Token: secret, Ctx: ctx,
+		Client: &http.Client{Transport: inproc{s.self}, Timeout: 3 * time.Minute}}
 
 	var tools []assistant.Tool
 	for _, ti := range mcp.ToolInfos(assistantTools) {
@@ -190,8 +230,6 @@ func (s *Server) assistantChat(w http.ResponseWriter, r *http.Request) {
 	}
 	hc := *s.notifyHTTP() // refuses internal addresses
 	hc.Timeout = 3 * time.Minute
-	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Minute)
-	defer cancel()
 	reply, used, err := assistant.Chat(ctx, &hc, cfg, assistantSystem, b.Messages, tools, func(name string, args map[string]any) (string, error) {
 		if !assistantTools[name] {
 			return "", io.ErrUnexpectedEOF

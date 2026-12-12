@@ -111,7 +111,7 @@ func (h *pinstHost) Run(ctx context.Context, stdin, name string, args ...string)
 			return "", errNo
 		}
 		return b, nil
-	case name == "apt-get" && len(args) > 0 && args[0] == "update" && h.holdSys != nil:
+	case h.holdSys != nil && (name == "apt-get" && len(args) > 0 && args[0] == "update" || name == "env" && strings.Contains(c, "apt-get -o DPkg::Lock::Timeout=120 update -qq")):
 		hold, st := h.holdSys, h.sysStarted
 		h.mu.Unlock()
 		close(st)
@@ -677,7 +677,7 @@ func TestPHPJobRefusedDuringSysUpdates(t *testing.T) {
 			}
 		})
 	}
-	if l.phpj.snapshot() != nil || h.count("env DEBIAN_FRONTEND") != 0 {
+	if l.phpj.snapshot() != nil || h.count("env DEBIAN_FRONTEND") != 1 { // 1: the held `apt-get update` of SysUpdates itself
 		t.Fatalf("güncelleme sürerken PHP işi başladı: %v", h.cmds)
 	}
 	close(h.holdSys)

@@ -93,6 +93,22 @@ type newUserReq struct {
 	Email    string  `json:"email"`
 }
 
+// maxPasswordBytes: bcrypt 72 bayttan uzun parolada ErrPasswordTooLong döner (sessizce kırpmaz).
+// Sınır karakter değil BAYT sayar; çok baytlı (UTF-8) karakterler sınırı daha erken doldurur.
+const (
+	minPasswordBytes = 10
+	maxPasswordBytes = 72
+)
+
+// passwordProblem: yeni parola kuralı; geçerliyse boş, değilse kullanıcıya gösterilecek 400 mesajı.
+// Hesap açan/değiştiren TÜM uçlar bunu kullanır; aksi halde bcrypt hatası genel 500 olurdu.
+func passwordProblem(pw string) string {
+	if len(pw) < minPasswordBytes || len(pw) > maxPasswordBytes {
+		return "parola 10-72 bayt olmalı (Türkçe karakterler 2 bayt sayılır)"
+	}
+	return ""
+}
+
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	var b newUserReq
 	if err := decode(r, &b); err != nil {
@@ -104,8 +120,8 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "kullanıcı adı 3-64 karakter olmalı, boşluk içermemeli")
 		return
 	}
-	if len(b.Password) < 10 || len(b.Password) > 200 {
-		writeErr(w, 400, "parola 10-200 karakter olmalı")
+	if msg := passwordProblem(b.Password); msg != "" {
+		writeErr(w, 400, msg)
 		return
 	}
 	if !validRole(b.Role) {

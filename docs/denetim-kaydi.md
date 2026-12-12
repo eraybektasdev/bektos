@@ -50,6 +50,6 @@ Arama kutusu (gecikmeli), kullanıcı / işlem / durum seçicileri, IP kutusu, b
 
 ## Sınırlar
 
-- Kayıtlar silinmez ve bir saklama süresi yoktur; tablo `at` ve `actor` üzerinde indekslidir.
+- Saklama: 365 günden eski kayıtlar ve son 1.000.000 satırın dışında kalanlar silinir (panel açılırken ve her 1000 kayıttan sonra budanır). Tablo `at`, `actor`, `ip` ve `action` üzerinde indekslidir. Arama ve süzgeç seçenekleri ayrı bir salt okunur veritabanı bağlantısıyla ve 20 saniyelik süre sınırıyla çalışır; yavaş bir arama oturum/token doğrulamasını bekletmez, süre aşılırsa arama hata verir.
 - `ip` süzgeci tam eşleşmedir (CIDR yok); `facets` en çok 200 ayrık değer döner.
 - Tarih süzgeci sunucu saatinin unix zamanına göre çalışır; arayüz yerel günü RFC3339'a çevirir.

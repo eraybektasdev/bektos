@@ -31,8 +31,7 @@ func (l *Linux) WPUpdate(domain, target, slug string) (res sites.Result, err err
 	default:
 		return res, fmt.Errorf("geçersiz hedef")
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSiteWP(domain)() // the site's own lock only: wp-cli runs tenant code (sitelock.go)
 	plan := wpPlan{slug: slug}
 	switch target {
 	case "core":
@@ -57,7 +56,7 @@ type wpPlan struct {
 }
 
 // wpUpdateLocked is the guarded update: full backup first, update, load the site with every plugin and theme, and
-// restore the backup when anything failed. The caller holds l.mu and has validated domain and plan.
+// restore the backup when anything failed. The caller holds the site lock (lockSiteWP) and has validated domain and plan.
 func (l *Linux) wpUpdateLocked(ctx context.Context, domain string, plan wpPlan) (res sites.Result, err error) {
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
@@ -76,6 +75,11 @@ func (l *Linux) wpUpdateLocked(ctx context.Context, domain string, plan wpPlan) 
 		}
 		return l.H.Run(ctx, "", "runuser", append(a, args...)...)
 	}
+
+	// maintenance mode from before the backup until the end (also after an automatic restore): writes that arrive in
+	// between would be erased by the restore
+	release, _ := l.holdMaintenance(ctx, domain, add)
+	defer release()
 
 	pre, err := l.backupLocked(ctx, domain, false)
 	if err != nil {

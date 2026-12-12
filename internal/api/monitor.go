@@ -18,7 +18,8 @@ const (
 )
 
 type monitorState struct {
-	mu      sync.Mutex
+	mu      sync.Mutex // guards the fields below; never held across a slow call
+	usageMu sync.Mutex // one du/ps pass over all sites at a time (held across Usage(), mu is not)
 	usage   []sites.SiteUsage
 	usageAt time.Time
 	alerted map[string]string // kind -> level already written to the audit log
@@ -88,12 +89,26 @@ func (s *Server) metrics(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, resp)
 }
 
-// siteUsage runs `du` and `ps` for every site, so the answer is cached for a few minutes.
+// siteUsage runs `du` and `ps` for every site, so the answer is cached for a few minutes. The slow Usage() call runs
+// under usageMu only: mon.mu (which the minute sampler needs) is held just to read or store the cache, so a long
+// du cannot delay the sampler, its alerts or the metric history.
 func (s *Server) siteUsage(w http.ResponseWriter, r *http.Request) {
-	s.mon.mu.Lock()
-	defer s.mon.mu.Unlock()
-	if r.URL.Query().Get("fresh") == "" && s.mon.usage != nil && time.Since(s.mon.usageAt) < usageTTL {
-		writeJSON(w, 200, map[string]any{"sites": s.mon.usage, "at": s.mon.usageAt.Unix()})
+	fresh := r.URL.Query().Get("fresh") != ""
+	cached := func() bool {
+		s.mon.mu.Lock()
+		defer s.mon.mu.Unlock()
+		if !fresh && s.mon.usage != nil && time.Since(s.mon.usageAt) < usageTTL {
+			writeJSON(w, 200, map[string]any{"sites": s.mon.usage, "at": s.mon.usageAt.Unix()})
+			return true
+		}
+		return false
+	}
+	if cached() {
+		return
+	}
+	s.mon.usageMu.Lock()
+	defer s.mon.usageMu.Unlock()
+	if cached() { // another request filled the cache while this one waited
 		return
 	}
 	u, err := s.prov.Usage()
@@ -104,6 +119,9 @@ func (s *Server) siteUsage(w http.ResponseWriter, r *http.Request) {
 	if u == nil {
 		u = []sites.SiteUsage{}
 	}
-	s.mon.usage, s.mon.usageAt = u, time.Now()
-	writeJSON(w, 200, map[string]any{"sites": u, "at": s.mon.usageAt.Unix()})
+	now := time.Now()
+	s.mon.mu.Lock()
+	s.mon.usage, s.mon.usageAt = u, now
+	s.mon.mu.Unlock()
+	writeJSON(w, 200, map[string]any{"sites": u, "at": now.Unix()})
 }

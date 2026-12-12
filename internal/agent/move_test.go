@@ -89,6 +89,9 @@ func (h *mvHost) Run(_ context.Context, stdin, name string, args ...string) (str
 	if len(args) > 0 {
 		last = args[len(args)-1]
 	}
+	if name == "runuser" && len(args) == 6 && args[2] == "--" && args[3] == "cat" { // reads inside a site tree run as that site's user
+		name = "cat"
+	}
 	switch name {
 	case "cat":
 		if v, ok := h.files[last]; ok {
@@ -118,6 +121,8 @@ func (h *mvHost) Run(_ context.Context, stdin, name string, args ...string) (str
 		return strings.Join(h.kids(last), "\n"), nil
 	case "php":
 		return "8.3", nil
+	case "mktemp": // like the real tool: the template with its X run filled in
+		return strings.Replace(last, "XXXXXX", "Ab12Cd", 1), nil
 	case "id":
 		if h.users[last] {
 			return "uid=1", nil
@@ -241,11 +246,15 @@ func TestMovePreflight(t *testing.T) {
 
 func TestMovePreflightBlockers(t *testing.T) {
 	cases := map[string]func(h *mvHost){
-		"ek veritabanı":      func(h *mvHost) { h.extras = true },
-		"SFTP erişimi açık":  func(h *mvHost) { h.files[sftpState+"/"+mvOld] = "x" },
-		"ek SFTP hesabı":     func(h *mvHost) { h.files[sftpxState+"/"+mvOld+".json"] = `{"accounts":[{"name":"tasarimci","dir":"public"}]}` },
-		"site askıda":        func(h *mvHost) { h.files[suspendPath(mvOld, "json")] = `{"kind":"wordpress"}` },
-		"ek adresleri var":   func(h *mvHost) { h.files[caddyDir+"/blog."+mvOld+".caddy"] = sites.HostMarker(sites.HostEntry{Host: "blog." + mvOld, Kind: sites.HostSubdomain, Root: "blog"}, mvOld) + "\nblog { }\n" },
+		"ek veritabanı":     func(h *mvHost) { h.extras = true },
+		"SFTP erişimi açık": func(h *mvHost) { h.files[sftpState+"/"+mvOld] = "x" },
+		"ek SFTP hesabı": func(h *mvHost) {
+			h.files[sftpxState+"/"+mvOld+".json"] = `{"accounts":[{"name":"tasarimci","dir":"public"}]}`
+		},
+		"site askıda": func(h *mvHost) { h.files[suspendPath(mvOld, "json")] = `{"kind":"wordpress"}` },
+		"ek adresleri var": func(h *mvHost) {
+			h.files[caddyDir+"/blog."+mvOld+".caddy"] = sites.HostMarker(sites.HostEntry{Host: "blog." + mvOld, Kind: sites.HostSubdomain, Root: "blog"}, mvOld) + "\nblog { }\n"
+		},
 		"diskte yeterli":     func(h *mvHost) { h.freeKB = "1000" },
 		"zaten kullanılıyor": func(h *mvHost) { h.dirs[sitesRoot+"/"+mvNew] = true },
 		"sistem kullanıcısı": func(h *mvHost) { h.users[ident(mvNew)] = true },
@@ -285,7 +294,7 @@ func TestMoveRenameWordPress(t *testing.T) {
 	}
 	oid, nid := ident(mvOld), ident(mvNew)
 	// order: safety backup → new site → carried rules → verification → old site removed
-	order := []string{"tar --acls -czf", "useradd --create-home --home-dir " + sitesRoot + "/" + mvNew, "SOURCE", "search-replace https://" + mvOld + " https://" + mvNew,
+	order := []string{"tar --acls -czf", "useradd --create-home --home-dir " + sitesRoot + "/" + mvNew, "--defaults-extra-file", "search-replace https://" + mvOld + " https://" + mvNew,
 		"core is-installed", "userdel --remove " + oid}
 	last := -1
 	for _, o := range order {
@@ -317,8 +326,24 @@ func TestMoveRenameWordPress(t *testing.T) {
 	if !strings.Contains(cfg, "WP_MEMORY_LIMIT") || !strings.Contains(cfg, "'DB_NAME', '"+nid+"'") || strings.Contains(cfg, "oldpw") || strings.Contains(cfg, oid) || h.modes[sitesRoot+"/"+mvNew+"/public/wp-config.php"] != 0o640 {
 		t.Fatalf("wp-config:\n%s", cfg)
 	}
-	if !h.has("setfacl -x u:caddy " + sitesRoot + "/" + mvNew + "/public/wp-config.php") {
+	if !h.has("runuser -u " + ident(mvNew) + " -- setfacl -P -x u:caddy " + sitesRoot + "/" + mvNew + "/public/wp-config.php") {
 		t.Fatal("wp-config must stay hidden from the web server")
+	}
+	// both trees are tenant-controlled: their configs are read as the owning site user, never by a root `cat`
+	for _, home := range []string{sitesRoot + "/" + mvOld, sitesRoot + "/" + mvNew} {
+		for _, c := range h.cmds {
+			if c == "cat -- "+home+"/public/wp-config.php" {
+				t.Fatalf("root cat of a tenant config: %s", c)
+			}
+		}
+	}
+	if !h.has("runuser -u "+oid+" -- cat -- "+sitesRoot+"/"+mvOld+"/public/wp-config.php") || !h.has("runuser -u "+nid+" -- cat -- "+sitesRoot+"/"+mvNew+"/public/wp-config.php") {
+		t.Fatalf("configs must be read as their site users: %v", h.cmds)
+	}
+	for _, c := range h.cmds {
+		if strings.HasPrefix(c, "chown "+nid+":"+nid+" "+sitesRoot+"/"+mvNew+"/public/wp-config.php") {
+			t.Fatalf("chown that follows links: %s", c)
+		}
 	}
 	carried := false
 	for _, in := range h.stdins {
@@ -358,7 +383,7 @@ func TestMoveRenameWordPress(t *testing.T) {
 }
 
 func TestMoveRenameRollsBack(t *testing.T) {
-	for _, fail := range []string{"core is-installed", "php-fpm8.3 -t", "cp -a /etc/caddy/pages", "search-replace", "SOURCE", "cp -a " + backupRoot + "/.clone-"} {
+	for _, fail := range []string{"core is-installed", "php-fpm8.3 -t", "cp -a /etc/caddy/pages", "search-replace", "--defaults-extra-file", "cp -a " + backupRoot + "/.clone-"} {
 		h := newMV("wordpress")
 		h.dirs[pageDir(mvOld)] = true
 		h.failOn = fail
@@ -419,10 +444,10 @@ func TestMoveRenameStatic(t *testing.T) {
 	if strings.Contains(early, "mysql") || h.has("wp ") || h.has("php-fpm") {
 		t.Fatalf("a static rename touches no database or PHP: %v", h.cmds)
 	}
-	if h.has("find "+sitesRoot+"/"+mvNew+"/public ! -type f") {
+	if h.has("find " + sitesRoot + "/" + mvNew + "/public ! -type f") {
 		t.Fatal("own links must be kept on a rename (only imports drop them)")
 	}
-	if !h.has("userdel --remove " + ident(mvOld)) || res.Backup == "" {
+	if !h.has("userdel --remove "+ident(mvOld)) || res.Backup == "" {
 		t.Fatalf("old site not removed or no safety backup: %+v", res)
 	}
 	// failure: the new site goes, the old stays
@@ -466,9 +491,9 @@ func TestMoveInspect(t *testing.T) {
 	}
 	for listing, want := range map[string]string{
 		"public/wp-config.php\npublic/index.php": "yalnız dosyaları",
-		"db.sql":                                  "wp-config.php yok",
-		"releases/1/app.js\n.env":                 "Node/Next.js",
-		"notes.txt":                               "tanınan bir site yok",
+		"db.sql":                                 "wp-config.php yok",
+		"releases/1/app.js\n.env":                "Node/Next.js",
+		"notes.txt":                              "tanınan bir site yok",
 	} {
 		h.listing = listing
 		res, err := mv(h, "", sites.MoveOp{Op: "inspect", From: "kaynak.example.net", Archive: "20240101000000.tar.gz"})
@@ -513,7 +538,7 @@ func TestMoveImportWordPress(t *testing.T) {
 	}
 	// failure takes the half-built site out
 	h2 := &mvHost{files: map[string]string{backupRoot + "/kaynak.example.net/20240101000000.tar.gz": "x"}, dirs: map[string]bool{}, modes: map[string]os.FileMode{}, users: map[string]bool{},
-		listing: "db.sql\npublic/wp-config.php", siteurl: "https://kaynak.example.net", failOn: "SOURCE"}
+		listing: "db.sql\npublic/wp-config.php", siteurl: "https://kaynak.example.net", failOn: "--defaults-extra-file"}
 	if _, err := mv(h2, "", sites.MoveOp{Op: "import", From: "kaynak.example.net", Archive: "20240101000000.tar.gz", To: mvNew}); err == nil {
 		t.Fatal("expected failure")
 	}

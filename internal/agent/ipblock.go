@@ -193,8 +193,7 @@ func (l *Linux) IPBlock(domain string, op sites.IPBlockOp) (res sites.IPBlockRes
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	suspended := l.isSuspended(ctx, domain)
 	vhost := caddyDir + "/" + domain + ".caddy"

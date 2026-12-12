@@ -18,6 +18,8 @@ import (
 type (
 	absFn  func(p string, follow bool) (string, error)
 	userFn func(stdin, name string, args ...string) (string, error)
+	// userLinesFn runs a command as the site user and streams its output line by line (no size cap).
+	userLinesFn func(name string, args []string, fn func(line string) error) error
 )
 
 func statKind(u userFn, f string) (dir bool, kind string) {
@@ -130,7 +132,13 @@ func (l *Linux) filesZip(op sites.FileOp, abs absFn, u userFn, rootReal, protect
 			}
 		}
 	}
-	tmp := dest + ".bektos-new"
+	// Rastgele ad: Info-ZIP var olan arşive girdi EKLER; önceki bir işlemden (zaman aşımı, ajan yeniden
+	// başlaması) kalan sabit adlı yarım arşiv yeni içerikle karışırdı, eşzamanlı iki işlem de çakışırdı.
+	suffix, err := randHex(4)
+	if err != nil {
+		return res, err
+	}
+	tmp := dest + "." + suffix + ".bektos-new"
 	args := []string{"-C", rootReal, "zip", "-r", "-q", "-y", "-X", tmp}
 	args = append(args, names...)
 	args = append(args, "-x", strings.TrimPrefix(tmp, rootReal+"/")) // never pack the archive into itself
@@ -170,7 +178,7 @@ func zipEntryOK(n string) bool {
 
 // filesUnzip extracts a .zip that is already in the root. Refused: archives with links (a link could point outside
 // and later entries write through it), path tricks, absurd sizes. Existing files are kept unless Overwrite is set.
-func (l *Linux) filesUnzip(op sites.FileOp, abs absFn, u userFn, rootReal, protected string) (res sites.FileResult, err error) {
+func (l *Linux) filesUnzip(op sites.FileOp, abs absFn, u userFn, ul userLinesFn, rootReal, protected string) (res sites.FileResult, err error) {
 	z, e := abs(op.Path, true)
 	if e != nil {
 		return res, e
@@ -207,35 +215,53 @@ func (l *Linux) filesUnzip(op sites.FileOp, abs absFn, u userFn, rootReal, prote
 	if isDir, _ := statKind(u, dest); !isDir {
 		return res, fmt.Errorf("hedef bir klasör olmalı")
 	}
-	info, e := u("", "zipinfo", "--", z)
-	if e != nil && info == "" {
+	// Both listings are streamed: Host.Run keeps only the first MiB of an output, and an archive may hold up to
+	// MaxUnzipFiles entries (several MiB of listing), so a link entry or a bad path in the middle must not be able to hide.
+	var (
+		count    int
+		size     int64
+		haveInfo bool
+		hasLink  bool
+	)
+	_ = ul("zipinfo", []string{"--", z}, func(line string) error {
+		if zipinfoLinkRe.MatchString(line) {
+			hasLink = true
+		}
+		if m := zipinfoTotalRe.FindStringSubmatch(line); m != nil {
+			count, _ = strconv.Atoi(m[1])
+			size, _ = strconv.ParseInt(m[2], 10, 64)
+			haveInfo = true
+		}
+		return nil
+	})
+	if !haveInfo {
 		return res, fmt.Errorf("arşiv okunamadı (bozuk ya da zip değil)")
 	}
-	m := zipinfoTotalRe.FindStringSubmatch(info)
-	if m == nil {
-		return res, fmt.Errorf("arşiv okunamadı (bozuk ya da zip değil)")
-	}
-	count, _ := strconv.Atoi(m[1])
-	size, _ := strconv.ParseInt(m[2], 10, 64)
 	if count > sites.MaxUnzipFiles || size > sites.MaxUnzipBytes {
 		return res, fmt.Errorf("arşiv çok büyük (en fazla %d dosya, %d GB açılmış boyut)", sites.MaxUnzipFiles, sites.MaxUnzipBytes>>30)
 	}
-	if zipinfoLinkRe.MatchString(info) {
+	if hasLink {
 		return res, fmt.Errorf("arşivde sembolik bağlantı var; güvenlik için açılmaz")
 	}
-	list, _ := u("", "zipinfo", "-1", "--", z)
 	topLevelProtected := false
-	for _, n := range strings.Split(list, "\n") {
+	var badName error
+	if e := ul("zipinfo", []string{"-1", "--", z}, func(n string) error {
 		n = strings.TrimRight(n, "\r")
 		if n == "" {
-			continue
+			return nil
 		}
 		if !zipEntryOK(n) {
-			return res, fmt.Errorf("arşivde geçersiz yol var; açılmaz: %q", clipStr(n, 80))
+			badName = fmt.Errorf("arşivde geçersiz yol var; açılmaz: %q", clipStr(n, 80))
+			return badName
 		}
 		if path.Clean(n) == "wp-config.php" {
 			topLevelProtected = true
 		}
+		return nil
+	}); badName != nil {
+		return res, badName
+	} else if e != nil {
+		return res, fmt.Errorf("arşiv içeriği denetlenemedi: %s", shortErr(e))
 	}
 	args := []string{"-q", "-n", "-d", dest, z}
 	if op.Overwrite {
@@ -290,7 +316,11 @@ func (l *Linux) filesTrash(op sites.FileOp, abs absFn, u userFn, rootReal, trash
 			return res, fmt.Errorf("çöp kutusu dolu (%d öğe): önce boşaltın ya da kalıcı silin", sites.MaxTrashEntries)
 		}
 		_, typ := statKind(u, f)
-		id := strconv.FormatInt(time.Now().Unix(), 10) + "-" + randHex(4)
+		suffix, e := randHex(4)
+		if e != nil {
+			return res, e
+		}
+		id := strconv.FormatInt(time.Now().Unix(), 10) + "-" + suffix
 		dir := trashDir + "/" + id
 		if _, e := u("", "mkdir", "-m", "0700", "--", dir); e != nil {
 			return res, e

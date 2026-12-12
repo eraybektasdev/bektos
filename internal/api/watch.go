@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,11 @@ type watchState struct {
 	sslLast time.Time
 	// sftpLast: ek SFTP hesaplarının kota denetiminin son zamanı
 	sftpLast time.Time
+	// linkLast: site public/ ağaçlarındaki dışarı çıkan sembolik bağ taramasının son zamanı
+	linkLast time.Time
+	// linkBusy: bir bağ taraması sürüyor (yenisi başlamaz); linkWG testlerin taramanın bitmesini beklemesi içindir
+	linkBusy bool
+	linkWG   sync.WaitGroup
 	// pruneLast: uptime geçmişinin son temizlik zamanı
 	pruneLast time.Time
 	// trafik toplama (internal/api/traffic.go): son toplama zamanı ve erişim günlüğünün açık olup olmadığı (0 bilinmiyor, 1 açık, 2 kapalı)
@@ -133,6 +139,7 @@ func (s *Server) watchOnce(now time.Time) {
 	s.watchSites(now)
 	s.watchSSL(now)
 	s.watchSFTPQuota(now)
+	s.watchSiteLinks(now)
 	s.collectTraffic(now, trafficEvery)
 }
 
@@ -218,9 +225,51 @@ func (s *Server) watchSites(now time.Time) {
 		}
 	}
 	s.watch.mu.Unlock()
-	for _, e := range events {
+	for _, e := range collapseSiteEvents(events) {
 		s.emit(e)
 	}
+}
+
+// siteFloodMax: a round that takes more sites down (or brings more back) than this is reported as ONE event. When
+// Caddy or the server's network fails, every probe fails together: 150 separate crit rows, webhook posts and mails
+// bury the real cause and get the webhook rate-limited.
+const siteFloodMax = 5
+
+// collapseSiteEvents merges the "site down" and the "site back" events of one round when there are too many of them.
+func collapseSiteEvents(events []Event) []Event {
+	var down, up, rest []Event
+	for _, e := range events {
+		switch {
+		case e.Kind == "site_down" && e.Level == "crit":
+			down = append(down, e)
+		case e.Kind == "site_down" && e.Level == "info":
+			up = append(up, e)
+		default:
+			rest = append(rest, e)
+		}
+	}
+	merge := func(list []Event, level, title, tail string) {
+		if len(list) <= siteFloodMax {
+			rest = append(rest, list...)
+			return
+		}
+		sort.SliceStable(list, func(i, j int) bool { return list[i].Site < list[j].Site })
+		names := make([]string, 0, 10)
+		for i, e := range list {
+			if i == 10 {
+				break
+			}
+			names = append(names, e.Site)
+		}
+		body := strings.Join(names, ", ")
+		if len(list) > len(names) {
+			body += fmt.Sprintf(" ve %d site daha", len(list)-len(names))
+		}
+		rest = append(rest, Event{Kind: "site_down", Level: level, Title: fmt.Sprintf(title, len(list)), Body: body + ". " + tail})
+	}
+	merge(down, "crit", "%d site aynı anda yanıt vermiyor", "Birden çok site birlikte düştüyse sorun genellikle tek tek sitelerde değil Caddy'de ya da sunucuda: Caddy durumunu ve sunucu ağını kontrol edin.")
+	merge(up, "info", "%d site yeniden çalışıyor", "")
+	return rest
 }
 
 func (s *Server) watchSSL(now time.Time) {

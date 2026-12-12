@@ -214,6 +214,7 @@ func (l *Linux) docrootDirs(ctx context.Context, public string) []string {
 // was created, newest last, so a failed operation can take it back.
 func (l *Linux) ensureDocroot(ctx context.Context, primary, public, root string) (made []string, created bool, err error) {
 	id := ident(primary)
+	home := sitesRoot + "/" + primary
 	cur := public
 	for _, seg := range strings.Split(root, "/") {
 		cur += "/" + seg
@@ -229,7 +230,8 @@ func (l *Linux) ensureDocroot(ctx context.Context, primary, public, root string)
 			l.undoDocroot(ctx, made)
 			return nil, false, fmt.Errorf("%s adında bir dosya var; başka bir klasör adı seçin", strings.TrimPrefix(cur, public+"/"))
 		}
-		if _, e := l.H.Run(ctx, "", "install", "-d", "-o", id, "-g", id, "-m", "0750", cur); e != nil {
+		// created through descriptors below the site home: a link swapped in for public/ or a parent cannot redirect it
+		if e := l.mkdirOwned(ctx, home, cur, 0o750, id); e != nil {
 			l.undoDocroot(ctx, made)
 			return nil, false, fmt.Errorf("belge kökü oluşturulamadı: %s", shortErr(e))
 		}
@@ -242,8 +244,7 @@ func (l *Linux) ensureDocroot(ctx context.Context, primary, public, root string)
 	}
 	if created {
 		idx := cur + "/index.html"
-		if e := l.H.WriteFile(idx, []byte(hostIndexHTML), 0o644); e == nil {
-			_, _ = l.H.Run(ctx, "", "chown", id+":"+id, idx)
+		if e := l.writeOwned(ctx, home, idx, []byte(hostIndexHTML), 0o644, id); e == nil {
 			made = append(made, idx)
 		}
 	}
@@ -267,8 +268,7 @@ func (l *Linux) Hosts(domain string, op sites.HostOp) (res sites.HostResult, err
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	home := sitesRoot + "/" + domain
 	public := home + "/public"

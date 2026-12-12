@@ -1,4 +1,5 @@
 "use client";
+import { StatCard, EmptyState } from "../../components/ingot/shell/kit";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tabs } from "../../components/ingot/shell/kit";
 import { blockIpDialog, openIpBlockFor } from "./ipblock";
@@ -104,7 +105,7 @@ export default function LogsAll({ ui, api, sites, me, h }) {
 
   return <>
     <PageHeader title="Günlükler" sub="Bir site seçin; erişim, uygulama, WordPress hata ayıklama ve panel denetim günlüklerini arayın, kopyalayın ya da indirin." />
-    {sites.length === 0 ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Henüz site yok</p></div> : <>
+    {sites.length === 0 ? <div className="ig-card"><EmptyState title="Henüz site yok" description="İlgili siteleri oluşturduğunuzda bu bölümden yönetebilirsiniz." site /></div> : <>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
         <select className="ig-field" aria-label="Site" style={{ maxWidth: 280 }} value={siteId} onChange={(e) => setSiteId(e.target.value)}>
           {sites.map((s) => <option key={s.id} value={String(s.id)}>{s.domain}</option>)}</select>

@@ -1,4 +1,5 @@
 "use client";
+import { EmptyState } from "../../components/ingot/shell/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DataTable, Modal } from "../../components/ingot/shell/kit";
 import { fanOut } from "./shared";
@@ -146,10 +147,7 @@ export default function SitesOverview({ ui, api, sites, me, h }) {
     {fails > 0 && <div className="bk-banner" data-tone="warn"><span>Bazı veriler alınamadı</span><button className="ig-ghost" onClick={() => load(false)}>Yeniden dene</button></div>}
     {progress && <div className="bk-banner" data-tone="info"><span>⏳ {progress.label} {progress.done}/{progress.total}</span></div>}
     {sites.length === 0
-      ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}>
-          <p>Henüz site yok</p>
-          {me.role !== "client" && <button className="ig-primary" onClick={() => h.goto("newsite")}>Yeni site</button>}
-        </div>
+      ? <div className="ig-card"><EmptyState title="Henüz site yok" description="Yeni sitenizi oluşturun; kaynak kullanımı, SSL ve yedek bilgilerini buradan takip edin." site /></div>
       : <DataTable title="Siteler" rows={sites.map((s) => ({ ...s, id: String(s.id) }))} toolbar={toolbar}
           tabs={{ label: "Tür", value: tabOf, options: [...new Set(sites.map(tabOf))] }}
           searchText={(s) => s.domain} empty="Eşleşen site yok." columns={columns}

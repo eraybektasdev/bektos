@@ -40,7 +40,7 @@ func (b *bxHost) Run(ctx context.Context, stdin, name string, args ...string) (s
 			return "", nil
 		}
 		return "", errNo
-	case name == "test" && len(args) > 0 && args[0] == "-d" && strings.Contains(c, "/.restore-path/"):
+	case name == "test" && len(args) > 0 && args[0] == "-d" && strings.Contains(c, "/.restore-path-"):
 		b.rec(c)
 		if b.dir {
 			return "", nil
@@ -169,7 +169,7 @@ func TestRestoreScopedArchives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !h.has("mysql w") || h.has("/.public.old") || h.has("chown -R") {
+	if !h.has("--defaults-extra-file") || h.has("/.public.old") || h.has("chown -R") {
 		t.Fatalf("db-only restore must not swap files: %v", h.cmds)
 	}
 	if !strings.Contains(strings.Join(res.Steps, "|"), "veritabanı geri yüklendi") || strings.Contains(strings.Join(res.Steps, "|"), "dosyalar geri yüklendi") {
@@ -185,7 +185,7 @@ func TestRestoreScopedArchives(t *testing.T) {
 	if _, err := (&Linux{H: h}).Restore("ornek.com", "20200101000000-files.tar.gz"); err != nil {
 		t.Fatal(err)
 	}
-	if h.has("mysql w") || !h.has("/.public.old") {
+	if h.has("--defaults-extra-file") || !h.has("/.public.old") {
 		t.Fatalf("files-only restore: %v", h.cmds)
 	}
 	if h.has("mysqldump") {
@@ -270,14 +270,14 @@ func TestRestorePathOrderAndConfinement(t *testing.T) {
 		t.Fatalf("the safety copy of a file restore must not dump the database: %v", h.cmds)
 	}
 	ex := h.cmds[extract]
-	if !strings.HasSuffix(ex, " -- public/wp-content/uploads/a.jpg") || !strings.Contains(ex, "-C "+sitesRoot+"/ornek.com/.restore-path") {
+	if !strings.HasSuffix(ex, " -- public/wp-content/uploads/a.jpg") || !strings.Contains(ex, "-C "+sitesRoot+"/.restore-path-ornek.com") {
 		t.Fatalf("extract: %s", ex)
 	}
 	// the copy into the live tree runs as the site's own user, never as root
-	if c := h.cmds[cp]; !strings.HasPrefix(c, "runuser -u "+ident("ornek.com")+" -- cp -aT -- "+sitesRoot+"/ornek.com/.restore-path/public/wp-content/uploads/a.jpg "+sitesRoot+"/ornek.com/public/wp-content/uploads/a.jpg") {
+	if c := h.cmds[cp]; !strings.HasPrefix(c, "runuser -u "+ident("ornek.com")+" -- cp -aT -- "+sitesRoot+"/.restore-path-ornek.com/public/wp-content/uploads/a.jpg "+sitesRoot+"/ornek.com/public/wp-content/uploads/a.jpg") {
 		t.Fatalf("cp: %s", c)
 	}
-	if !h.has("runuser -u "+ident("ornek.com")+" -- mkdir -p -- "+sitesRoot+"/ornek.com/public/wp-content/uploads") || !h.has("rm -rf -- "+sitesRoot+"/ornek.com/.restore-path") {
+	if !h.has("runuser -u "+ident("ornek.com")+" -- mkdir -p -- "+sitesRoot+"/ornek.com/public/wp-content/uploads") || !h.has("rm -rf -- "+sitesRoot+"/.restore-path-ornek.com") {
 		t.Fatalf("parent dir / cleanup: %v", h.cmds)
 	}
 	if len(res.Steps) != 3 || !strings.Contains(res.Steps[2], "wp-content/uploads/a.jpg") {
@@ -289,7 +289,7 @@ func TestRestorePathOrderAndConfinement(t *testing.T) {
 	if _, err := (&Linux{H: hd}).BackupAdmin("ornek.com", sites.BackupOp{Op: "restore_path", Name: "20200101000000.tar.gz", Path: "wp-content/uploads/"}); err != nil {
 		t.Fatal(err)
 	}
-	if !hd.has("mkdir -p -- "+sitesRoot+"/ornek.com/public/wp-content/uploads") || !hd.has("cp -aT -- "+sitesRoot+"/ornek.com/.restore-path/public/wp-content/uploads "+sitesRoot+"/ornek.com/public/wp-content/uploads") {
+	if !hd.has("mkdir -p -- "+sitesRoot+"/ornek.com/public/wp-content/uploads") || !hd.has("cp -aT -- "+sitesRoot+"/.restore-path-ornek.com/public/wp-content/uploads "+sitesRoot+"/ornek.com/public/wp-content/uploads") {
 		t.Fatalf("folder restore: %v", hd.cmds)
 	}
 }
@@ -341,7 +341,7 @@ func TestRestorePathRefusals(t *testing.T) {
 	if err := run(h, "index.php"); err == nil || !strings.Contains(err.Error(), "güvenlik yedeği") {
 		t.Fatalf("copy failure message: %v", err)
 	}
-	if !h.has("rm -rf -- " + sitesRoot + "/ornek.com/.restore-path") {
+	if !h.has("rm -rf -- " + sitesRoot + "/.restore-path-ornek.com") {
 		t.Fatal("stage must be cleaned up after a failure")
 	}
 }

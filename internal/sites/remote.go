@@ -11,8 +11,11 @@ type RemoteConfig struct {
 	Prefix     string `json:"prefix"`
 	AccessKey  string `json:"access_key"`
 	SecretKey  string `json:"secret_key"`           // blank on an existing config = keep the stored one
-	Passphrase string `json:"passphrase,omitempty"` // blank = upload unencrypted
-	Keep       int    `json:"keep"`
+	Passphrase string `json:"passphrase,omitempty"` // blank on an existing config = keep the stored one (turn encryption off with ClearPassphrase)
+	// ClearPassphrase switches encryption off: new copies are uploaded unencrypted, and the encrypted copies already in
+	// the depot can no longer be opened without the passphrase.
+	ClearPassphrase bool `json:"clear_passphrase,omitempty"`
+	Keep            int  `json:"keep"`
 }
 
 type RemoteStatus struct {

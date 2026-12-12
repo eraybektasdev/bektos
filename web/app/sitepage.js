@@ -1,7 +1,10 @@
 "use client";
 import { confirmDialog } from "./dialogs";
-import { useEffect, useState } from "react";
-import { Tabs } from "../components/ingot/shell/kit";
+import { useEffect, useRef, useState } from "react";
+import { freshFor } from "./fresh.mjs";
+import { Tabs, IconBadge, Icons as I } from "../components/ingot/shell/kit";
+import SitePhpSettings from "./php-settings";
+import { subjectVisual } from "../components/ingot/shell/visuals";
 import { DNS_STATUS } from "./screens/shared";
 import { SiteScanPanel } from "./screens/scan_report";
 import { openRedirectsFor } from "./screens/redirects";
@@ -18,30 +21,34 @@ const when = (v) => new Date(v).toLocaleString("tr-TR");
 export default function SitePage({ ui, api, site, h, onBack, canEdit, canScan = true, busy, tab: tabProp, onTab }) {
   const { Card, PageHeader, Btn, Note, Pill, FieldRow, Switch, Txt } = ui;
   const susp = site.status === "suspended";
+  const statusLabel = ({ active: "Etkin", running: "Çalışıyor", ready: "Hazır", deployed: "Yayında", suspended: "Askıda" })[site.status] || site.status;
   const wp = site.kind === "wordpress", app = site.kind === "nextjs" || site.kind === "node";
   // Katalogdan kurulan "php" türünde panel yedeği, dosya yöneticisi, zamanlı görevler, kaynak sınırları ve askıya alma yok
   // (API bu türü reddeder; bkz. docs/uygulama-katalogu.md): bu kutucuklar hiç gösterilmez.
   const phpApp = site.kind === "php";
   const [tabLocal, setTabLocal] = useState("overview");
   const [d, setD] = useState({});
+  // Site değişince bileşen yeniden bağlanmaz: önceki sitenin gecikmiş yanıtları yeni sitenin durumunu ezmesin.
+  const idRef = useRef(site.id); idRef.current = site.id;
+  const fresh = (fn) => freshFor(() => idRef.current, site.id, fn);
   const load = () => {
     const g = (p) => api(p).catch(() => null);
     const jobs = [g("/system/usage"), g("/ssl"), phpApp ? Promise.resolve([]) : g("/sites/" + site.id + "/backups")];
     if (wp) jobs.push(g("/sites/" + site.id + "/wp"), g("/sites/" + site.id + "/php"));
-    Promise.all(jobs).then(([us, ssl, bk, wpi, php]) => setD({
+    Promise.all(jobs).then(fresh(([us, ssl, bk, wpi, php]) => setD({
       usage: ((us && us.sites) || []).find((x) => x.domain === site.domain), cert: (Array.isArray(ssl) ? ssl : []).find((x) => x.domain === site.domain), backups: Array.isArray(bk) ? bk : [], wp: wpi, wpErr: wp && !wpi, php,
-    }));
+    })));
   };
   const [al, setAl] = useState(null); const [alNew, setAlNew] = useState("");
-  const loadAl = () => api("/sites/" + site.id + "/domains").then((r) => setAl(r.aliases || [])).catch(() => setAl([]));
-  const alAdd = () => h.run("Yönlendirme ekleniyor…", async () => { const r = await api("/sites/" + site.id + "/domains", "POST", { alias: alNew.trim().toLowerCase() }); setAl(r.aliases || []); setAlNew(""); h.ok((r.steps || []).join(" · ")); });
-  const alDel = async (a) => (await confirmDialog(a + " yönlendirmesi kaldırılsın mı?", { danger: true, okLabel: "Kaldır" })) && h.run("Kaldırılıyor…", async () => { const r = await api("/sites/" + site.id + "/domains", "DELETE", { alias: a }); setAl(r.aliases || []); });
+  const loadAl = () => api("/sites/" + site.id + "/domains").then(fresh((r) => setAl(r.aliases || []))).catch(fresh(() => setAl([])));
+  const alAdd = () => h.run("Yönlendirme ekleniyor…", async () => { const r = await api("/sites/" + site.id + "/domains", "POST", { alias: alNew.trim().toLowerCase() }); fresh(() => { setAl(r.aliases || []); setAlNew(""); })(); h.ok((r.steps || []).join(" · ")); });
+  const alDel = async (a) => (await confirmDialog(a + " yönlendirmesi kaldırılsın mı?", { danger: true, okLabel: "Kaldır" })) && h.run("Kaldırılıyor…", async () => { const r = await api("/sites/" + site.id + "/domains", "DELETE", { alias: a }); fresh(() => setAl(r.aliases || []))(); });
   const [dc, setDc] = useState(null); // GET /sites/{id}/dns-check | { error }
   const loadDc = () => { const id = site.id; setDc(null); api("/sites/" + id + "/dns-check").then((r) => setDc({ id, ...r })).catch((e) => setDc({ id, error: e.message || "hata" })); };
   const [lg, setLg] = useState(null);
-  const loadLg = () => { setLg(null); api("/sites/" + site.id + "/logs/site").then(setLg).catch(() => setLg({ access_enabled: false, access: [] })); };
+  const loadLg = () => { setLg(null); api("/sites/" + site.id + "/logs/site").then(fresh(setLg)).catch(fresh(() => setLg({ access_enabled: false, access: [] }))); };
   const [sw, setSw] = useState(null);
-  const loadSw = () => { if (wp) api("/sites/" + site.id + "/wp/settings").then(setSw).catch(() => {}); };
+  const loadSw = () => { if (wp) api("/sites/" + site.id + "/wp/settings").then(fresh(setSw)).catch(() => {}); };
   useEffect(() => { setD({}); setSw(null); setAl(null); setDc(null); load(); loadSw(); loadAl(); loadDc(); }, [site.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const url = "https://" + site.domain;
@@ -51,14 +58,14 @@ export default function SitePage({ ui, api, site, h, onBack, canEdit, canScan = 
   const upd = d.wp ? (d.wp.core_update ? 1 : 0) + (d.wp.plugins || []).filter((p) => p.update_version).length + (d.wp.themes || []).filter((p) => p.update_version).length : 0;
   const lastBk = (d.backups || [])[0];
 
-  const Tile = ({ title, desc, label, onClick, tone, hidden, keep }) => hidden ? null : (
-    <div className="ig-list-row" style={{ alignItems: "center" }}>
-      <div style={{ flex: 1, minWidth: 0 }}><span className="ig-strong">{title}</span><Note>{desc}</Note></div>
-      <Btn kind={tone} disabled={!!busy || (susp && !keep)} onClick={onClick}>{label}</Btn>
-    </div>);
+  const Tile = ({ title, desc, label, onClick, tone, hidden, keep }) => {
+    if (hidden) return null;
+    const v = subjectVisual(title);
+    return <button type="button" className="bk-tool" data-accent={tone === "danger" ? "red" : v.tone} disabled={!!busy || (susp && !keep)} onClick={onClick}><IconBadge icon={v.icon} tone={tone === "danger" ? "red" : v.tone} /><span><strong>{title}</strong><small>{desc}</small><span className="bk-tool-label">{label}</span></span><I.ChevronRight size={15} /></button>;
+  };
 
-  const tabs = [{ id: "overview", label: "Genel" }, ...(wp ? [{ id: "wp", label: "WordPress", count: upd || undefined }] : []), ...(app ? [{ id: "app", label: "Uygulama" }] : []),
-    { id: "domains", label: "Alan adları" }, { id: "logs", label: "Günlükler" }, { id: "data", label: "Dosya ve veri" }, ...(phpApp ? [] : [{ id: "backups", label: "Yedekler", count: (d.backups || []).length || undefined }]), { id: "security", label: "Güvenlik" }, { id: "advanced", label: "Gelişmiş" }];
+  const tabs = [{ id: "overview", label: "Genel", icon: I.LayoutDashboard }, ...(wp ? [{ id: "wp", label: "WordPress", icon: I.Layers, count: upd || undefined }] : []), ...(app ? [{ id: "app", label: "Uygulama" }] : []),
+    ...(wp ? [{ id: "php", label: "PHP ayarları", icon: I.Hammer }] : []), { id: "domains", label: "Alan adları", icon: I.Globe }, { id: "logs", label: "Günlükler", icon: I.FileText }, { id: "data", label: "Dosya ve veri", icon: I.Folder }, ...(phpApp ? [] : [{ id: "backups", label: "Yedekler", icon: I.CloudServer, count: (d.backups || []).length || undefined }]), { id: "security", label: "Güvenlik", icon: I.Shield }, { id: "advanced", label: "Gelişmiş", icon: I.Settings }];
   // Sekme adreste tutulur (#/site/12/domains); bu site türünde olmayan bir sekme adı "Genel"e düşer.
   const tab = tabs.some((t) => t.id === (tabProp || tabLocal)) ? (tabProp || tabLocal) : "overview";
   const setTab = onTab || setTabLocal;
@@ -69,8 +76,8 @@ export default function SitePage({ ui, api, site, h, onBack, canEdit, canScan = 
   const dnsMain = dcOk && !dcOk.error ? dnsPill({ status: dcOk.status }) : dcOk ? <span title={dcOk.error}><Pill>DNS denetlenemedi</Pill></span> : null;
   const certPill = d.cert ? <Pill tone={d.cert.status === "ok" ? "pos" : d.cert.status === "pending" ? "neutral" : "neg"}>{d.cert.status === "ok" ? "SSL geçerli · " + d.cert.days_left + " gün" : d.cert.status === "pending" ? "SSL bekliyor" : "SSL sorunlu"}</Pill> : null;
 
-  return <>
-    <PageHeader title={site.domain} sub={[{ wordpress: "WordPress", nextjs: "Next.js", node: "Node.js", static: "Statik site", php: "PHP uygulaması" }[site.kind] || site.kind, d.php && "PHP " + d.php.version, d.wp && "WordPress " + d.wp.core, susp ? "askıda" : site.status].filter(Boolean).join(" · ")}
+  return <div className="bk-site-page bk-stack">
+    <PageHeader title={site.domain} sub={[{ wordpress: "WordPress", nextjs: "Next.js", node: "Node.js", static: "Statik site", php: "PHP uygulaması" }[site.kind] || site.kind, d.php && "PHP " + d.php.version, d.wp && "WordPress " + d.wp.core, statusLabel].filter(Boolean).join(" · ")}
       actions={<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><Btn onClick={onBack}>← Siteler</Btn><a className="ig-btn" href={url} target="_blank" rel="noreferrer">Siteyi aç</a>
         {wp && <Btn kind="primary" disabled={!!busy} onClick={wpLogin}>WordPress paneline gir</Btn>}</div>} />
     {susp && <Note>Bu site askıda: ziyaretçiler 503 görür; zamanlı görevler ve yedekler durdu. Değiştirmek için önce Gelişmiş sekmesinden geri açın.</Note>}
@@ -78,7 +85,7 @@ export default function SitePage({ ui, api, site, h, onBack, canEdit, canScan = 
 
     {tab === "overview" && <>
       <div className="bk-form">
-        <Card title="Durum"><div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><Pill tone={site.status === "active" ? "pos" : susp ? "warn" : "neutral"}>{susp ? "askıda" : site.status}</Pill>{certPill}{dnsMain}</div></Card>
+        <Card title="Durum"><div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><Pill tone={site.status === "active" ? "pos" : susp ? "warn" : "neutral"}>{statusLabel}</Pill>{certPill}{dnsMain}</div></Card>
         <Card title="Disk"><div style={{ fontSize: 24, fontWeight: 600 }}>{d.usage ? KB(d.usage.disk_kb) : "–"}</div><Note>{d.usage ? "yedekler: " + KB(d.usage.backup_kb) : "ölçüm yok"}</Note></Card>
         <Card title="Bellek / işlemci"><div style={{ fontSize: 24, fontWeight: 600 }}>{d.usage ? KB(d.usage.rss_kb) : "–"}</div><Note>{d.usage ? "%" + d.usage.cpu.toFixed(1) + " işlemci · " + d.usage.procs + " süreç" : "ölçüm yok"}</Note></Card>
         {!phpApp && <Card title="Son yedek"><div style={{ fontSize: 16, fontWeight: 600 }}>{lastBk ? when(lastBk.created_at) : "Yok"}</div><Note>{lastBk ? KB(lastBk.size / 1024) : "henüz yedek alınmadı"}</Note></Card>}
@@ -89,14 +96,30 @@ export default function SitePage({ ui, api, site, h, onBack, canEdit, canScan = 
         {d.php && <FieldRow label="PHP" value={"PHP " + d.php.version + " · bellek " + (d.php.settings.memory_limit || d.php.defaults.memory_limit) + " · yükleme " + (d.php.settings.upload_max_filesize || d.php.defaults.upload_max_filesize)} />}
         {((d.wp.core_modified || []).length > 0 || (d.wp.uploads_php || []).length > 0) && <div className="bk-banner" data-tone="neg" style={{ marginTop: 8 }}><span>Şüpheli dosyalar var: {(d.wp.core_modified || []).length} değişmiş çekirdek dosyası, {(d.wp.uploads_php || []).length} yüklemelerde PHP dosyası. Güvenlik sekmesinden tarayın.</span></div>}
       </Card>}
-      <Card title="Hızlı işlemler">
-        {phpApp && <Note>Bu PHP uygulamasında panel yedeği, dosya yöneticisi, zamanlı görev ekranı, kaynak sınırları ve askıya alma kullanılamaz. Veriyi kendiniz yedekleyin; dosyalara SFTP ile erişin.</Note>}
-        <Tile hidden={phpApp} title="Yedek al" desc="Şimdi tam yedek (dosyalar + veritabanı)." label="Yedek al" onClick={() => h.backupNow(site).then(load)} />
-        <Tile hidden={!wp} title="Güncelle" desc="Çekirdek, eklentiler ve temalar. Önce yedek alınır; site açılmazsa geri döner." label={upd ? upd + " güncellemeyi kur" : "Güncelle"} onClick={() => h.updateWP(site)} />
-        <Tile hidden={!app} title="Yeniden yayınla" desc="Depodan yeni sürümü çekip derler ve yayına alır." label="Yayınla" onClick={() => h.deploy(site)} />
-        <Tile hidden={phpApp} title="Dosya yöneticisi" desc="Dosyalara göz atın, düzenleyin, yükleyin." label="Aç" onClick={() => h.files(site)} />
-      </Card>
+      <div className="bk-site-tools">
+        <Card title="Dosyalar ve veritabanları" icon={I.Folder} tone="blue"><div className="bk-tool-grid">
+          <Tile hidden={phpApp} title="Dosya yöneticisi" desc="Dosyalarınızı görüntüleyin ve düzenleyin." label="Dosyaları aç" onClick={() => h.files(site)} />
+          <Tile hidden={!wp} title="Veritabanları" desc="Tablolar, bakım ve ek veritabanları." label="Veritabanını yönet" onClick={() => h.db(site)} />
+          <Tile title="SFTP erişimi" desc="Dosya aktarımı için bağlantı bilgileri." label="Bağlantıyı yönet" onClick={() => h.sftp(site)} />
+          <Tile hidden={phpApp} title="Yedekler" desc="Yedek alın veya eski bir sürüme dönün." label="Yedekleri aç" onClick={() => setTab("backups")} />
+        </div></Card>
+        <Card title="Geliştirme araçları" icon={I.Hammer} tone="violet"><div className="bk-tool-grid">
+          <Tile hidden={!wp} title="PHP ayarları" desc={d.php ? "Etkin sürüm: PHP " + d.php.version : "Sürüm, bellek ve yükleme sınırları."} label="PHP ayarlarını aç" onClick={() => setTab("php")} />
+          <Tile hidden={!wp} title="WordPress" desc="Çekirdek, eklenti ve temaları yönetin." label="WordPress'i yönet" onClick={() => setTab("wp")} />
+          <Tile hidden={site.kind === "static" || phpApp} title="Zamanlı görevler" desc="Otomatik çalışacak görevler oluşturun." label="Görevleri yönet" onClick={() => h.cron(site)} />
+          <Tile title="Günlükler" desc="Erişim ve uygulama kayıtlarını inceleyin." label="Günlükleri aç" onClick={() => setTab("logs")} />
+          <Tile hidden={!app} title="Git dağıtımı" desc="Depodan yeni sürümü yayınlayın." label="Yayınla" onClick={() => h.deploy(site)} />
+          <Tile hidden={!wp} title="Önbellek (Redis)" desc="WordPress nesne önbelleğini yönetin." label="Önbelleği yönet" onClick={() => h.cache(site)} />
+        </div></Card>
+        <Card title="Güvenlik ve alan adları" icon={I.Shield} tone="red"><div className="bk-tool-grid">
+          <Tile keep title="Alan adları ve SSL" desc="Adresler, DNS ve sertifika durumu." label="Alan adlarını aç" onClick={() => setTab("domains")} />
+          <Tile title="Güvenlik taraması" desc="Zafiyetleri ve şüpheli dosyaları kontrol edin." label="Güvenliği aç" onClick={() => setTab("security")} />
+          <Tile keep title="IP engeli ve hotlink" desc="Siteye erişimi ve dosya kullanımını yönetin." label="Korumayı aç" onClick={() => { openIpBlockFor(site.id); h.goto("ipblock"); }} />
+        </div></Card>
+      </div>
     </>}
+
+    {tab === "php" && wp && <SitePhpSettings ui={ui} api={api} site={site} run={h.run} canWrite={canScan} onSaved={load} onBack={() => setTab("overview")} />}
 
     {tab === "wp" && wp && <>
       <Card title="Sürümler" action={!d.wp ? null : upd ? <Btn kind="primary" disabled={!!busy} onClick={() => h.updateWP(site)}>Hepsini güncelle ({upd})</Btn> : <Pill tone="pos">her şey güncel</Pill>}>
@@ -207,5 +230,5 @@ export default function SitePage({ ui, api, site, h, onBack, canEdit, canScan = 
         <Tile keep title="Sil" desc="Siteyi, dosyalarını, veritabanını ve ayarlarını kalıcı olarak siler. Önce yedek almanız önerilir." label="Siteyi sil" tone="danger" onClick={() => h.remove(site)} hidden={!canEdit} />
       </Card>
     </>}
-  </>;
+  </div>;
 }

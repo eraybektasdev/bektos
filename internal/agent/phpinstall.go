@@ -532,6 +532,9 @@ func (l *Linux) phpInstallStart(ctx context.Context, ver string) error {
 		if _, e := l.H.Run(ctx, "", "systemctl", "enable", "--now", "php"+ver+"-fpm"); e != nil {
 			return fmt.Errorf("php%s-fpm hizmeti başlatılamadı: %s", ver, shortErr(e))
 		}
+		if w := l.mailLocalHook(ctx, ver); w != "" { // e-posta kuruluysa yerel gönderim sınırı bu sürüme de uygulanır
+			c.did(w)
+		}
 		c.did("PHP " + ver + " kuruldu; siteler PHP yöneticisinden bu sürüme geçirilebilir")
 		return nil
 	})
@@ -549,15 +552,15 @@ func (l *Linux) phpRemoveStart(ctx context.Context, ver string) error {
 	if l.phpj.sysRunning() {
 		return errSysUpdApt
 	}
-	l.mu.Lock()
-	inst := l.phpVersions(ctx)
-	var reason string
-	if !inList(inst, ver) {
-		reason = "kurulu değil"
-	} else {
-		reason = l.removeBlock(ctx, ver, inst, l.defaultPHP(ctx))
-	}
-	l.mu.Unlock()
+	reason := func() string { // panic-safe: the agent lock is released even if a probe panics
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		inst := l.phpVersions(ctx)
+		if !inList(inst, ver) {
+			return "kurulu değil"
+		}
+		return l.removeBlock(ctx, ver, inst, l.defaultPHP(ctx))
+	}()
 	if reason != "" {
 		return fmt.Errorf("PHP %s kaldırılamaz: %s", ver, reason)
 	}

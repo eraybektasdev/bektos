@@ -8,9 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"io/fs"
+	"log"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,7 +38,8 @@ type Server struct {
 	createMu sync.Mutex
 	userMu   sync.Mutex // kullanıcı rol/askı/silme işlemlerini sıralar: "son yönetici" denetimi yarışmasın
 	mon      monitorState
-	fails    map[string][]time.Time // login rate limiting by IP
+	failMu   sync.Mutex             // fails'i korur (s.mu'dan ayrı: setup s.mu'yu bcrypt boyunca tutar)
+	fails    map[string][]time.Time // başarısız deneme kayıtları: "ip:<adres|/64>" ve "user:<ad>" anahtarları (authguard.go)
 	tokDeny  map[string]time.Time   // reddedilen token isteklerinin denetim kaydı kısıtı (s.mu ile korunur)
 	rsDeny   map[string]*denyBucket // reddedilen bayi isteklerinin denetim kaydı kısıtı, bayi başına (s.mu ile korunur)
 	rsMaking map[int64]int          // bayi başına süren site kurulumu sayısı (userMu ile korunur)
@@ -44,12 +47,20 @@ type Server struct {
 	SecureCookies bool
 	// TrustProxy: take the client IP from X-Forwarded-For when the peer is loopback (Caddy in front).
 	TrustProxy bool
+	// ProxySecret: Caddy'nin "header_up X-Bektos-Proxy" ile eklediği paylaşılan sır. Boşsa X-Forwarded-For
+	// hiçbir zaman okunmaz (TrustProxy açık olsa bile): loopback'e bağlanan her yerel süreç vekil sayılmasın.
+	ProxySecret string
+	// SetupTokenFile: tek kullanımlık ilk kurulum belirtecinin dosyası. Ayarlıysa POST /setup belirteç ister,
+	// ilk yönetici oluşunca dosya silinir. paneld her zaman ayarlar; boş yalnız gömülü kullanım/testler içindir.
+	SetupTokenFile string
 	// PanelPort: TCP port the panel itself listens on when it is reachable from outside (0 = loopback only).
 	notifyAllowLocal bool           // tests only
 	notifyWG         sync.WaitGroup // arka plan bildirim gönderimleri (testler bekler)
 	dedupeMu         sync.Mutex
 	dedupeSeen       map[string]time.Time
 	watch            watchState
+	bkw              bkWatch                                                  // arka plandaki yedek/geri yükleme işlerinin izleyicileri (backupjob.go)
+	malWatch         malwareWatch                                             // arka plandaki zararlı yazılım taraması izleyicileri (malware.go)
 	cfBase           string                                                   // tests only: Cloudflare API base URL
 	dnsMu            sync.Mutex                                               // toplu DNS yazımını sıralar (çift tıklamada yinelenen kayıt olmasın)
 	lookupHost       func(ctx context.Context, host string) ([]string, error) // tests only: DNS çözümleyici
@@ -65,6 +76,10 @@ type Server struct {
 	FeedURL  string // Wordfence (optional source)
 	// BuildFeed builds the bektoswp feed into FeedPath; replaceable in tests.
 	BuildFeed func(ctx context.Context, progress func(string)) error
+
+	healthMu sync.Mutex // health: ajan yoklamasının kısa süreli önbelleği (kimliksiz uç, ajanı yormasın)
+	healthAt time.Time
+	healthOK bool
 
 	updMu    sync.Mutex
 	updating bool
@@ -90,7 +105,7 @@ var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.
 
 func (s *Server) Handler() http.Handler {
 	mux := &recMux{ServeMux: http.NewServeMux()}
-	mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	mux.HandleFunc("GET /api/v1/health", s.health)
 	mux.HandleFunc("GET /api/v1/setup", s.setupStatus)
 	mux.HandleFunc("POST /api/v1/setup", s.setup)
 	mux.HandleFunc("POST /api/v1/login", s.login)
@@ -117,6 +132,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/backups", s.auth(http.HandlerFunc(s.createBackup)))
 	mux.Handle("POST /api/v1/sites/{id}/backups/{name}/restore", s.auth(http.HandlerFunc(s.restoreBackup)))
 	mux.Handle("DELETE /api/v1/sites/{id}/backups/{name}", s.auth(http.HandlerFunc(s.deleteBackup)))
+	mux.Handle("GET /api/v1/sites/{id}/backups/job", s.auth(http.HandlerFunc(s.backupJobStatus)))
 	mux.Handle("GET /api/v1/sites/{id}/backups/schedule", s.auth(http.HandlerFunc(s.scheduleGet)))
 	mux.Handle("PUT /api/v1/sites/{id}/backups/schedule", s.auth(http.HandlerFunc(s.schedulePut)))
 	mux.Handle("GET /api/v1/sites/{id}/backups/{name}/files", s.auth(http.HandlerFunc(s.backupFiles)))
@@ -182,6 +198,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/v1/security", s.auth(http.HandlerFunc(s.secStatus)))
 	mux.Handle("POST /api/v1/security/waf", s.auth(s.sessionOnly(http.HandlerFunc(s.secWAF))))
 	mux.Handle("POST /api/v1/sites/{id}/malware-scan", s.auth(http.HandlerFunc(s.malwareScan)))
+	mux.Handle("GET /api/v1/sites/{id}/malware-scan", s.auth(http.HandlerFunc(s.malwareScanStatus)))
 	mux.Handle("POST /api/v1/sites/{id}/quarantine", s.auth(s.sessionOnly(http.HandlerFunc(s.quarantineFile))))
 	mux.Handle("POST /api/v1/sites/{id}/core-repair", s.auth(s.sessionOnly(http.HandlerFunc(s.coreRepair))))
 	mux.Handle("GET /api/v1/wizard/options", s.auth(http.HandlerFunc(s.wizardOptions)))
@@ -284,6 +301,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/apps", s.auth(s.sessionOnly(http.HandlerFunc(s.appsInstall))))
 	mux.Handle("POST /api/v1/apps/{appid}/start", s.auth(s.sessionOnly(s.appsAction("start"))))
 	mux.Handle("POST /api/v1/apps/{appid}/stop", s.auth(s.sessionOnly(s.appsAction("stop"))))
+	mux.Handle("POST /api/v1/apps/{appid}/open", s.auth(s.sessionOnly(s.appsAction("open"))))
+	mux.Handle("POST /api/v1/apps/{appid}/gate", s.auth(s.sessionOnly(s.appsAction("gate"))))
 	mux.Handle("DELETE /api/v1/apps/{appid}", s.auth(s.sessionOnly(s.appsAction("remove"))))
 	mux.Handle("GET /api/v1/sites/{id}/cache", s.auth(http.HandlerFunc(s.cacheStatus)))
 	mux.Handle("POST /api/v1/sites/{id}/cache", s.auth(s.sessionOnly(http.HandlerFunc(s.cacheEnable))))
@@ -417,23 +436,6 @@ func newToken() string {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
-}
-
-func (s *Server) clientIP(r *http.Request) string {
-	h := r.RemoteAddr
-	if i := strings.LastIndex(h, ":"); i > 0 {
-		h = h[:i]
-	}
-	h = strings.Trim(h, "[]")
-	// Behind Caddy on this host the peer is loopback and Caddy sets X-Forwarded-For to the real
-	// client. Only believe it when explicitly enabled AND the peer is loopback.
-	if s.TrustProxy && (h == "127.0.0.1" || h == "::1") {
-		if xf := r.Header.Get("X-Forwarded-For"); xf != "" {
-			parts := strings.Split(xf, ",")
-			return strings.TrimSpace(parts[len(parts)-1]) // rightmost: appended by our own proxy
-		}
-	}
-	return h
 }
 
 // auth accepts a browser session cookie or an API token ("Authorization: Bearer bk_...").
@@ -575,18 +577,38 @@ type creds struct {
 
 func (s *Server) setupStatus(w http.ResponseWriter, r *http.Request) {
 	n, _ := s.st.UserCount()
-	writeJSON(w, 200, map[string]bool{"needs_setup": n == 0})
+	writeJSON(w, 200, map[string]bool{"needs_setup": n == 0, "token_required": n == 0 && s.SetupTokenFile != ""})
+}
+
+type setupReq struct {
+	Username   string `json:"username"`
+	Password   string `json:"password"`
+	SetupToken string `json:"setup_token,omitempty"` // kurulumda üretilen tek kullanımlık belirteç
 }
 
 func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
-	var c creds
+	var c setupReq
 	if err := decode(r, &c); err != nil {
 		writeErr(w, 400, "geçersiz istek")
 		return
 	}
+	if n, _ := s.st.UserCount(); n > 0 {
+		writeErr(w, 409, "kurulum zaten yapılmış")
+		return
+	}
+	// Belirteç, kimliksiz bu uçta ilk yöneticiyi kimin oluşturabileceğini belirleyen tek şeydir:
+	// kurulum betiğinin çıktısını ya da sunucudaki dosyayı göremeyen biri hesabı alamaz.
+	if code, msg := s.checkSetupToken(r, c.SetupToken); code != 0 {
+		writeErr(w, code, msg)
+		return
+	}
 	c.Username = strings.TrimSpace(c.Username)
-	if len(c.Username) < 3 || len(c.Password) < 10 {
-		writeErr(w, 400, "kullanıcı adı en az 3, parola en az 10 karakter olmalı")
+	if len(c.Username) < 3 {
+		writeErr(w, 400, "kullanıcı adı en az 3 karakter olmalı")
+		return
+	}
+	if msg := passwordProblem(c.Password); msg != "" {
+		writeErr(w, 400, msg)
 		return
 	}
 	s.mu.Lock() // serialize so only one first admin can ever be created
@@ -605,6 +627,11 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "kullanıcı oluşturulamadı")
 		return
 	}
+	if s.SetupTokenFile != "" {
+		if err := os.Remove(s.SetupTokenFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("kurulum belirteci silinemedi (%s): %v", s.SetupTokenFile, err) // kullanıcı var: setup zaten 409 döner
+		}
+	}
 	s.auditAs(r, u.Username, "setup", "ilk yönetici oluşturuldu")
 	s.st.RecordLogin(u.ID, u.Username, s.clientIP(r), uaOf(r), "", true)
 	if err := s.startSession(w, r, u); err != nil {
@@ -614,54 +641,21 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, u)
 }
 
-func (s *Server) rateLimited(ip string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	cut := time.Now().Add(-10 * time.Minute)
-	kept := s.fails[ip][:0]
-	for _, t := range s.fails[ip] {
-		if t.After(cut) {
-			kept = append(kept, t)
-		}
-	}
-	s.fails[ip] = kept
-	return len(kept) >= 10
-}
-
-// loginFailAlert: aynı IP'den 10 dakikada bu kadar başarısız deneme olunca bir kez bildirilir.
-const loginFailAlert = 5
-
-func (s *Server) recordFail(ip string) {
-	s.mu.Lock()
-	now := time.Now()
-	cut := now.Add(-10 * time.Minute)
-	kept := s.fails[ip][:0]
-	for _, t := range s.fails[ip] {
-		if t.After(cut) {
-			kept = append(kept, t)
-		}
-	}
-	s.fails[ip] = append(kept, now)
-	n := len(s.fails[ip])
-	s.mu.Unlock()
-	if n == loginFailAlert {
-		s.emit(Event{Kind: "login_failed", Level: "warn",
-			Title: fmt.Sprintf("Çok sayıda başarısız giriş denemesi: %s", clip(ip, 45)),
-			Body:  fmt.Sprintf("Son 10 dakikada %d başarısız giriş ya da geçersiz token denemesi. %d denemede bu adres geçici olarak engellenir.", n, 10)})
-	}
-}
-
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	ip := s.clientIP(r)
-	if s.rateLimited(ip) {
-		writeErr(w, 429, "çok fazla deneme, 10 dakika sonra tekrar deneyin")
-		return
-	}
 	var c creds
 	if err := decode(r, &c); err != nil {
 		writeErr(w, 400, "geçersiz istek")
 		return
 	}
+	// Hak, denetimle aynı kilitte ayrılır (bcrypt'ten önce): eşzamanlı istekler sınırı aşamaz.
+	// Sınır hem adres hem kullanıcı adı başınadır; çok adresten tek hesaba deneme de durur.
+	att, ok := s.reserve(ip, rateUserKey(c.Username))
+	if !ok {
+		writeErr(w, 429, "çok fazla deneme, 10 dakika sonra tekrar deneyin")
+		return
+	}
+	defer att.ok() // fail() çağrılmamışsa (başarı, ya da tahmin içermeyen yanıt) hak iade edilir
 	typed := clip(strings.TrimSpace(c.Username), 64)
 	ua := uaOf(r)
 	u, err := s.st.UserByName(strings.TrimSpace(c.Username))
@@ -670,7 +664,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		hash = u.PasswordHash
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(c.Password)) != nil || err != nil {
-		s.recordFail(ip)
+		att.fail()
 		if err != nil {
 			s.st.RecordLogin(0, typed, ip, ua, "unknown_user", false)
 		} else {
@@ -692,7 +686,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if !s.checkSecondFactor(u, c.Code) {
-			s.recordFail(ip)
+			att.fail()
 			s.st.RecordLogin(u.ID, u.Username, ip, ua, "bad_code", false)
 			writeErr(w, 401, "doğrulama kodu hatalı")
 			return
@@ -881,7 +875,17 @@ func (s *Server) createSite(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, "site bayi kaydına bağlanamadı, kurulum geri alındı; yeniden deneyin ya da yöneticinize bildirin")
 			return
 		}
-		writeErr(w, 500, "site kaydedilemedi")
+		// UNIQUE dışında bir hatada (kilit, disk dolu...) sunucuda kurulmuş ama panelde kaydı olmayan site kalırdı
+		// (silinemez, aynı alan adı yeniden eklenemez): kurulum geri alınır.
+		msg := "site kaydedilemedi: " + err.Error()
+		if derr := s.prov.Deprovision(domain); derr != nil {
+			msg += "; geri alma başarısız: " + derr.Error()
+			s.audit(r, "site.create.failed", clip(domain+": "+msg, 300))
+			writeErr(w, 500, "site kaydedilemedi ve kurulum geri alınamadı (sunucuda sahipsiz site kalmış olabilir; elle silmeniz gerekebilir)")
+			return
+		}
+		s.audit(r, "site.create.failed", clip(domain+": "+msg+"; kurulum geri alındı", 300))
+		writeErr(w, 500, "site kaydedilemedi, kurulum geri alındı; yeniden deneyin")
 		return
 	}
 	s.audit(r, "site.create", domain+" ("+req.Kind+")")

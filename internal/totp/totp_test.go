@@ -17,7 +17,10 @@ func TestRFCVectors(t *testing.T) {
 }
 
 func TestVerifyWindowAndReplay(t *testing.T) {
-	s := NewSecret()
+	s, err := NewSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := int64(1_800_000_000)
 	code, _ := Code(s, now/Period)
 	step, ok := Verify(s, code, now, 0)

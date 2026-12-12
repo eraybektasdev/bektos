@@ -222,3 +222,123 @@ func TestConfigValidateAndStorage(t *testing.T) {
 		t.Fatal("missing file reported as configured")
 	}
 }
+
+// YEDE-GUV-2 / YEDE-SAG-8: with a passphrase set, a plain object under the archive's name (anyone with bucket write
+// access could put it there) must not become a local archive that restore unpacks as root.
+func TestFetchRejectsPlainWhenPassphraseSet(t *testing.T) {
+	r, m := setup(t, "uzun-gizli-parola")
+	m.objs["yedek/ornek.com/20260101000000.tar.gz"] = []byte("sahte-arsiv")
+	err := r.Fetch(context.Background(), "ornek.com", "20260101000000.tar.gz")
+	if err == nil || !strings.Contains(err.Error(), "şifresiz") {
+		t.Fatalf("plain object accepted with a passphrase set: %v", err)
+	}
+	if ents, _ := os.ReadDir(filepath.Join(r.Dir, "ornek.com")); len(ents) != 0 {
+		t.Fatalf("rejected fetch left files: %v", ents)
+	}
+	// both copies present: the encrypted one wins, the plain one is never read
+	write(t, r, "20260101000000.tar.gz", "gercek")
+	if err := r.Upload(context.Background(), "ornek.com", "20260101000000.tar.gz"); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(r.local("ornek.com", "20260101000000.tar.gz"))
+	if err := r.Fetch(context.Background(), "ornek.com", "20260101000000.tar.gz"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(r.local("ornek.com", "20260101000000.tar.gz")); string(b) != "gercek" {
+		t.Fatalf("fetched %q", b)
+	}
+}
+
+// shortStore reports a larger size than the body it returns (a cut-off transfer).
+type shortStore struct{ *memStore }
+
+func (s shortStore) Get(ctx context.Context, k string) (io.ReadCloser, int64, error) {
+	rc, n, err := s.memStore.Get(ctx, k)
+	return rc, n + 10, err
+}
+
+// YEDE-SAG-8: a truncated plain download must not be installed as the local archive, and the temp name is unique
+// per call (no fixed .fetch-<name> another request could truncate).
+func TestFetchPlainChecksSizeAndUsesUniqueTemp(t *testing.T) {
+	r, m := setup(t, "")
+	m.objs["yedek/ornek.com/20260101000000.tar.gz"] = []byte("kesik")
+	r.Store = shortStore{m}
+	// a stale fixed-name temp from an older version must be left alone, not opened with O_TRUNC
+	stale := filepath.Join(r.Dir, "ornek.com", ".fetch-20260101000000.tar.gz")
+	if err := os.WriteFile(stale, []byte("baska-istek"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Fetch(context.Background(), "ornek.com", "20260101000000.tar.gz"); err == nil || !strings.Contains(err.Error(), "eksik") {
+		t.Fatalf("truncated download accepted: %v", err)
+	}
+	if _, err := os.Stat(r.local("ornek.com", "20260101000000.tar.gz")); err == nil {
+		t.Fatal("truncated archive installed")
+	}
+	if b, _ := os.ReadFile(stale); string(b) != "baska-istek" {
+		t.Fatalf("fixed temp name reused: %q", b)
+	}
+}
+
+// Progress is how an activity-based deadline learns that data moves: encryption, the upload read and the download all report.
+func TestProgressIsReportedByUploadEncryptAndFetch(t *testing.T) {
+	for _, pass := range []string{"", "uzun-bir-parola-123"} {
+		r, _ := setup(t, pass)
+		n := 0
+		r.Progress = func() { n++ }
+		write(t, r, "20200101000000.tar.gz", strings.Repeat("veri", 5000))
+		if err := r.Upload(context.Background(), "ornek.com", "20200101000000.tar.gz"); err != nil {
+			t.Fatal(err)
+		}
+		up := n
+		if up < 2 {
+			t.Fatalf("pass=%q: an upload must report progress (got %d)", pass, up)
+		}
+		if err := os.Remove(r.local("ornek.com", "20200101000000.tar.gz")); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Fetch(context.Background(), "ornek.com", "20200101000000.tar.gz"); err != nil {
+			t.Fatal(err)
+		}
+		if n <= up {
+			t.Fatalf("pass=%q: a download must report progress too", pass)
+		}
+	}
+	// no hook: nothing breaks
+	r, _ := setup(t, "")
+	write(t, r, "20200101000000.tar.gz", "x")
+	if err := r.Upload(context.Background(), "ornek.com", "20200101000000.tar.gz"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The file handed to the store keeps io.ReaderAt (a multipart upload re-reads a failed part with it) and reports reads.
+func TestUploadKeepsReaderAtAndReportsIt(t *testing.T) {
+	r, _ := setup(t, "")
+	ticks := 0
+	r.Progress = func() { ticks++ }
+	write(t, r, "20200101000000.tar.gz", "0123456789")
+	var sawAt bool
+	r.Store = &putProbe{memStore: newMem(), fn: func(rd io.Reader) {
+		if ra, ok := rd.(io.ReaderAt); ok {
+			sawAt = true
+			buf := make([]byte, 4)
+			_, _ = ra.ReadAt(buf, 3)
+		}
+	}}
+	if err := r.Upload(context.Background(), "ornek.com", "20200101000000.tar.gz"); err != nil {
+		t.Fatal(err)
+	}
+	if !sawAt || ticks == 0 {
+		t.Fatalf("ReaderAt kept: %v, progress ticks: %d", sawAt, ticks)
+	}
+}
+
+type putProbe struct {
+	*memStore
+	fn func(io.Reader)
+}
+
+func (p *putProbe) Put(ctx context.Context, k string, r io.Reader, size int64) error {
+	p.fn(r)
+	return p.memStore.Put(ctx, k, r, size)
+}

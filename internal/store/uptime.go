@@ -93,6 +93,45 @@ func (s *Store) UptimeFor(domain string, since, now time.Time, minFails int) (Up
 	return ComputeUptime(list, since, now, minFails), rows.Err()
 }
 
+// UptimeWindows: aynı alan adı için birden çok pencereyi (örn. 30 gün, 7 gün, 1 gün) TEK sorguyla hesaplar; en geniş
+// pencereyi bir kez okur, daha dar olanları o dilimden çıkarır. Sonuç, her pencere için UptimeFor ile aynıdır.
+func (s *Store) UptimeWindows(domain string, now time.Time, minFails int, windows ...time.Duration) ([]UptimeStats, error) {
+	if len(windows) == 0 {
+		return nil, nil
+	}
+	widest := windows[0]
+	for _, w := range windows {
+		if w > widest {
+			widest = w
+		}
+	}
+	rows, err := s.db.Query(`SELECT ts,ok,ms,err FROM uptime_checks WHERE domain=? AND ts>=? ORDER BY ts`, domain, now.Add(-widest).Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []UptimeCheck
+	for rows.Next() {
+		var c UptimeCheck
+		var ok int
+		if err := rows.Scan(&c.TS, &ok, &c.MS, &c.Err); err != nil {
+			return nil, err
+		}
+		c.OK = ok == 1
+		list = append(list, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]UptimeStats, len(windows))
+	for i, w := range windows {
+		since := now.Add(-w)
+		from := sort.Search(len(list), func(j int) bool { return list[j].TS >= since.Unix() }) // list is ordered by ts
+		out[i] = ComputeUptime(list[from:], since, now, minFails)
+	}
+	return out, nil
+}
+
 // ComputeUptime saf hesap (testlenir): checks ts sırasına göredir.
 func ComputeUptime(list []UptimeCheck, since, now time.Time, minFails int) UptimeStats {
 	if minFails < 1 {

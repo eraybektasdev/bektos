@@ -82,3 +82,47 @@ func TestMetricsAndUsageEndpoints(t *testing.T) {
 		t.Fatal("fresh önbelleği atlamalı")
 	}
 }
+
+// slowUsageProv blocks in Usage() and reports whether the monitor lock was free meanwhile.
+type slowUsageProv struct {
+	sites.DryRun
+	in, release chan struct{}
+}
+
+func (p *slowUsageProv) Usage() ([]sites.SiteUsage, error) {
+	close(p.in)
+	<-p.release
+	return []sites.SiteUsage{{Domain: "a.example.com", DiskKB: 1}}, nil
+}
+
+// A slow `du` pass must not hold the lock the minute sampler needs (metric alerts, history gaps).
+func TestSiteUsageDoesNotBlockSampler(t *testing.T) {
+	st, _ := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	prov := &slowUsageProv{in: make(chan struct{}), release: make(chan struct{})}
+	srv := New(st, prov)
+	h := srv.Handler()
+	ck := do(t, h, "POST", "/api/v1/setup", `{"username":"admin","password":"correct-horse-battery"}`, nil).Result().Cookies()
+	done := make(chan struct{})
+	go func() {
+		do(t, h, "GET", "/api/v1/system/usage?fresh=1", "", ck)
+		close(done)
+	}()
+	select {
+	case <-prov.in:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Usage çağrılmadı")
+	}
+	got := make(chan bool, 1)
+	go func() {
+		ok := srv.mon.mu.TryLock()
+		if ok {
+			srv.mon.mu.Unlock()
+		}
+		got <- ok
+	}()
+	if !<-got {
+		t.Error("Usage() sürerken izleme kilidi (mon.mu) tutuluyor: dakikalık örnekleyici bekler")
+	}
+	close(prov.release)
+	<-done
+}

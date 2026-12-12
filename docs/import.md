@@ -22,6 +22,7 @@ curl -b cookies -H 'Content-Type: application/json' -X PUT --data-binary @cpmove
 
 ## Sınırlar
 - **Plesk'in kendi yedek biçimi (.tar/.zip içinde XML) doğrudan okunmaz**; Plesk'ten WordPress klasörünü ve dökümü kendiniz arşivleyin. Yalnızca WordPress; çoklu site (multisite), e-posta hesapları, cron işleri, DNS kayıtları ve ek alan adları aktarılmaz.
+- **Arşiv bağ denetimi:** root'un açtığı arşivlerde (`.tar*` ve `.zip`) açmadan ÖNCE içerik dökümü okunur; bir bağın altına yazılan üye ya da `..` içeren yol varsa arşiv hiç açılmaz (yaprak bağlar, ör. uploads bağı, serbest). `.zip` için `zipinfo -s` dökümü kullanılır (satır biçimi tanınmazsa arşiv reddedilir; ters eğik çizgi `/` sayılır). Döküm akışla satır satır okunur: çok büyük arşivlerde de kırpılmadan, bellek tüketmeden tamamı denetlenir (yalnız klasör/bağ adlarının özeti tutulur; 3 milyondan fazla ayrı klasör/bağ varsa açık hata).
 - `wp-config.php` içindeki özel sabitler (bellek sınırı, özel çerez alanları vb.) taşınmaz.
 - Eski sunucuya özgü eklentiler (önbellek, güvenlik duvarı) sorun çıkarabilir; panelden kapatılabilir.
 - Konteynerde sahte bir cPanel arşiviyle denendi (`test/e2e-import.sh`); gerçek bir cPanel yedeğiyle denenmedi.

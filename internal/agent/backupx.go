@@ -25,18 +25,25 @@ func (l *Linux) BackupAdmin(domain string, op sites.BackupOp) (res sites.BackupR
 	if err = sites.ValidateBackupOp(op); err != nil {
 		return res, err
 	}
-	ctx := context.Background()
-	dir := backupRoot + "/" + domain
 	switch op.Op {
 	case "create":
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		b, e := l.backupScoped(ctx, domain, op.Scope, true)
+		b, e := l.backupScopeRun(domain, op.Scope, nil)
 		if e != nil {
 			return res, e
 		}
 		res.Backup = &b
 		return res, nil
+	case "restore_path":
+		return l.restorePathRun(domain, op.Name, op.Path, nil)
+	case "job_start":
+		return l.bkJobStart(domain, op)
+	case "job_status":
+		return l.bkJobStatus(domain, op)
+	}
+	ctx, cancel := backupOpCtx() // listing a big archive (or fetching it from remote storage first) takes far longer than the 10 minute default
+	defer cancel()
+	dir := backupRoot + "/" + domain
+	switch op.Op {
 	case "get_keep":
 		res.Keep = l.keepFor(ctx, dir)
 		return res, nil
@@ -54,12 +61,37 @@ func (l *Linux) BackupAdmin(domain string, op sites.BackupOp) (res sites.BackupR
 		return res, nil // older archives are not deleted now; the next backup prunes down to this number
 	case "entries":
 		return l.backupEntries(ctx, domain, op.Name, op.Path)
-	case "restore_path":
-		l.mu.Lock()
-		defer l.mu.Unlock()
-		return l.restorePathLocked(ctx, domain, op.Name, op.Path)
 	}
 	return res, fmt.Errorf("bilinmeyen yedek işlemi")
+}
+
+// backupScopeRun takes a backup of a scope under the agent lock; the operation clock starts once the lock is held.
+func (l *Linux) backupScopeRun(domain, scope string, started func()) (sites.BackupInfo, error) {
+	defer l.lockSite(domain)()
+	ctx, cancel := backupOpCtx()
+	defer cancel()
+	if started != nil {
+		started()
+	}
+	return l.backupScoped(ctx, domain, scope, true)
+}
+
+// restorePathRun restores one file or folder. A remote-only archive is fetched before the agent lock is taken (a slow
+// download must not hold up other sites); the clock of the locked part starts when the lock is held.
+func (l *Linux) restorePathRun(domain, name, p string, started func()) (sites.BackupResult, error) {
+	pctx, pcancel := backupOpCtx()
+	err := l.ensureArchive(pctx, domain, name)
+	pcancel()
+	if err != nil {
+		return sites.BackupResult{}, err
+	}
+	defer l.lockSite(domain)()
+	ctx, cancel := backupOpCtx()
+	defer cancel()
+	if started != nil {
+		started()
+	}
+	return l.restorePathLocked(ctx, domain, name, p)
 }
 
 // keepFor reads the site's retention (set_keep); anything missing or out of range means the default.
@@ -80,7 +112,7 @@ func (l *Linux) archiveListing(ctx context.Context, domain, name string) (string
 	if err := l.ensureArchive(ctx, domain, name); err != nil {
 		return "", err
 	}
-	out, err := l.H.Run(ctx, "", "tar", "-tzf", backupRoot+"/"+domain+"/"+name)
+	out, err := l.tarNames(ctx, backupRoot+"/"+domain+"/"+name)
 	if err != nil {
 		return "", fmt.Errorf("yedek arşivi okunamıyor: %w", err)
 	}
@@ -205,17 +237,25 @@ func (l *Linux) restorePathLocked(ctx context.Context, domain, name, p string) (
 	}
 	add("mevcut dosyaların güvenlik yedeği alındı (" + pre.Name + ")")
 
-	stage := home + "/.restore-path"
-	_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", stage)
-	if err = run("install", "-d", "-o", id, "-g", id, "-m", "0700", stage); err != nil {
+	// Unpacked outside the site home, in a root-owned folder only the site's group may pass through (the copy below
+	// runs as the site user): the tenant cannot swap the folder or anything in it while root extracts. Ownership comes
+	// from the explicit chown, never from the archive.
+	archive := backupRoot + "/" + domain + "/" + name
+	if err = l.checkArchiveLinks(ctx, archive, true); err != nil {
 		return res, err
 	}
-	defer func() { _, _ = l.H.Run(ctx, "", "rm", "-rf", "--", stage) }()
-	archive := backupRoot + "/" + domain + "/" + name
-	if err = run("tar", "--acls", "--same-owner", "--no-wildcards", "-xzf", archive, "-C", stage, "--", member); err != nil {
+	stage, err := l.restoreStage(ctx, domain, "restore-path", id, "0710")
+	if err != nil {
+		return res, err
+	}
+	defer func() { _, _ = l.H.Run(context.Background(), "", "rm", "-rf", "--", stage) }()
+	if err = run("tar", "--acls", "--no-same-owner", "--no-wildcards", "-xzf", archive, "-C", stage, "--", member); err != nil {
 		return res, fmt.Errorf("yedekten çıkarılamadı: %w", err)
 	}
-	if err = run("chown", "-R", id+":"+id, stage); err != nil {
+	if err = l.refuseSpecialFiles(ctx, stage); err != nil {
+		return res, err
+	}
+	if err = run("chown", "-R", "-h", id+":"+id, stage+"/public"); err != nil {
 		return res, err
 	}
 	src := stage + "/" + member

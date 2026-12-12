@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -20,8 +21,7 @@ var tablePrefixRe = regexp.MustCompile(`\$table_prefix\s*=\s*'([A-Za-z0-9_]{1,40
 // database password), and the old address is replaced everywhere in the database.
 // staging=true additionally blocks search engines and puts the site behind a password.
 func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, err error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSites(src, dst)()
 	return l.cloneCore(src, dst, backup, staging, false)
 }
 
@@ -118,18 +118,36 @@ func (l *Linux) cloneCore(src, dst, backup string, staging, external bool) (res 
 			if e := l.ensureArchive(ctx, src, backup); e != nil {
 				return e
 			}
-			list, e := l.H.Run(ctx, "", "tar", "-tzf", arch)
+			list, e := l.tarNames(ctx, arch)
+			if errors.Is(e, errListTooBig) {
+				return e
+			}
 			if e != nil || !strings.Contains(list, "db.sql") || !strings.Contains(list, "public/wp-config.php") {
 				return fmt.Errorf("yedek bir WordPress yedeği değil")
 			}
-			return run("", "tar", "--acls", "-xzf", arch, "-C", stage)
+			// ownership never comes from the archive (it may have been fetched from remote storage or uploaded);
+			// devices/fifos have no business in a site and are refused before anything is copied
+			if e := l.checkArchiveLinks(ctx, arch, true); e != nil {
+				return e
+			}
+			if e := run("", "tar", "--acls", "--no-same-owner", "-xzf", arch, "-C", stage); e != nil {
+				return e
+			}
+			return l.refuseSpecialFiles(ctx, stage)
 		}); err != nil {
 			return
 		}
 		srcPublic = stage + "/public"
 	}
 	phpPrefix := "wp_"
-	if out, e := l.H.Run(ctx, "", "cat", "--", srcPublic+"/wp-config.php"); e == nil {
+	var cfgOut string
+	var cfgErr error
+	if backup == "" { // live tree: tenant-controlled, read as the site user (a link must not make root read another site's file)
+		cfgOut, cfgErr = l.readAsSite(ctx, sid, srcPublic+"/wp-config.php")
+	} else {
+		cfgOut, cfgErr = l.H.Run(ctx, "", "cat", "--", srcPublic+"/wp-config.php")
+	}
+	if out, e := cfgOut, cfgErr; e == nil {
 		if m := tablePrefixRe.FindStringSubmatch(out); m != nil {
 			phpPrefix = m[1]
 		}
@@ -161,7 +179,10 @@ func (l *Linux) cloneCore(src, dst, backup string, staging, external bool) (res 
 	}); err != nil {
 		return
 	}
-	dbPass := randHex(16)
+	dbPass, err := randHex(16)
+	if err != nil {
+		return
+	}
 	if err = step("yeni veritabanı ve kullanıcı oluşturuldu", func() error {
 		undo = append(undo, func() { _ = l.dropDB(ctx, did) })
 		return run(fmt.Sprintf("CREATE DATABASE `%[1]s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci;\n"+
@@ -173,10 +194,17 @@ func (l *Linux) cloneCore(src, dst, backup string, staging, external bool) (res 
 
 	// 3) content
 	if err = step("dosyalar kopyalandı", func() error {
-		if e := run("", "cp", "-a", srcPublic+"/.", dpublic+"/"); e != nil {
+		if backup == "" {
+			// the live source tree is controlled by the source site user (public itself may be a link to another site):
+			// read it as that user and write it as the new site's user, nothing here runs as root
+			if e := run("", "bash", "-c", `set -o pipefail; runuser -u "$1" -- tar -C "$2" -cf - . | runuser -u "$3" -- tar -C "$4" -xpf -`,
+				"clone-copy", sid, srcPublic, did, dpublic); e != nil {
+				return e
+			}
+		} else if e := run("", "cp", "-a", srcPublic+"/.", dpublic+"/"); e != nil {
 			return e
 		}
-		if e := run("", "chown", "-R", did+":"+did, dpublic); e != nil {
+		if e := run("", "chown", "-R", "-h", did+":"+did, dpublic); e != nil {
 			return e
 		}
 		// start from clean ACLs, then give the web server read access like a fresh site
@@ -203,18 +231,17 @@ func (l *Linux) cloneCore(src, dst, backup string, staging, external bool) (res 
 		if e != nil {
 			return e
 		}
-		if e := l.H.WriteFile(dpublic+"/wp-config.php", []byte(wpConfigPrefix(did, dbPass, salts, phpPrefix)), 0o640); e != nil {
+		// dpublic holds the copied (tenant-controlled) tree: no link may redirect the root write or chown
+		if e := l.writeOwned(ctx, dhome, dpublic+"/wp-config.php", []byte(wpConfigPrefix(did, dbPass, salts, phpPrefix)), 0o640, did); e != nil {
 			return e
 		}
-		if e := run("", "chown", did+":"+did, dpublic+"/wp-config.php"); e != nil {
-			return e
-		}
-		return run("", "setfacl", "-x", "u:"+webUser, dpublic+"/wp-config.php")
+		return l.dropWebACL(ctx, did, dpublic+"/wp-config.php")
 	}); err != nil {
 		return
 	}
 	if err = step("veritabanı aktarıldı", func() error {
-		return run("SOURCE "+stage+"/db.sql;\n", "mysql", did)
+		// the archive may come from another server: never root's client or root's MariaDB login (see loadDump)
+		return l.loadDump(ctx, did, sqlLogin{user: did, pass: dbPass}, did, stage+"/db.sql", false)
 	}); err != nil {
 		return
 	}
@@ -249,7 +276,10 @@ func (l *Linux) cloneCore(src, dst, backup string, staging, external bool) (res 
 	if err = step("Caddy yapılandırması yazıldı, SSL otomatik alınacak", func() error {
 		conf := caddyConf(dst, dpublic, sock)
 		if staging {
-			pw := randHex(8)
+			pw, e := randHex(8)
+			if e != nil {
+				return e
+			}
 			h, e := bcrypt.GenerateFromPassword([]byte(pw), 12)
 			if e != nil {
 				return e
@@ -279,6 +309,7 @@ func (l *Linux) cloneCore(src, dst, backup string, staging, external bool) (res 
 	if creds == nil {
 		creds = map[string]string{}
 	}
+	l.recordSiteKind(ctx, dst, "wordpress")
 	creds["login_url"] = "https://" + dst + "/wp-admin/"
 	creds["note"] = "Yönetici hesapları kaynak siteyle aynıdır (aynı kullanıcı adı ve parola)."
 	res.Credentials = creds

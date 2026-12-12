@@ -1,4 +1,5 @@
 "use client";
+import { StatCard, EmptyState } from "../../components/ingot/shell/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DataTable, Modal, Tabs, Icons as I } from "../../components/ingot/shell/kit";
 import { DNS_STATUS, fanOut } from "./shared";
@@ -222,7 +223,7 @@ export default function DnsRecords({ ui, api, sites, me, h }) {
       <Btn disabled={busy || !zone} onClick={() => loadRecs(zone)}>Yenile</Btn>
     </div>}
 
-    {tab === "records" && dns.configured && (zones.length === 0 ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Hesapta bölge (alan adı) yok</p></div>
+    {tab === "records" && dns.configured && (zones.length === 0 ? <div className="ig-card"><EmptyState title="Hesapta bölge (alan adı) yok" description="İlgili kayıtları eklediğinizde burada listelenir." /></div>
       : <DataTable title={"DNS kayıtları: " + zoneName} rows={recRows} searchText={(r) => r.type + " " + r.name + " " + r.content}
           empty={recs ? "Eşleşen kayıt yok." : "Okunuyor…"} columns={recCols} actions={recActions} />)}
     {tab === "records" && dns.configured && admin && <Note>Kaydın tamamı gönderilir; yayılma TTL kadar sürebilir. Proxy (turuncu bulut) açık kayıtlarda gerçek IP gizlenir ve Caddy sertifika alamayabilir.</Note>}
@@ -253,7 +254,7 @@ export default function DnsRecords({ ui, api, sites, me, h }) {
           <div key={k} className="ig-card" style={{ padding: 16, flex: "1 1 160px" }}><div className="ig-muted">{l}</div><div style={{ fontSize: 24, fontWeight: 600 }}>{Object.keys(chk).length === sites.length ? cnt(k) : "…"}</div></div>)}
       </div>
       {!dns.server_ip && !dns.error && <div className="bk-banner" data-tone="warn"><span>Bu sunucunun genel IP adresi kayıtlı değil; yalnızca sunucunun kendi genel adresleri karşılaştırılır. Alan adı / DNS sayfasından girin.</span><button className="ig-ghost" onClick={() => h.goto("dns")}>Alan adı / DNS</button></div>}
-      {sites.length === 0 ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Henüz site yok</p></div>
+      {sites.length === 0 ? <div className="ig-card"><EmptyState title="Henüz site yok" description="İlgili siteleri oluşturduğunuzda bu bölümden yönetebilirsiniz." site /></div>
         : <DataTable title="Sitelerin DNS durumu" rows={chkRows} searchText={(r) => r.site.domain} toolbar={<Btn disabled={busy} onClick={loadChk}>Yeniden denetle</Btn>} empty="Eşleşen site yok." columns={chkCols} actions={chkActions} />}
       <Note>Sunucunun kendi DNS çözümleyicisi sorgulanır; yeni değişiklikler TTL süresince eski görünebilir. Yalnızca panelde kayıtlı site alan adları sorgulanır.</Note>
     </>}

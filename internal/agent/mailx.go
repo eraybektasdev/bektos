@@ -54,9 +54,11 @@ func (l *Linux) mailUsage() (sites.MailResult, error) {
 		return sites.MailResult{}, fmt.Errorf("kullanım zaten ölçülüyor; biraz sonra yeniden deneyin")
 	}
 	defer mailUsageMu.Unlock()
-	l.mu.Lock()
-	st := l.mailLoad(ctx)
-	l.mu.Unlock()
+	st := func() mState { // panic-safe: the agent lock is released even if the state read panics
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.mailLoad(ctx)
+	}()
 	if st.Hostname == "" {
 		return sites.MailResult{}, fmt.Errorf("önce e-posta kurulumunu yapın")
 	}
@@ -345,7 +347,7 @@ func (l *Linux) sieveEnsure(ctx context.Context, st *mState, add func(string)) e
 		return nil
 	}
 	if _, e := l.H.Run(ctx, "", "dpkg", "-s", "dovecot-sieve"); e != nil {
-		if _, e := l.H.Run(ctx, "", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "dovecot-sieve"); e != nil {
+		if _, e := l.H.Run(ctx, "", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "dovecot-sieve"); e != nil {
 			return fmt.Errorf("dovecot-sieve kurulamadı: %s", shortErr(e))
 		}
 		add("dovecot-sieve kuruldu")

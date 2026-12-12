@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Card, IconBadge, Icons as I } from "../../components/ingot/shell/kit";
 import { promptDialog } from "../dialogs";
 
 // Sunucuya PHP sürümü kurma/kaldırma (yalnız yönetici; bkz. docs/php.md). Veri: GET /system/php, GET /system/php/status;
@@ -59,9 +60,8 @@ export default function PhpVersions({ ui, api, onChanged }) {
   const job = data?.job;
   const free = data?.disk_free_mb, need = data?.disk_needed_mb;
   const why = (v) => v.installed ? (v.can_remove ? "" : v.remove_block || "") : v.expired ? "güvenlik desteği bitti" : !v.managed ? "" : !v.available ? "depoda yok" : "";
-  return <div className="ig-card" style={{ padding: 16, marginBottom: 12 }}>
-    <div className="ig-strong">PHP sürümü kur / kaldır</div>
-    <Note>Yalnız izinli sürümler (8.2–8.5) kurulur; serbest paket adı yoktur. Kurulum php-fpm ve WordPress eklentilerini ekler, sitelerin sürümünü değiştirmez; siteyi taşımak için aşağıdaki tablodan sürümü seçin.</Note>
+  return <Card title="Sunucu PHP sürümleri" sub="Kurulu çalışma ortamlarını ve kullanılabilir sürümleri yönetin." icon={I.Server} tone="violet">
+    <Note>Yeni sürüm kurmak mevcut sitelerin PHP sürümünü değiştirmez. Site bazında geçiş için Site ayarları sekmesini kullanın.</Note>
     {msg && <div className="bk-banner" data-tone={msg.tone}><span>{msg.text}</span></div>}
     {data === undefined && <div className="ig-muted">…</div>}
     {data === null && <div className="bk-banner" data-tone="warn"><span>Sürüm listesi okunamadı</span><button className="ig-ghost" onClick={load}>Yeniden dene</button></div>}
@@ -71,9 +71,8 @@ export default function PhpVersions({ ui, api, onChanged }) {
         {data.repo.ubuntu && <Btn disabled={busy || running} onClick={addRepo}>Depoyu etkinleştir</Btn>}
       </div>}
       {data.repo?.enabled && <Note>Ondřej Surý PHP deposu etkin.</Note>}
-      <div style={{ marginTop: 8 }}>
-        {(data.versions || []).map((v) => <div key={v.version} className="ig-list-row">
-          <span className="ig-strong" style={{ minWidth: 80 }}>PHP {v.version}</span>
+      <div className="bk-php-version-list">
+        {(data.versions || []).map((v) => <div key={v.version} className="bk-php-version-card"><header><IconBadge icon={I.Hammer} tone="violet" /><strong>PHP {v.version}</strong></header>
           <span style={{ display: "flex", gap: 6, flexWrap: "wrap", flex: 1, alignItems: "center" }}>
             {v.installed ? <Pill tone="pos">Kurulu</Pill> : <Pill>Kurulu değil</Pill>}
             {v.default && <Pill>Varsayılan</Pill>}
@@ -85,8 +84,8 @@ export default function PhpVersions({ ui, api, onChanged }) {
             {!v.managed && <span className="ig-muted">panel yönetmiyor</span>}
           </span>
           {why(v) && <span className="ig-muted" style={{ flex: "1 1 220px" }}>{why(v)}</span>}
-          {v.can_install && <Btn kind="primary" disabled={busy || running} onClick={() => install(v)}>Kur</Btn>}
-          {v.can_remove && <Btn kind="danger" disabled={busy || running} onClick={() => remove(v)}>Kaldır</Btn>}
+          <div className="ig-actions">{v.can_install && <Btn kind="primary" disabled={busy || running} onClick={() => install(v)}>Kur</Btn>}
+          {v.can_remove && <Btn kind="danger" disabled={busy || running} onClick={() => remove(v)}>Kaldır</Btn>}</div>
         </div>)}
       </div>
       {typeof free === "number" && <Note>{free < 0 ? "Boş disk okunamadı; kurulum başlatılmaz." : `Boş disk: ${free} MB (kurulum için en az ${need} MB gerekir)`}{free >= 0 && free < need ? " — yetersiz, kurulum reddedilir." : ""}</Note>}
@@ -102,5 +101,5 @@ export default function PhpVersions({ ui, api, onChanged }) {
         {job.state === "running" && <Note>İlerleme yüzdesi yoktur; aşamalar gösterilir. Sayfayı kapatsanız da iş sunucuda sürer.</Note>}
       </div>}
     </>}
-  </div>;
+  </Card>;
 }

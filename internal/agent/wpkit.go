@@ -24,6 +24,9 @@ var (
 	replCountRe = regexp.MustCompile(`(\d+) replacement`)
 )
 
+// wpkitLimit bounds one mutating WordPress Toolkit action (and each wp-cli command in it) while it holds the site lock.
+const wpkitLimit = 20 * time.Minute
+
 // WPKit runs one typed WordPress Toolkit action on a WordPress site.
 func (l *Linux) WPKit(domain string, op sites.WPKitOp) (res sites.WPKitResult, err error) {
 	domain, err = sites.ValidateDomain(domain)
@@ -35,12 +38,17 @@ func (l *Linux) WPKit(domain string, op sites.WPKitOp) (res sites.WPKitResult, e
 	}
 	mutating := op.Op == "install" || op.Op == "user_password" || op.Op == "user_role" || op.Op == "policy_run" || (op.Op == "replace" && !op.DryRun)
 	if mutating { // reads (search, users, a dry run) stay available while another long job holds the lock
-		l.mu.Lock()
-		defer l.mu.Unlock()
+		// wp-cli loads wp-config.php and mu-plugins, which the site owner can write: only THIS site's lock is held (no
+		// agent-wide lock), so a hang there stalls this site alone (sitelock.go)
+		defer l.lockSiteWP(domain)()
 	}
 	ctx := context.Background()
-	if mutating && (op.Op == "replace" || op.Op == "policy_run" || op.Op == "install") {
-		ctx = longCtx(ctx)
+	if mutating {
+		// The whole action gets one ceiling (each command inside it too, a bit above the default 10 minutes for a big
+		// search-replace); the 3 hour ceiling is for agent-controlled work only.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(limitCtx(ctx, wpkitLimit), wpkitLimit)
+		defer cancel()
 	}
 	if op.Op == "search" { // a slow or unreachable wordpress.org must not hold the request for minutes
 		var cancel context.CancelFunc
@@ -359,7 +367,10 @@ func (l *Linux) wpUserPassword(wp func(string, ...string) (string, error), id in
 	if err != nil {
 		return res, err
 	}
-	pw := randPassword(20)
+	pw, err := randPassword(20)
+	if err != nil {
+		return res, err
+	}
 	code := fmt.Sprintf(`$p = trim(stream_get_contents(STDIN)); if (strlen($p) < 12) { exit(3); } wp_set_password($p, %[1]d); WP_Session_Tokens::get_instance(%[1]d)->destroy_all(); echo 'bektos-pw-ok';`, id)
 	out, e := wp(pw+"\n", "eval", code)
 	if e != nil || !strings.Contains(out, "bektos-pw-ok") {
@@ -463,12 +474,15 @@ func (l *Linux) wpReplace(ctx context.Context, domain string, wp func(string, ..
 		res.Steps = []string{fmt.Sprintf("önizleme: %d yerde değişiklik yapılacak (veritabanına dokunulmadı)", total.Total)}
 		return res, nil
 	}
+	before := l.httpCode(ctx, domain) // measured while the site still answers normally (maintenance mode answers 503)
+	// maintenance mode from before the backup: writes arriving until a possible restore would be erased by it
+	release, held := l.holdMaintenance(ctx, domain, func(m string) { res.Steps = append(res.Steps, m) })
+	defer release()
 	pre, err := l.backupLocked(ctx, domain, false)
 	if err != nil {
 		return res, fmt.Errorf("değiştirmeden önce yedek alınamadı, hiçbir şey değiştirilmedi: %w", err)
 	}
 	res.Steps = append(res.Steps, "güvenlik yedeği alındı ("+pre.Name+")")
-	before := l.httpCode(ctx, domain)
 	total := &sites.WPReplaceReport{Rows: []sites.WPReplaceRow{}}
 	var failed error
 	for _, p := range op.Pairs {
@@ -495,12 +509,17 @@ func (l *Linux) wpReplace(ctx context.Context, domain string, wp func(string, ..
 		_, _ = wp("", "cache", "flush")
 		if out, e := full("eval", "echo 'bektos-ok';"); e != nil || !strings.Contains(out, "bektos-ok") {
 			failed = fmt.Errorf("değiştirme sonrası site yüklenemedi (%s)", shortErr(e))
-		} else if after := l.httpCode(ctx, domain); before > 0 && before < 500 && (after == 0 || after >= 500) {
+		} else if after := func() int { release(); return l.httpCode(ctx, domain) }(); before > 0 && before < 500 && (after == 0 || after >= 500) {
 			failed = fmt.Errorf("değiştirme sonrası site yanıt vermiyor (HTTP %d)", after)
 		}
 	}
 	if failed != nil {
 		rb, e := l.restoreLocked(ctx, domain, pre.Name, false)
+		if held {
+			// release already ran before the HTTP check, so the deferred one does nothing; the archive was taken in
+			// maintenance mode and the restore just brought its .maintenance file back
+			l.maintOff(ctx, domain)
+		}
 		if e != nil {
 			return sites.WPKitResult{Steps: res.Steps}, fmt.Errorf("%v. Önceki duruma DÖNÜLEMEDİ (%v); yedek: %s", failed, e, pre.Name)
 		}

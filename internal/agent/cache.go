@@ -115,13 +115,17 @@ func (l *Linux) redisApply(ctx context.Context, st redisSt, firstTime bool) erro
 func (l *Linux) ensureRedis(ctx context.Context, st *redisSt, add func(string)) (first bool, err error) {
 	run := func(n string, a ...string) error { _, e := l.H.Run(ctx, "", n, a...); return e }
 	if e := run("test", "-x", "/usr/bin/redis-server"); e != nil {
-		if e := run("env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "redis-server", "php-redis"); e != nil {
+		if e := run("env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "redis-server", "php-redis"); e != nil {
 			return false, fmt.Errorf("Redis kurulamadı: %s", shortErr(e))
 		}
 		add("Redis ve php-redis kuruldu")
 	}
 	if st.Admin == "" {
-		st.Admin = randHex(16)
+		admin, e := randHex(16)
+		if e != nil {
+			return false, e
+		}
+		st.Admin = admin
 		first = true
 		if e := run("install", "-d", "-m", "0700", "-o", "root", "-g", "root", redisStateDir); e != nil {
 			return false, e
@@ -159,8 +163,7 @@ func (l *Linux) Cache(domain string, op sites.CacheOp) (res sites.CacheResult, e
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
@@ -177,8 +180,15 @@ func (l *Linux) Cache(domain string, op sites.CacheOp) (res sites.CacheResult, e
 	wp := func(args ...string) (string, error) {
 		return l.H.Run(ctx, "", "runuser", append([]string{"-u", id, "--", "wp", "--path=" + public, "--skip-themes"}, args...)...)
 	}
+	// wp-content is tenant-controlled: look at and remove the drop-in as the site user, so a link (wp-content or
+	// object-cache.php itself) can never aim root's grep/rm at another site's or a system file
+	asSite := func(n string, a ...string) (string, error) {
+		return l.H.Run(ctx, "", "runuser", append([]string{"-u", id, "--", n}, a...)...)
+	}
 	writeCfg := func(c *redisCred) error {
-		cur, e := l.H.Run(ctx, "", "cat", "--", cfg)
+		// public/ and wp-config.php belong to the tenant: read as the site user and write through the no-link chain,
+		// so a link at either name can neither make root read another site's config nor hand a file over to the tenant
+		cur, e := l.readAsSite(ctx, id, cfg)
 		if e != nil {
 			return e
 		}
@@ -186,12 +196,10 @@ func (l *Linux) Cache(domain string, op sites.CacheOp) (res sites.CacheResult, e
 		if n == cur {
 			return nil
 		}
-		if e := l.H.WriteFile(cfg, []byte(n), 0o640); e != nil {
+		if e := l.writeOwned(ctx, home, cfg, []byte(n), 0o640, id); e != nil {
 			return e
 		}
-		_ = run("chown", id+":"+id, cfg)
-		_ = run("chmod", "0640", cfg)
-		_ = run("setfacl", "-x", "u:"+webUser, cfg)
+		_ = l.dropWebACL(ctx, id, cfg)
 		return nil
 	}
 	st := l.redisLoad(ctx)
@@ -204,9 +212,13 @@ func (l *Linux) Cache(domain string, op sites.CacheOp) (res sites.CacheResult, e
 		if e != nil {
 			return res, e
 		}
-		cred := redisCred{User: id, Pass: randHex(16)}
-		if old, ok := st.Sites[domain]; ok {
-			cred = old
+		cred, ok := st.Sites[domain]
+		if !ok {
+			pass, e := randHex(16)
+			if e != nil {
+				return res, e
+			}
+			cred = redisCred{User: id, Pass: pass}
 		}
 		st.Sites[domain] = cred
 		if e := l.saveRedisState(ctx, st); e != nil {
@@ -217,15 +229,15 @@ func (l *Linux) Cache(domain string, op sites.CacheOp) (res sites.CacheResult, e
 		}
 		undo := func() {
 			_ = writeCfg(nil)
-			if out, _ := l.H.Run(ctx, "", "grep", "-l", "Redis Object Cache", "--", public+"/wp-content/object-cache.php"); strings.TrimSpace(out) != "" {
-				_ = run("rm", "-f", "--", public+"/wp-content/object-cache.php")
+			if out, _ := asSite("grep", "-l", "Redis Object Cache", "--", public+"/wp-content/object-cache.php"); strings.TrimSpace(out) != "" {
+				_, _ = asSite("rm", "-f", "--", public+"/wp-content/object-cache.php")
 			}
 			delete(st.Sites, domain)
 			_ = l.saveRedisState(ctx, st)
 			_ = l.redisApply(ctx, st, false)
 		}
 		if out, e := l.H.Run(ctx, "", "php", "-r", `echo extension_loaded("redis")?"1":"0";`); e != nil || strings.TrimSpace(out) != "1" {
-			if e := run("env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "php-redis"); e != nil {
+			if e := run("env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "php-redis"); e != nil {
 				undo()
 				return res, fmt.Errorf("php-redis kurulamadı: %s", shortErr(e))
 			}
@@ -260,8 +272,8 @@ func (l *Linux) Cache(domain string, op sites.CacheOp) (res sites.CacheResult, e
 		}
 		add("nesne önbelleği açıldı")
 	case "disable":
-		if out, _ := l.H.Run(ctx, "", "grep", "-l", "Redis Object Cache", "--", public+"/wp-content/object-cache.php"); strings.TrimSpace(out) != "" {
-			_ = run("rm", "-f", "--", public+"/wp-content/object-cache.php")
+		if out, _ := asSite("grep", "-l", "Redis Object Cache", "--", public+"/wp-content/object-cache.php"); strings.TrimSpace(out) != "" {
+			_, _ = asSite("rm", "-f", "--", public+"/wp-content/object-cache.php")
 		}
 		if e := writeCfg(nil); e != nil {
 			return res, e
@@ -281,7 +293,7 @@ func (l *Linux) Cache(domain string, op sites.CacheOp) (res sites.CacheResult, e
 		return res, fmt.Errorf("bilinmeyen işlem")
 	}
 
-	if cur, e := l.H.Run(ctx, "", "cat", "--", cfg); e == nil {
+	if cur, e := l.readAsSite(ctx, id, cfg); e == nil {
 		res.Enabled = strings.Contains(cur, redisBegin)
 	}
 	if res.Enabled {

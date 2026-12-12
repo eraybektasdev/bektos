@@ -2,6 +2,7 @@ package store
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -52,5 +53,36 @@ func TestUptimeStoreRoundTrip(t *testing.T) {
 	}
 	if a, _ = s.UptimeFor("a.com", now.Add(-time.Hour), now, 2); a.Checks != 0 {
 		t.Fatal("eski satırlar silinmeli")
+	}
+}
+
+// The uptime screen asks for 30 days, 7 days and 1 day of one site: one read must give exactly what three separate
+// UptimeFor reads give.
+func TestUptimeWindowsMatchesUptimeFor(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().Truncate(time.Second)
+	for i := 0; i < 60; i++ { // one check every 12 hours over 30 days, a down stretch around day 5
+		at := now.Add(-time.Duration(i) * 12 * time.Hour)
+		ok := !(i >= 8 && i <= 11)
+		if err := s.AddUptimeChecks([]string{"a.com"}, at, []UptimeCheck{{OK: ok, MS: 40 + i, Err: "x"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ws := []time.Duration{30 * 24 * time.Hour, 7 * 24 * time.Hour, 24 * time.Hour}
+	got, err := s.UptimeWindows("a.com", now, 2, ws...)
+	if err != nil || len(got) != 3 {
+		t.Fatalf("%v %v", err, got)
+	}
+	for i, w := range ws {
+		want, _ := s.UptimeFor("a.com", now.Add(-w), now, 2)
+		if !reflect.DeepEqual(got[i], want) {
+			t.Errorf("pencere %v: UptimeWindows %+v, UptimeFor %+v", w, got[i], want)
+		}
+	}
+	if got[0].Checks <= got[1].Checks || got[1].Checks <= got[2].Checks {
+		t.Errorf("pencereler iç içe daralmalı: %d %d %d", got[0].Checks, got[1].Checks, got[2].Checks)
 	}
 }

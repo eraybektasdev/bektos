@@ -11,7 +11,9 @@ Yönetici bir siteyi geçici olarak kapatıp daha sonra eski haline getirebilir.
 - Askıdayken siteyi değiştiren işlemler (cron, PHP ayarı, dağıtım, geri yükleme, kaynak limitleri, WordPress araçları/güncellemesi, korumalı klasör, yönlendirme / hata sayfası / bakım modu, önbellek, klonlama, canlıya aktarma) "site askıya alınmış; önce geri açın" hatası verir. Webhook ile dağıtım da reddedilir (404).
 
 ## Geri açınca
-Asıl Caddy yapılandırması (güncel erişim günlüğü / istek süzgeci ayarlarına göre), PHP havuzu, uygulama servisi ve zamanlı görevler yeniden kurulur; ardından site HTTP ile denenir. Sağlık denetimi başarısız olursa hata döner ve durum "askıda" kalır; geri açma yeniden denenebilir.
+Asıl Caddy yapılandırması (güncel erişim günlüğü / istek süzgeci ayarlarına göre), PHP havuzu, uygulama servisi ve zamanlı görevler yeniden kurulur; ardından site HTTP ile denenir. Sağlık denetimi yalnız bir uyarıdır: başarısız olursa (ör. site zaten HTTP 500 veriyorsa) yanıttaki adımlarda "UYARI" görünür ama site yayında olduğu için askı durumu kaldırılır; aksi halde bozuk bir site hiç geri açılamaz ve yazma işlemleri kalıcı kilitlenirdi.
+
+Geri açma, sağlık beklemesinden (uygulama için ~150 sn) ÖNCE ajanın genel kilidini bırakır ve askı durum dosyalarını siler: bekleme sırasında diğer sitelerin işlemleri durmaz, ajan çökse ya da iş iptal edilse bile site canlıyken "askıda" görünmez. Yalnız bu sitenin kendi kilidi yanıt hazır olana dek sürer.
 
 ## Korunanlar
 Dosyalar, veritabanı, yedekler, görev listesi ve birim dosyası hiçbir adımda silinmez. Askıdaki site silinebilir; askı artıkları da temizlenir.

@@ -31,11 +31,18 @@ func (s *Server) doBackup(domain, scope string) (sites.BackupInfo, error) {
 	return *res.Backup, nil
 }
 
+// doBackupLocked is doBackup under createMu. The lock is released by a defer: a panic in the provisioner (the panel's
+// net/http recovers handler panics, the scheduler's goroutine would take the whole panel down) must not leave createMu
+// held, which would freeze every site creation, restore and suspension afterwards.
+func (s *Server) doBackupLocked(domain, scope string) (sites.BackupInfo, error) {
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
+	return s.doBackup(domain, scope)
+}
+
 // scheduledBackup: one unattended backup of a site (audit under the scheduler's name, remote copy, failure event).
 func (s *Server) scheduledBackup(site store.Site, scope string) (name string, err error) {
-	s.createMu.Lock()
-	b, err := s.doBackup(site.Domain, scope)
-	s.createMu.Unlock()
+	b, err := s.doBackupLocked(site.Domain, scope)
 	if err != nil {
 		log.Printf("zamanlı yedek %s: %v", site.Domain, err)
 		s.st.Audit("zamanlayıcı", "backup.failed", site.Domain)
@@ -266,6 +273,18 @@ func (s *Server) restorePath(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "geri yüklemek yedekteki dosyanın üzerine yazar: confirm_domain alanına alan adını ("+site.Domain+") yazın")
 		return
 	}
+	if s.backupJobsOn() {
+		e, job, err := s.startBackupJob(site.Domain, sites.BackupOp{Job: sites.BackupJobRestorePath, Name: name, Path: b.Path},
+			s.restorePathPost(userOf(r).Username, s.clientIP(r), site.Domain, name, b.Path))
+		if err != nil {
+			s.audit(r, "backup.restore_path.failed", site.Domain+" "+name+" "+clip(b.Path, 200))
+			writeErr(w, 500, "geri yüklenemedi: "+err.Error())
+			return
+		}
+		s.answerBackupJob(w, r, e, job)
+		return
+	}
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(backupHTTPLimit))
 	s.createMu.Lock()
 	defer s.createMu.Unlock()
 	res, err := s.prov.BackupAdmin(site.Domain, op)

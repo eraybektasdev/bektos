@@ -1,7 +1,7 @@
 "use client";
 import { confirmDialog } from "../dialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { DataTable, Icons as I } from "../../components/ingot/shell/kit";
+import { DataTable, EmptyState, Icons as I } from "../../components/ingot/shell/kit";
 import { fanOut } from "./shared";
 
 const KINDS = { wordpress: "WordPress", nextjs: "Next.js", node: "Node.js", static: "Statik site" };
@@ -95,7 +95,7 @@ export default function DbAll({ ui, api, sites, me, h }) {
     {msg && <div className="bk-banner" data-tone={msg.tone}><span>{msg.text}</span></div>}
     {errs > 0 && <div className="bk-banner" data-tone="warn"><span>Bazı sitelerin veritabanı bilgisi okunamadı</span><button className="ig-ghost" onClick={load}>Yeniden dene</button></div>}
     {wps.length === 0 && !showAll
-      ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Veritabanı kullanan site yok</p>{toolbar}</div>
+      ? <div className="ig-card"><EmptyState title="Veritabanı kullanan site yok" description="WordPress sitelerinizin veritabanları bu bölümde listelenir." icon={I.Database} tone="blue" action={toolbar} site /></div>
       : <DataTable title="Site veritabanları" rows={rows} toolbar={toolbar} searchText={(r) => r.site.domain} empty={loading ? "…" : "Eşleşen site yok."} columns={columns} actions={actions} />}
     {!showAll && others > 0 && <Note>Veritabanı kullanmayan {others} site (Next.js, Node.js, statik) gizli.</Note>}
   </>;

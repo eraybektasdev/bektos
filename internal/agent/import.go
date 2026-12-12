@@ -86,8 +86,7 @@ func (l *Linux) Import(domain string, op sites.ImportOp) (res sites.Result, err 
 	if !sites.ValidImportName(op.File) {
 		return res, fmt.Errorf("geçersiz dosya adı (.tar.gz, .tgz, .tar veya .zip olmalı)")
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
@@ -115,20 +114,25 @@ func (l *Linux) Import(domain string, op sites.ImportOp) (res sites.Result, err 
 
 	if strings.HasSuffix(op.File, ".zip") {
 		if e := run("", "test", "-x", "/usr/bin/unzip"); e != nil {
-			if e := run("", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "unzip"); e != nil {
+			if e := run("", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "unzip"); e != nil {
 				return res, fmt.Errorf("unzip kurulamadı: %s", shortErr(e))
 			}
 		}
-		err = run("", "unzip", "-q", "-o", archive, "-d", stage)
+		// root unpacks this archive: refuse one that writes below a link it created itself or climbs out with ".."
+		if err = l.checkZipLinks(ctx, archive); err == nil {
+			err = run("", "unzip", "-q", "-o", archive, "-d", stage)
+		}
 	} else {
 		if strings.HasSuffix(op.File, ".zst") || strings.HasSuffix(op.File, ".tzst") {
 			if e := run("", "test", "-x", "/usr/bin/zstd"); e != nil {
-				if e := run("", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "zstd"); e != nil {
+				if e := run("", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "zstd"); e != nil {
 					return res, fmt.Errorf("zstd kurulamadı: %s", shortErr(e))
 				}
 			}
 		}
-		err = run("", "tar", "--no-same-owner", "--no-same-permissions", "-xf", archive, "-C", stage)
+		if err = l.checkArchiveLinks(ctx, archive, false); err == nil {
+			err = run("", "tar", "--no-same-owner", "--no-same-permissions", "-xf", archive, "-C", stage)
+		}
 	}
 	if err != nil {
 		return res, fmt.Errorf("arşiv açılamadı: %s", shortErr(err))
@@ -140,7 +144,7 @@ func (l *Linux) Import(domain string, op sites.ImportOp) (res sites.Result, err 
 				continue
 			}
 			dir := n + ".d"
-			if run("", "mkdir", "-m", "0700", dir) == nil {
+			if run("", "mkdir", "-m", "0700", dir) == nil && l.checkArchiveLinks(ctx, n, false) == nil {
 				_ = run("", "tar", "--no-same-owner", "--no-same-permissions", "-xf", n, "-C", dir)
 			}
 		}
@@ -188,16 +192,19 @@ func (l *Linux) Import(domain string, op sites.ImportOp) (res sites.Result, err 
 	}
 	dbPass := pm[1]
 
-	// the dump runs as the site's own database user, so nothing in it can touch other databases or accounts
-	cnf := stage + "/client.cnf"
-	if e := l.H.WriteFile(cnf, []byte("[client]\nuser="+id+"\npassword=\""+dbPass+"\"\nhost=localhost\n"), 0o600); e != nil {
-		return res, e
-	}
 	if e := run(fmt.Sprintf("DROP DATABASE `%[1]s`;\nCREATE DATABASE `%[1]s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci;\n", id), "mysql"); e != nil {
 		return res, fmt.Errorf("veritabanı sıfırlanamadı: %s", shortErr(e))
 	}
-	if e := run("SOURCE "+sqlFile+";\n", "mysql", "--defaults-extra-file="+cnf, "--default-character-set=utf8mb4", id); e != nil {
-		return res, fmt.Errorf("veritabanı aktarılamadı: %s", shortErr(e))
+	// the dump comes from an uploaded archive: it runs as the site's own database user through a client that runs as
+	// the site's OS user (never root), so neither its SQL nor mysql client commands in it reach beyond this site
+	load := func(login sqlLogin) error { return l.loadDump(ctx, id, login, id, sqlFile, false) }
+	if cnfValueOK(dbPass) {
+		err = load(sqlLogin{user: id, pass: dbPass})
+	} else {
+		err = l.withTmpLogin(ctx, id, load)
+	}
+	if err != nil {
+		return res, fmt.Errorf("veritabanı aktarılamadı: %s", shortErr(err))
 	}
 	add("veritabanı aktarıldı")
 
@@ -226,10 +233,9 @@ func (l *Linux) Import(domain string, op sites.ImportOp) (res sites.Result, err 
 	if e != nil {
 		return res, fmt.Errorf("güvenlik anahtarları alınamadı: %s", shortErr(e))
 	}
-	if e := l.H.WriteFile(public+"/wp-config.php", []byte(wpConfigPrefix(id, dbPass, salts, prefix)), 0o640); e != nil {
+	if e := l.writeOwned(ctx, home, public+"/wp-config.php", []byte(wpConfigPrefix(id, dbPass, salts, prefix)), 0o640, id); e != nil {
 		return res, e
 	}
-	_ = run("", "chown", id+":"+id, public+"/wp-config.php")
 	_ = run("", "setfacl", "-x", "u:"+webUser, public+"/wp-config.php")
 	add("dosyalar yerleştirildi, wp-config.php yeni veritabanı bilgileriyle yazıldı")
 

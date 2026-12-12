@@ -141,6 +141,23 @@ func hostsGuard(w http.ResponseWriter, r *http.Request, site *store.Site, kind s
 	return true
 }
 
+// siteOwningHost: host, sitenin KENDİSİNDEN başka bir sitenin ana alan adının kendisi ya da altındaysa o sitenin alan
+// adı. Müşteri kendi alan adının altında alt alan adı açarken başkasına verilmiş bir alt alan adının (blog.x.com
+// başka sitedeyse a.blog.x.com) altına sunum yapamaz (AGEN-GUV-4). Yönetici bilerek yapabilir; yeni site açmak da
+// aynı yetkidir.
+func (s *Server) siteOwningHost(site *store.Site, host string) (string, bool) {
+	all, err := s.st.ListSites()
+	if err != nil {
+		return "", false
+	}
+	for _, o := range all {
+		if o.ID != site.ID && (host == o.Domain || strings.HasSuffix(host, "."+o.Domain)) {
+			return o.Domain, true
+		}
+	}
+	return "", false
+}
+
 func (s *Server) hostsAdd(w http.ResponseWriter, r *http.Request) {
 	site := s.backupSite(w, r)
 	if site == nil {
@@ -173,6 +190,12 @@ func (s *Server) hostsAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	if !hostsGuard(w, r, site, b.Kind) {
 		return
+	}
+	if !callerIsAdminOrToken(r) {
+		if other, ok := s.siteOwningHost(site, host); ok {
+			writeErr(w, 403, host+" başka bir sitenin ("+other+") alan adının altında; o sitenin ek adresi olarak ekleyin (yönetici dilerse başka siteye de ekleyebilir)")
+			return
+		}
 	}
 	if b.DNS && !s.mayAutomateDNS(r) {
 		writeErr(w, 403, "DNS otomasyonu için yönetici oturumu ya da dns yazma izni gerekir")

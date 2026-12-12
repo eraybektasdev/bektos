@@ -242,10 +242,7 @@ func checkNewAccount(username, password string) string {
 	if len(username) < 3 || len(username) > 64 || strings.ContainsAny(username, " \t\r\n:/") {
 		return "kullanıcı adı 3-64 karakter olmalı, boşluk içermemeli"
 	}
-	if len(password) < 10 || len(password) > 200 {
-		return "parola 10-200 karakter olmalı"
-	}
-	return ""
+	return passwordProblem(password)
 }
 
 // ---- kullanım ve kota ----
@@ -791,9 +788,11 @@ func (s *Server) resellerCustomerPatch(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if b.Password != nil && (len(*b.Password) < 10 || len(*b.Password) > 200) {
-		writeErr(w, 400, "parola 10-200 karakter olmalı")
-		return
+	if b.Password != nil {
+		if msg := passwordProblem(*b.Password); msg != "" {
+			writeErr(w, 400, msg)
+			return
+		}
 	}
 	s.userMu.Lock()
 	defer s.userMu.Unlock()

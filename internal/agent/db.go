@@ -25,8 +25,7 @@ func (l *Linux) DB(domain, op string) (res sites.DBResult, err error) {
 	if !sites.DBOps[op] {
 		return res, fmt.Errorf("bilinmeyen veritabanı işlemi")
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain

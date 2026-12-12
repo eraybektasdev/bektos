@@ -89,8 +89,11 @@ func (l *Linux) extSuspend(op sites.ExtOp) (sites.ExtResult, error) {
 	if err != nil {
 		return sites.ExtResult{}, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	// Site kilidi tüm işlem boyunca; genel kilit yalnız Caddy/PHP-FPM/cron dosyalarına dokunan adımlarda ve geri açmada
+	// sağlık beklemesinden (uygulama için ~150 sn) ÖNCE bırakılır: bekleme sırasında diğer sitelerin işlemleri durmaz.
+	defer l.sl.lock(domain)()
+	g := l.holdGlobal()
+	defer g.release()
 	ctx := context.Background()
 	home := sitesRoot + "/" + domain
 	if _, e := l.H.Run(ctx, "", "test", "-d", home); e != nil {
@@ -112,7 +115,7 @@ func (l *Linux) extSuspend(op sites.ExtOp) (sites.ExtResult, error) {
 		if !on {
 			return jsonResult(SuspendInfo{}, "site askıda değil")
 		}
-		return l.suspendOff(ctx, domain, home, st)
+		return l.suspendOff(ctx, domain, home, st, g.release)
 	}
 	return sites.ExtResult{}, fmt.Errorf("bilinmeyen işlem")
 }
@@ -272,7 +275,9 @@ func (l *Linux) suspendOn(ctx context.Context, domain, home string, prev *suspen
 	return jsonResult(SuspendInfo{Suspended: true, Since: st.At}, steps...)
 }
 
-func (l *Linux) suspendOff(ctx context.Context, domain, home string, st suspendState) (sites.ExtResult, error) {
+// suspendOff geri açar. releaseGlobal, canlıya dönüş (Caddy yeniden yüklemesi) tamamlandıktan sonra genel kilidi bırakır:
+// kalan adımlar (durum dosyalarını silme, sağlık denetimi) yalnız bu siteye aittir ve site kilidi tutulmaya devam eder.
+func (l *Linux) suspendOff(ctx context.Context, domain, home string, st suspendState, releaseGlobal func()) (sites.ExtResult, error) {
 	id := ident(domain)
 	vhost := caddyDir + "/" + domain + ".caddy"
 	orig, e := l.H.Run(ctx, "", "cat", "--", suspendPath(domain, "caddy"))
@@ -354,22 +359,31 @@ func (l *Linux) suspendOff(ctx context.Context, domain, home string, st suspendS
 	undo = nil
 	step("Caddy site yapılandırması geri yüklendi")
 
-	// sağlık denetimi: başarısızsa durum dosyası KALIR (geri açma yeniden denenebilir), hata dönülür
-	if st.Unit != "" {
-		if m := appPortRe.FindStringSubmatch(orig); m != nil {
-			p, _ := strconv.Atoi(m[1])
-			if e := l.waitHealthy(ctx, p); e != nil {
-				return sites.ExtResult{}, fmt.Errorf("site geri açıldı ama uygulama yanıt vermiyor (%s); durum 'askıda' bırakıldı, tekrar deneyin", shortErr(e))
-			}
-		}
-	} else if c := l.httpCode(ctx, domain); c == 0 || c >= 500 {
-		return sites.ExtResult{}, fmt.Errorf("site geri açıldı ama beklenen yanıt gelmedi (HTTP %d); durum 'askıda' bırakıldı, tekrar deneyin", c)
-	}
-	step("site yanıt veriyor")
+	// Site artık canlı: askı durum dosyaları HEMEN silinir (sağlık beklemesi bunların ardına kaldı; beklerken çökme ya da
+	// iptal siteyi canlıyken "askıda" göstermez) ve paylaşılan kaynak adımları bittiği için genel kilit bırakılır.
 	for _, ext := range []string{"json", "caddy", "pool"} {
 		_ = l.H.Remove(suspendPath(domain, ext))
 	}
 	_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", hostsSuspendDir(domain))
+	releaseGlobal()
+
+	// Sağlık denetimi yalnız UYARIDIR: vhost, havuz ve servis artık canlı. Başarısızlıkta durum dosyasını
+	// tutmak siteyi "askıda" gösterir ama gerçekte yayındadır; zaten bozuk bir site (HTTP 500) hiç
+	// geri açılamaz ve guardSuspended yazma uçlarını sonsuza dek kilitlerdi. Sonuç adımlarda görünür.
+	if st.Unit != "" {
+		if m := appPortRe.FindStringSubmatch(orig); m != nil {
+			p, _ := strconv.Atoi(m[1])
+			if e := l.waitHealthy(ctx, p); e != nil {
+				step("UYARI: site geri açıldı ama uygulama yanıt vermiyor (" + shortErr(e) + "); servis günlüğünü denetleyin")
+			} else {
+				step("site yanıt veriyor")
+			}
+		}
+	} else if c := l.httpCode(ctx, domain); c == 0 || c >= 500 {
+		step(fmt.Sprintf("UYARI: site geri açıldı ama beklenen yanıt gelmedi (HTTP %d); site hatalıysa düzeltin, askı durumu kaldırıldı", c))
+	} else {
+		step("site yanıt veriyor")
+	}
 	return jsonResult(SuspendInfo{}, steps...)
 }
 

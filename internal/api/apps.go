@@ -18,6 +18,9 @@ func (s *Server) appsDo(w http.ResponseWriter, r *http.Request, op sites.AppOp, 
 	if audit != "" {
 		s.audit(r, audit, op.App+" "+op.ID+" "+op.Domain)
 	}
+	if res.GatePass != "" {
+		w.Header().Set("Cache-Control", "no-store") // the one-time gate password must not sit in a cache
+	}
 	writeJSON(w, 200, res)
 }
 

@@ -1,4 +1,5 @@
 "use client";
+import { StatCard, EmptyState } from "../../components/ingot/shell/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal, Tabs } from "../../components/ingot/shell/kit";
 import { apiFetch } from "../apiclient";
@@ -328,7 +329,7 @@ export default function DbTools({ ui, me, api, sites, h }) {
 
   return <>
     <PageHeader title="Veritabanı araçları" sub="Tablo bakımı (denetle, optimize, onar), SQL dökümü indirme ve yükleme, MariaDB kullanıcı-yetki matrisi ve uzaktan erişim izin listesi. Keyfi SQL çalıştırılmaz; her işlem tiplenmiş ve doğrulanmıştır." />
-    {list.length === 0 ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Veritabanı kullanan (WordPress) site yok</p></div> : <>
+    {list.length === 0 ? <div className="ig-card"><EmptyState title="Veritabanı kullanan (WordPress) site yok" description="İlgili siteleri oluşturduğunuzda bu bölümden yönetebilirsiniz." site /></div> : <>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
         <Field label="Site"><select className="ig-field" value={sid} onChange={(e) => setSid(Number(e.target.value))}>
           {list.map((s) => <option key={s.id} value={s.id}>{s.domain}{s.status === "suspended" ? " (askıda)" : ""}</option>)}</select></Field>

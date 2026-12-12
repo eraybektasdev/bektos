@@ -55,6 +55,13 @@ func (h *catHost) Run(ctx context.Context, stdin, name string, args ...string) (
 			return "/usr/local/bin/composer", nil
 		}
 		return "", errNo
+	case name == "test" && len(args) == 2 && args[0] == "-e" && strings.HasPrefix(args[1], caddyDir+"/"): // a vhost file exists only when something wrote it
+		h.fakeHost.cmds = append(h.fakeHost.cmds, c)
+		h.fakeHost.stdins = append(h.fakeHost.stdins, stdin)
+		if _, ok := h.files[args[1]]; ok {
+			return "", nil
+		}
+		return "", errNo
 	case name == "df":
 		h.fakeHost.cmds = append(h.fakeHost.cmds, c)
 		h.fakeHost.stdins = append(h.fakeHost.stdins, stdin)
@@ -531,5 +538,25 @@ func TestCatalogTemplateEscapes(t *testing.T) {
 	}
 	if _, ok := catalogTemplate("../x", "a", "b"); ok {
 		t.Fatal("bilinmeyen şablon")
+	}
+}
+
+// A Docker app (apps.go) owns caddyDir/<domain>.caddy but is not a panel site nor a hosts entry: the catalog install used
+// to overwrite its vhost and, on a later failure, delete it.
+func TestCatalogInstallRefusesDomainWithExistingVhost(t *testing.T) {
+	for _, app := range []string{"nextcloud", "static-landing"} {
+		h := newCat()
+		h.files[caddyDir+"/bulut.ornek.com.caddy"] = "bulut.ornek.com {\n\t# bektOS app n8n-abc123\n\treverse_proxy 127.0.0.1:20001\n}\n"
+		l := &Linux{H: h}
+		_, _, err := catInstall(l, app, "bulut.ornek.com", nil)
+		if code, _ := sites.CatalogErrStatus(err); err == nil || code != 409 {
+			t.Fatalf("%s: 409 bekleniyordu: %v", app, err)
+		}
+		if h.has("useradd") || h.has("DROP DATABASE") || h.has("rm ") || len(h.removed) != 0 {
+			t.Fatalf("%s: hiçbir şey yapılmamalı: %v %v", app, h.cmds, h.removed)
+		}
+		if got := h.files[caddyDir+"/bulut.ornek.com.caddy"]; !strings.Contains(got, "bektOS app n8n-abc123") {
+			t.Fatalf("%s: mevcut vhost korunmalı: %q", app, got)
+		}
 	}
 }

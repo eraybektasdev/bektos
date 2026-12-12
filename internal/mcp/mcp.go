@@ -7,6 +7,7 @@ package mcp
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -25,6 +26,15 @@ type Server struct {
 	BaseURL string // e.g. http://127.0.0.1:8443
 	Token   string
 	Client  *http.Client
+	// Ctx, when set, bounds every request the tools make (the in-panel assistant sets its own deadline here).
+	Ctx context.Context
+}
+
+func (s *Server) ctx() context.Context {
+	if s.Ctx != nil {
+		return s.Ctx
+	}
+	return context.Background()
 }
 
 type rpcReq struct {
@@ -966,7 +976,7 @@ func toolReadFile(s *Server, a map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	req, _ := http.NewRequest("GET", strings.TrimRight(s.BaseURL, "/")+fmt.Sprintf("/api/v1/sites/%d/files/content?path=%s", id, url.QueryEscape(strArg(a, "path"))), nil)
+	req, _ := http.NewRequestWithContext(s.ctx(), "GET", strings.TrimRight(s.BaseURL, "/")+fmt.Sprintf("/api/v1/sites/%d/files/content?path=%s", id, url.QueryEscape(strArg(a, "path"))), nil)
 	req.Header.Set("Authorization", "Bearer "+s.Token)
 	c := s.Client
 	if c == nil {
@@ -1045,7 +1055,7 @@ func (s *Server) api(method, path string, body any) (string, error) {
 		b, _ := json.Marshal(body)
 		rd = bytes.NewReader(b)
 	}
-	req, err := http.NewRequest(method, strings.TrimRight(s.BaseURL, "/")+"/api/v1"+path, rd)
+	req, err := http.NewRequestWithContext(s.ctx(), method, strings.TrimRight(s.BaseURL, "/")+"/api/v1"+path, rd)
 	if err != nil {
 		return "", err
 	}

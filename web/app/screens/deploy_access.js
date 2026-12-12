@@ -1,4 +1,5 @@
 "use client";
+import { EmptyState } from "../../components/ingot/shell/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DataTable, Modal, Tabs, Icons as I } from "../../components/ingot/shell/kit";
 import { fanOut } from "./shared";
@@ -160,7 +161,7 @@ export default function DeployAccess({ ui, api, sites, me, h }) {
   };
 
   const toolbar = <Btn disabled={busy} onClick={load}>Yenile</Btn>;
-  const empty = (text) => <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>{text}</p><Note>Ayrıntılı bilgi için <code>{DOC}</code> belgesine bakın.</Note></div>;
+  const empty = (text) => <div className="ig-card"><EmptyState title={text} description="Uygun bir site eklediğinizde SFTP ve Git erişimini buradan yönetebilirsiniz." site /></div>;
 
   return <>
     <PageHeader title="SFTP ve Git dağıtımı" sub="Tüm sitelerin SFTP erişimi ve Git push ile otomatik yayın ayarları tek ekranda." />

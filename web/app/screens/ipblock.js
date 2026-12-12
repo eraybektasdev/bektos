@@ -1,4 +1,5 @@
 "use client";
+import { StatCard, EmptyState } from "../../components/ingot/shell/kit";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Tabs } from "../../components/ingot/shell/kit";
 import { confirmDialog, promptDialog } from "../dialogs";
@@ -161,7 +162,7 @@ export default function IpBlock({ ui, me, api, sites, h }) {
 
   return <>
     <PageHeader title="IP engeli ve hotlink koruması" sub="Bir IP adresini ya da CIDR aralığını sitenizin web sunucusunda engelleyin, siteyi yalnız belirli IP'lere açın ya da resim/video dosyalarınızın başka sitelerden kullanılmasını önleyin. Her değişiklik Caddy'de doğrulanır; geçersizse otomatik geri alınır." />
-    {list.length === 0 ? <div className="ig-card" style={{ padding: 24, textAlign: "center" }}><p>Henüz site yok</p></div> : <>
+    {list.length === 0 ? <div className="ig-card"><EmptyState title="Henüz site yok" description="İlgili siteleri oluşturduğunuzda bu bölümden yönetebilirsiniz." site /></div> : <>
       <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap", marginBottom: 12 }}>
         <Field label="Site"><select className="ig-field" value={sid} onChange={(e) => { setSid(Number(e.target.value)); setMsg(null); }}>
           {list.map((s) => <option key={s.id} value={s.id}>{s.domain}{s.status === "suspended" ? " (askıda)" : ""}</option>)}</select></Field>

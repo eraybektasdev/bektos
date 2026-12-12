@@ -120,6 +120,7 @@ func bearerFrom(h http.Handler, method, path, body, token, remote, xff string) *
 	req.RemoteAddr = remote
 	if xff != "" {
 		req.Header.Set("X-Forwarded-For", xff)
+		req.Header.Set(proxyHeader, testProxySecret) // Caddy'nin eklediği paylaşılan sır (ProxySecret ayarlı testlerde geçerli)
 	}
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
@@ -338,6 +339,7 @@ func TestTokenIPRestriction(t *testing.T) {
 func TestTokenIPBehindTrustedProxy(t *testing.T) {
 	e := newTokenEnv(t)
 	e.s.TrustProxy = true
+	e.s.ProxySecret = testProxySecret
 	tok, _ := e.mk(`{"name":"ofis","scope":"read","allowed_ips":["203.0.113.9"]}`, 201)
 	// Caddy önde: eş yerel (loopback), gerçek istemci X-Forwarded-For'un en sağındaki değer
 	if rr := bearerFrom(e.h, "GET", "/api/v1/sites", "", tok, "127.0.0.1:5000", "203.0.113.9"); rr.Code != 200 {

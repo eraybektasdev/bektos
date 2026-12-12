@@ -9,6 +9,7 @@ Panel → WordPress sitesi → *Klonla* (API: `POST /sites/{id}/clone`, MCP: `cl
 
 ## Güvenlik kararları
 - **`wp-config.php` kopyalanmaz, yeniden yazılır:** klon kendi veritabanı kullanıcısı/parolasıyla çalışır; kaynağın veritabanına erişemez (testle doğrulandı). Böylece test sitesinde yapılan bir hata canlı veriyi bozamaz. Tablo öneki korunur.
+- **Canlı siteden klonlamada** kaynak dosyalar root ile değil, kaynak sitenin kullanıcısıyla okunup (`tar`) yeni sitenin kullanıcısıyla yazılır; kaynakta `public` klasörü ya da `wp-config.php` başka bir sitenin dosyasına sembolik bağlantı olsa bile root o dosyaları okumaz. Kaynak kullanıcının okuyamadığı bir dosya (örn. başka bir kullanıcıya ait) varsa klonlama hata verir. Yedekten klonlamada arşiv zaten root'a ait bir klasöre açılır, `cp -a` ile kopyalanır.
 - Kopyalanan dosyaların ACL'leri sıfırlanıp yeni sitenin sahibiyle yeniden kurulur; `wp-config.php`'ye web sunucusu erişemez.
 - Hedef alan adı kaynakla başlamamalı (`a.com` → `a.com.tr` adres değişimini kendi çıktısı üzerinde tekrar uygulardı).
 
@@ -27,7 +28,7 @@ Panel → test sitesi → *Canlıya aktar* (API: `POST /sites/{id}/push`, MCP: `
 
 | Seçim | Ne olur |
 |---|---|
-| `code` | `wp-content/themes`, `plugins`, `mu-plugins` klasörleri test sitesindekiyle değiştirilir |
+| `code` | `wp-content/themes`, `plugins`, `mu-plugins` klasörleri test sitesindekiyle değiştirilir. Kopyalama root ile değil, test sitesinin kullanıcısıyla okunup canlı sitenin kullanıcısıyla yazılır (wp-content içindeki sembolik bağlantılar başka siteye ya da sistem dosyalarına ulaşamaz) |
 | `db` | canlı veritabanı tabloları test sitesininkiyle değiştirilir, adresler (`test → canlı`) düzeltilir |
 | `all` | ikisi birden |
 
@@ -42,5 +43,9 @@ Panel → test sitesi → *Canlıya aktar* (API: `POST /sites/{id}/push`, MCP: `
 - **Veritabanı aktarımı canlıdaki yeni içeriğin üzerine yazar:** kopyadan sonra canlıda gelen siparişler, yorumlar, form kayıtları, yeni yazılar kaybolur (yedekte durur). Sık güncellenen/e-ticaret sitelerinde yalnızca `code` kullanın.
 - Tablo bazında/seçmeli veritabanı birleştirme yok. Canlıda olup test sitesinde olmayan tablolar silinmez, aynı adlı tablolar değiştirilir.
 - Kod aktarımı **klasörü tümüyle değiştirir**: canlıda olup test sitesinde olmayan eklenti/temalar silinir.
+- **Test sitesinde `wp-content/themes`, `plugins` ya da `mu-plugins` kendisi sembolik bağlantıysa kod aktarımı reddedilir** (yedek, bakım modu, hiçbir değişiklik yapılmadan; hata hangi klasör olduğunu söyler). Sebep: tar bağlantıyı bağlantı olarak paketler, `--strip-components=1` onu atar ve canlıdaki klasör BOŞ bir klasörle değişirdi. Bağlantıyı gerçek bir klasörle değiştirip yeniden deneyin. Klasörlerin İÇİNDEKİ bağlantılar olduğu gibi (bağlantı olarak) kopyalanır, izlenmez. Canlıdaki klasör bağlantıysa bağlantı yeni gerçek klasörle değişir, hedefine dokunulmaz.
+- **Salt-okunur (0555) alt klasörler:** önceki aktarımdan kalan ya da kopyalanan ağaçta yazma izni olmayan klasör `rm -rf`'yi başarısız kılar. Silmeden önce canlı site kullanıcısı o ağaçta kendine `u+rwX` verir (`chmod -R`, içerideki bağlantıları izlemez), sonra siler. Eski klasör yine de silinemezse aktarım başarılı sayılır, adım listesine uyarı düşer, artık sonraki aktarımda temizlenir. Test sitesinde okunamayan (0000) bir alt klasör varsa kopyalama hata verir ve canlı site yedeğe döner.
 - Sağlık kontrolü wp-cli yüklemesidir; ön yüzde görsel bozulmayı yakalamaz. Aktarımdan sonra siteye bakın, gerekirse *Yedekler*'den geri dönün.
 - Kaynak ve hedefin ilişkisi izlenmez; panel herhangi iki WordPress sitesi arasında aktarmaya izin verir (yön yanlışsa canlıyı test sitesiyle ezersiniz: onay alanındaki alan adına dikkat).
+
+**Bakım modu (denetim 10. küme):** canlı site, yedeğinden önce WordPress bakım moduna alınır ve aktarım (başarısızsa otomatik geri yükleme dahil) bitince çıkarılır; yedek ile geri yükleme arasında gelen yazmalar böylece silinmez. Ayrıntı ve sınır (WordPress 10 dakikadan eski bakım dosyasını yok sayar): `docs/wp-toolkit.md`. Site taşıma/yeniden adlandırma da eski WordPress sitesini yedekten önce bakıma alır (statik/uygulama sitelerinde bu mod yok, önizleme uyarır). Gerçek sunucuda DENENMEDİ.

@@ -160,12 +160,13 @@ func TestRestoreWordPressTakesSafetyBackupFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	safety, extract, sql, swap := idx(h.fakeHost, "mysqldump"), idx(h.fakeHost, "--same-owner"), idx(h.fakeHost, "mysql w"), idx(h.fakeHost, "/.public.old")
+	safety, extract, sql, swap := idx(h.fakeHost, "mysqldump"), idx(h.fakeHost, "tar --acls --no-same-owner -xzf"), idx(h.fakeHost, "--defaults-extra-file"), idx(h.fakeHost, "/.public.old")
 	if safety < 0 || extract < safety || sql < extract || swap < sql {
 		t.Fatalf("wrong order safety=%d extract=%d sql=%d swap=%d: %v", safety, extract, sql, swap, h.cmds)
 	}
-	if !strings.HasPrefix(h.stdins[sql], "SOURCE ") {
-		t.Fatalf("db restore should read the dump via SOURCE, got %q", h.stdins[sql])
+	stage := sitesRoot + "/.restore-ornek.com"
+	if !strings.HasSuffix(h.cmds[sql], " "+stage+"/db.sql "+sqlTmpPrefix+"Ab12Cd/client.cnf "+ident("ornek.com")+" plain "+ident("ornek.com")) {
+		t.Fatalf("db restore must load the root-only stage's dump as the site user: %s", h.cmds[sql])
 	}
 	if len(res.Steps) < 3 {
 		t.Fatalf("steps: %v", res.Steps)
@@ -178,7 +179,7 @@ func TestRestoreRefusesWhenSafetyBackupFails(t *testing.T) {
 	if _, err := (&Linux{H: h}).Restore("ornek.com", "20200101000000.tar.gz"); err == nil {
 		t.Fatal("expected refusal")
 	}
-	if h.has("--same-owner") || h.has("mysql w") {
+	if h.has("tar --acls --no-same-owner -xzf") || h.has("--defaults-extra-file") {
 		t.Fatal("must not touch the site when the safety backup failed")
 	}
 }
@@ -189,7 +190,7 @@ func TestRestoreRejectsIncompatibleArchive(t *testing.T) {
 	if _, err := (&Linux{H: h}).Restore("ornek.com", "20200101000000.tar.gz"); err == nil {
 		t.Fatal("expected error")
 	}
-	if h.has("mysqldump") || h.has("--same-owner") {
+	if h.has("mysqldump") || h.has("tar --acls --no-same-owner -xzf") {
 		t.Fatal("must check compatibility before doing anything")
 	}
 }
