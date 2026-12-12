@@ -351,7 +351,7 @@ if [ -n "$NID" ]; then
   echo "--- site silinince SFTP hesapları da temizlenir (deprovision)"
   api -X POST -d "{\"name\":\"silinecek\",\"dir\":\"$REL\"}" $B/api/v1/sites/$NID/sftp/accounts | J "d.get('error') or d['account']['user']" 
   ok "hesap durumu dosyası var" "$(ls /var/lib/bektos/sftp-accounts/nfm.localhost.json 2>/dev/null | wc -l)" 1
-  api -X DELETE $B/api/v1/sites/$NID | J "d.get('error') or d['status']"
+  api -X DELETE "$B/api/v1/sites/$NID?confirm_domain=nfm.localhost" | J "d.get('error') or d['status']"
   ok "site silinince hesap dosyası kalktı" "$(ls /var/lib/bektos/sftp-accounts/nfm.localhost.json 2>/dev/null | wc -l)" 0
   ok "kullanıcılar kalktı" "$(getent passwd | grep -c '_silinecek')" 0
   ok "bağlama kalktı" "$(mount | grep -c 'bektosjail/.*silinecek')" 0

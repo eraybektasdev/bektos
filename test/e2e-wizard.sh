@@ -20,4 +20,4 @@ runuser -u $U -- wp --path=$P eval 'echo get_locale()."\n";'
 echo "parola doğru mu: $(runuser -u $U -- wp --path=$P eval 'echo wp_check_password("benim-uzun-parolam-1", get_user_by("login","eray")->user_pass) ? "evet":"hayır";')"
 SID=$(echo "$R" | J "d['site']['id']")
 echo "=== site ekranı verileri"; api $B/api/v1/sites/$SID/wp | J "(d['core'], len(d['plugins']), len(d['themes']))"
-echo "=== temizlik"; api -X DELETE $B/api/v1/sites/$SID | J d
+echo "=== temizlik"; api -X DELETE "$B/api/v1/sites/$SID?confirm_domain=$(api $B/api/v1/sites | J "next((x['domain'] for x in d if x['id']==$SID),'')")" | J d

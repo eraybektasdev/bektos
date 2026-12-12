@@ -98,6 +98,9 @@ func (l *Linux) Protect(domain string, op sites.ProtectOp) (res sites.ProtectRes
 	if e != nil {
 		return res, fmt.Errorf("sitenin Caddy yapılandırması okunamadı")
 	}
+	if !strings.HasSuffix(conf, "\n") {
+		conf += "\n" // Run çıktıyı kırpar; geri almada dosyanın sonundaki satır sonu kaybolmasın
+	}
 	rules := parseProtect(conf)
 	show := func() {
 		res.Rules = []sites.ProtectRule{}

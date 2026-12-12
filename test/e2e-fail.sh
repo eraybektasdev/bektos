@@ -10,5 +10,5 @@ echo "sites in db:    $(curl -s -b cj localhost:8443/api/v1/sites | grep -o '"do
 echo "--- unsafe repo"
 curl -s -b cj -H "$H" -d '{"domain":"x.localhost","kind":"node","repo_url":"https://user:pw@github.com/a/b"}' localhost:8443/api/v1/sites; echo
 echo "--- delete node site"
-curl -s -b cj -H 'X-Requested-With: x' -X DELETE localhost:8443/api/v1/sites/2; echo
+curl -s -b cj -H 'X-Requested-With: x' -X DELETE 'localhost:8443/api/v1/sites/2?confirm_domain=app.localhost'; echo
 echo "dir=$(ls /srv/sites | grep -c app) unit=$(ls /etc/systemd/system | grep -c bektos-app) caddy=$(ls /etc/caddy/sites | grep -c app) listening20000=$(ss -ltn | grep -c ':20000')"

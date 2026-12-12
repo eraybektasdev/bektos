@@ -914,6 +914,9 @@ func (s *Server) deleteSite(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "hata")
 		return
 	}
+	if !needConfirm(w, site, r.URL.Query().Get("confirm_domain"), "site, dosyaları ve veritabanıyla KALICI olarak silinecek") {
+		return
+	}
 	if err := s.prov.Deprovision(site.Domain); err != nil {
 		writeErr(w, 500, "silinemedi: "+err.Error())
 		return

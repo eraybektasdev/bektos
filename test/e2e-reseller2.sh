@@ -26,7 +26,7 @@ sid() { api $B/api/v1/sites | J "([x['id'] for x in d if x['domain']=='$1'] or [
 
 sweep() { # e2ers2* sitelerini, müşterilerini ve bayilerini (bu sırayla) siler
   login "$ADM" admin "$APW" >/dev/null
-  for i in $(api $B/api/v1/sites | J "' '.join(str(x['id']) for x in d if x['domain'].startswith('e2ers2'))"); do api -X DELETE $B/api/v1/sites/$i >/dev/null; done
+  for i in $(api $B/api/v1/sites | J "' '.join(str(x['id']) for x in d if x['domain'].startswith('e2ers2'))"); do api -X DELETE "$B/api/v1/sites/$i?confirm_domain=$(api $B/api/v1/sites | J "next((x['domain'] for x in d if x['id']==$i),'')")" >/dev/null; done
   for r in client reseller; do
     for i in $(api $B/api/v1/users | J "' '.join(str(u['id']) for u in d if u['username'].startswith('e2ers2') and u['role']=='$r')"); do api -X DELETE $B/api/v1/users/$i >/dev/null; done
   done
@@ -200,11 +200,11 @@ ok "silinen müşteri artık yok" "$(uid $C2 | grep -c .)" 0
 ok "müşteri kotası boşaldı: yeni müşteri açılır" "$(cd_ $JA -X POST -d "{\"username\":\"e2ers2c3$SFX\",\"password\":\"$PC2\"}" $B/api/v1/reseller/customers)" 201
 ok "A, C1'i ve c3'ü siler" "$(cd_ $JA -X DELETE $B/api/v1/reseller/customers/$UC1)$(cd_ $JA -X DELETE $B/api/v1/reseller/customers/$(uid e2ers2c3$SFX))" 200200
 ok "silinen müşterinin oturumu geçersiz" "$(cd_ $J1 $B/api/v1/me)" 401
-ok "bayi sitesini siler (kendi)" "$(cd_ $JA -X DELETE $B/api/v1/sites/$SA2)" 200
+ok "bayi sitesini siler (kendi)" "$(cd_ $JA -X DELETE "$B/api/v1/sites/$SA2?confirm_domain=$DA2")" 200
 ok "site silince kota boşalır" "$(as $JA $B/api/v1/reseller | J "d['usage']['sites']")" 1
 ok "B müşterisi A'nın silmelerinden etkilenmedi" "$(cd_ $JBC $B/api/v1/me)" 200
-ok "yönetici A'nın son sitesini siler" "$(cd_ $ADM -X DELETE $B/api/v1/sites/$SA1)" 200
-ok "yönetici B'nin sitesini siler" "$(cd_ $ADM -X DELETE $B/api/v1/sites/$SB1)" 200
+ok "yönetici A'nın son sitesini siler" "$(cd_ $ADM -X DELETE "$B/api/v1/sites/$SA1?confirm_domain=$DA1")" 200
+ok "yönetici B'nin sitesini siler" "$(cd_ $ADM -X DELETE "$B/api/v1/sites/$SB1?confirm_domain=$DB1")" 200
 ok "B'nin müşterisi silinir" "$(cd_ $JB -X DELETE $B/api/v1/reseller/customers/$UCB)" 200
 ok "boş bayi silinir (A)" "$(cd_ $ADM -X DELETE $B/api/v1/resellers/$RAID)" 200
 ok "boş bayi /users ile silinir (B)" "$(cd_ $ADM -X DELETE $B/api/v1/users/$RBID)" 200

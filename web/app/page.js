@@ -17,6 +17,9 @@ import { MySessionCards } from "./screens/my_sessions";
 import { ScanCenter } from "./screens/scan_report";
 import { AppShell, PageHeader, Card, DataTable, Pill, Modal, Drawer, FieldRow, Switch, Tabs, Icons as I, ActionButton, IconBadge, EmptyState, StatCard } from "../components/ingot/shell/kit";
 
+// Yerel/özel ağ adresi mi (webhook sağlayıcısı bu adrese ulaşamaz).
+const localHost = (h) => { h = (h || "").toLowerCase().replace(/^\[|\]$/g, ""); return h === "localhost" || h.endsWith(".localhost") || h.endsWith(".local") || h === "::1" || /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h) || /^(fc|fd|fe80)/.test(h); };
+
 function parseEnv(t) {
   const o = {};
   for (const line of t.split("\n")) { const l = line.trim(); if (!l || l.startsWith("#")) continue; const i = l.indexOf("="); if (i > 0) o[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }
@@ -75,6 +78,7 @@ function Dashboard({ user, onLogout }) {
   const [err, setErr] = useState(""); const [okMsg, setOkMsg] = useState(""); const [busyMsg, setBusyMsg] = useState("");
   const [res, setRes] = useState(null); // {title, steps, creds}
   const [sitesLoaded, setSitesLoaded] = useState(false);
+  const [bkRev, setBkRev] = useState(0); const bumpBk = () => setBkRev((n) => n + 1); // site sayfasındaki yedek listesini yenilet
   const [bk, setBk] = useState(null); const [cl, setCl] = useState(null); const [pu, setPu] = useState(null); const [dbi, setDbi] = useState(null); const [logs, setLogs] = useState(null); const [report, setReport] = useState(null);
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
   const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
@@ -122,7 +126,7 @@ function Dashboard({ user, onLogout }) {
   const siteCreated = (r) => { setRes({ title: "Site kuruldu", steps: r.steps, creds: r.credentials || null }); load(); if (r.site) { setSiteId(r.site.id); setPage("site"); } else setPage("sites"); };
   const suspend = async (s) => { if (!(await confirmDialog(s.domain + " askıya alınsın mı? Ziyaretçiler 503 sayfası görür; PHP/uygulama, zamanlı görevler ve otomatik yedekler durur. Veri silinmez.", { okLabel: "Askıya al" }))) return; run("Askıya alınıyor…", async () => { const r = await api("/sites/" + s.id + "/suspend", "POST", {}); load(); setOkMsg((r.steps || []).join(" · ") || "Site askıya alındı."); }); };
   const resume = async (s) => { if (!(await confirmDialog(s.domain + " geri açılsın mı?", { okLabel: "Geri aç" }))) return; run("Geri açılıyor…", async () => { const r = await api("/sites/" + s.id + "/resume", "POST", {}); load(); setOkMsg((r.steps || []).join(" · ") || "Site geri açıldı."); }); };
-  const del = async (s) => { if (!(await confirmDialog(s.domain + " silinsin mi?", { danger: true }))) return; run("Siliniyor…", async () => { await api("/sites/" + s.id, "DELETE"); load(); setPage("sites"); }); };
+  const del = async (s) => { const typed = await promptDialog("Site, tüm dosyaları ve veritabanıyla KALICI olarak silinecek; geri alınamaz. Önce yedek almanız önerilir.\nOnaylamak için alan adını yazın:", { title: "Siteyi sil", label: s.domain, expect: s.domain, okLabel: "Siteyi sil" }); if (typed === null) return; run("Siliniyor…", async () => { await api("/sites/" + s.id + "?confirm_domain=" + encodeURIComponent(typed), "DELETE"); load(); setPage("sites"); }); };
   const deploy = (s) => run(s.domain + " yayınlanıyor…", async () => { const r = await api("/sites/" + s.id + "/deploy", "POST", {}); setRes({ title: "Yayınlandı", steps: r.steps }); load(); });
   const showLogs = (s) => run("Günlük okunuyor…", async () => { const r = await api("/sites/" + s.id + "/logs"); setLogs({ domain: s.domain, text: r.logs }); });
   const updateWP = async (s) => { if (!(await confirmDialog(s.domain + ": WordPress çekirdeği, tüm eklentiler ve temalar güncellensin mi?\nÖnce otomatik yedek alınır; site güncelleme sonrası açılmazsa kendiliğinden eski haline döner. 1-5 dk sürebilir.", { okLabel: "Güncelle" }))) return;
@@ -133,10 +137,10 @@ function Dashboard({ user, onLogout }) {
   const openBackups = (s) => run("Yedekler okunuyor…", async () => setBk({ site: s, list: await api("/sites/" + s.id + "/backups") }));
   // Yedek ve geri yükleme ajanda arka plan işidir: uzun sürerse POST 202 döner ve sonuç bkWait ile yoklanır (bkjob.mjs).
   const bkWait = (siteId, label, first) => waitBackupJob(siteId, first, { get: (p) => api(p), onStep: (st) => setBusyMsg(st ? label + " (" + st + ")" : label) });
-  const makeBackup = () => run("Yedek alınıyor…", async () => { const r = await bkWait(bk.site.id, "Yedek alınıyor…", await api("/sites/" + bk.site.id + "/backups", "POST", {})); if (r.remote_error) setErr("Yedek alındı ama uzağa kopyalanamadı: " + r.remote_error); await openBackups(bk.site); });
+  const makeBackup = () => run("Yedek alınıyor…", async () => { const r = await bkWait(bk.site.id, "Yedek alınıyor…", await api("/sites/" + bk.site.id + "/backups", "POST", {})); if (r.remote_error) setErr("Yedek alındı ama uzağa kopyalanamadı: " + r.remote_error); bumpBk(); await openBackups(bk.site); });
   const restoreBackup = async (b) => { const typed = await promptDialog("Geri yükleme " + bk.site.domain + " sitesinin şu anki dosya ve veritabanının üzerine yazar (öncesinde güvenlik yedeği alınır).\nOnaylamak için alan adını yazın:", { title: "Yedeği geri yükle", label: bk.site.domain, expect: bk.site.domain, okLabel: "Geri yükle" }); if (typed === null) return;
-    run("Geri yükleniyor…", async () => { const r = await bkWait(bk.site.id, "Geri yükleniyor…", await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed })); setRes({ title: "Geri yüklendi", steps: r.steps }); await openBackups(bk.site); }); };
-  const delBackup = async (b) => { if (!(await confirmDialog("Bu yedek silinsin mi?", { danger: true }))) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); await openBackups(bk.site); }); };
+    run("Geri yükleniyor…", async () => { const r = await bkWait(bk.site.id, "Geri yükleniyor…", await api("/sites/" + bk.site.id + "/backups/" + b.name + "/restore", "POST", { confirm_domain: typed })); setRes({ title: "Geri yüklendi", steps: r.steps }); bumpBk(); await openBackups(bk.site); }); };
+  const delBackup = async (b) => { if (!(await confirmDialog("Bu yedek silinsin mi?", { danger: true }))) return; run("Siliniyor…", async () => { await api("/sites/" + bk.site.id + "/backups/" + b.name, "DELETE"); bumpBk(); await openBackups(bk.site); }); };
 
   // istek filtresi + zararlı yazılım taraması
   useEffect(() => { if (page === "security") api("/security").then(setWaf).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -334,10 +338,10 @@ function Dashboard({ user, onLogout }) {
 
   // clone / push
   const clOpen = (site) => run("Yedekler okunuyor…", async () => setCl({ site, domain: "", staging: true, backup: "", backups: await api("/sites/" + site.id + "/backups") }));
-  const clRun = () => run("Kopyalanıyor… (1-10 dk sürebilir)", async () => { const r = await api("/sites/" + cl.site.id + "/clone", "POST", { domain: cl.domain, staging: cl.staging, ...(cl.backup ? { backup: cl.backup } : {}) }); setCl(null); setRes({ title: "Klon hazır", steps: r.steps, creds: r.credentials }); load(); });
+  const clRun = () => run("Kopyalanıyor… (1-10 dk sürebilir)", async () => { const r = await api("/sites/" + cl.site.id + "/clone", "POST", { domain: cl.domain, staging: cl.staging, ...(cl.backup ? { backup: cl.backup } : {}) }); setCl(null); setRes({ title: "Klon hazır", steps: r.steps, creds: r.credentials }); bumpBk(); load(); });
   const puOpen = (site) => { const others = sites.filter((x) => wp(x) && x.id !== site.id); if (!others.length) { setErr("Aktarılacak başka bir WordPress sitesi yok."); return; } setPu({ site, target: others[0].id, what: "code", confirm: "" }); };
   const puTarget = pu && sites.find((x) => x.id === Number(pu.target));
-  const puRun = () => run("Aktarılıyor…", async () => { const r = await api("/sites/" + pu.site.id + "/push", "POST", { target_id: Number(pu.target), what: pu.what, confirm_domain: pu.confirm }); setPu(null); setRes({ title: "Canlıya aktarıldı", steps: r.steps }); });
+  const puRun = () => run("Aktarılıyor…", async () => { const r = await api("/sites/" + pu.site.id + "/push", "POST", { target_id: Number(pu.target), what: pu.what, confirm_domain: pu.confirm }); setPu(null); setRes({ title: "Canlıya aktarıldı", steps: r.steps }); bumpBk(); });
 
 
   // security: vulnerability DB, account, tokens
@@ -436,7 +440,7 @@ function Dashboard({ user, onLogout }) {
 
       {page === "newsite" && <NewSite ui={ui} api={api} parseEnv={parseEnv} kinds={me.role === "reseller" ? ["wordpress", "static"] : undefined} busy={busyMsg} onRun={run} onCancel={() => setPage("sites")} onDone={siteCreated} />}
 
-      {page === "site" && (() => { const cur = sites.find((x) => x.id === siteId); return cur ? <SitePage ui={ui} api={api} site={cur} tab={sub} onTab={setSub} busy={busyMsg} canEdit={me.role === "admin"} canScan={me.role !== "viewer"} onBack={() => setPage("sites")} h={siteH} /> : !sitesLoaded ? <Note>Okunuyor…</Note> : <><PageHeader title="Site bulunamadı" sub="Adres eski olabilir ya da bu siteye erişiminiz yok." actions={<Btn onClick={() => setPage("sites")}>← Siteler</Btn>} /></>; })()}
+      {page === "site" && (() => { const cur = sites.find((x) => x.id === siteId); return cur ? <SitePage ui={ui} api={api} site={cur} tab={sub} onTab={setSub} bkRev={bkRev} busy={busyMsg} canEdit={me.role === "admin"} canScan={me.role !== "viewer"} onBack={() => setPage("sites")} h={siteH} /> : !sitesLoaded ? <Note>Okunuyor…</Note> : <><PageHeader title="Site bulunamadı" sub="Adres eski olabilir ya da bu siteye erişiminiz yok." actions={<Btn onClick={() => setPage("sites")}>← Siteler</Btn>} /></>; })()}
 
       {page === "security" && <>
         <PageHeader title="Güvenlik" sub="Bilinen eklenti ve tema açıklarını sitelerinizde arayın." />
@@ -900,10 +904,11 @@ function Dashboard({ user, onLogout }) {
 
       {hk && <Drawer title={"Git webhook: " + hk.site.domain} sub="Depoya her push yapıldığında site otomatik yeniden yayınlanır." onClose={() => { setHk(null); const f = hkDone.current; hkDone.current = null; if (f) f(); }}>
         <div className="bk-stack">
-          <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">Otomatik yayın</span><Note>Yalnızca {hk.branch || "varsayılan"} dalına yapılan push'lar yayın başlatır.</Note></div>
+          <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">Otomatik yayın</span><Note>{hk.branch ? "Yalnızca sitede ayarlı " + hk.branch + " dalına yapılan push'lar yayın başlatır." : "Sitede dal ayarlı olmadığı için her dala yapılan push yayın başlatır."}</Note></div>
             <Switch on={!!hk.enabled} onChange={(on) => on ? hkOn() : hkOff()} label="Otomatik yayın" /></div>
           {hk.enabled && <>
             <Field label="Payload URL"><Txt v={(typeof window !== "undefined" ? location.origin : "") + hk.path} set={() => {}} readOnly /></Field>
+            {typeof window !== "undefined" && localHost(location.hostname) && <Note>Bu adres yerel ya da özel bir ağ adresi; GitHub ona ulaşamaz. Webhook için panelin herkese açık adresini kullanın.</Note>}
             {hk.secret ? <Field label="Secret (yalnızca şimdi gösterilir, kaydedin)"><Txt v={hk.secret} set={() => {}} readOnly /></Field> : <Note>Secret gizlidir. Kaybettiyseniz kapatıp yeniden açın.</Note>}
             <Note>GitHub: Settings → Webhooks → Add webhook; Content type <b>application/json</b>, yukarıdaki URL ve Secret. GitLab: Secret token alanına aynı değeri yazın.</Note>
           </>}

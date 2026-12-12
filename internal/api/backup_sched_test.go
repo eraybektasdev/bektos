@@ -541,7 +541,7 @@ func TestGlobalDailyBackupSkipsSitesWithOwnSchedule(t *testing.T) {
 func TestScheduleRowGoesWithTheSite(t *testing.T) {
 	e := newSchedEnv(t)
 	e.enable(1, `{"enabled":true,"freq":"daily","keep":7}`)
-	if code, _ := e.do("DELETE", "/api/v1/sites/1", ""); code != 200 {
+	if code, _ := e.do("DELETE", "/api/v1/sites/1?confirm_domain=wp.example.com", ""); code != 200 {
 		t.Fatal("delete")
 	}
 	if l, _ := e.st.ListBackupSchedules(); len(l) != 0 {

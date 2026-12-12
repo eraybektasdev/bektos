@@ -2944,5 +2944,10 @@
  "geri yükleniyor": "restoring",
  "dosya geri yükleniyor": "restoring the file",
  "uzağa yükleniyor": "uploading to remote storage",
- "bağlantı hatası": "connection error"
+ "bağlantı hatası": "connection error",
+ "Site, tüm dosyaları ve veritabanıyla KALICI olarak silinecek; geri alınamaz. Önce yedek almanız önerilir.": "The site will be PERMANENTLY deleted with all its files and database; this cannot be undone. Taking a backup first is recommended.",
+ "Yalnızca sitede ayarlı ": "Only pushes to the branch set on the site (",
+ " dalına yapılan push'lar yayın başlatır.": ") start a deployment.",
+ "Sitede dal ayarlı olmadığı için her dala yapılan push yayın başlatır.": "No branch is set on the site, so a push to any branch starts a deployment.",
+ "Bu adres yerel ya da özel bir ağ adresi; GitHub ona ulaşamaz. Webhook için panelin herkese açık adresini kullanın.": "This is a local or private network address that GitHub cannot reach. For the webhook, use the panel's public address."
 }

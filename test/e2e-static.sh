@@ -25,4 +25,4 @@ echo "geri geldi mi: $(curl -sk --resolve st.localhost:443:127.0.0.1 https://st.
 echo "=== zararlı yazılım taraması"; api -X POST -d '{}' $S/malware-scan | J "d.get('error') or ('bulgu', len(d['findings']))"
 echo "=== sınırlar (statik için yok)"; api $S/limits | J "d.get('error')"
 echo "=== günlükler"; api $S/logs/site | J "(d['access_enabled'], len(d['access']))"
-echo "=== sil"; api -X DELETE $S | J d; ls /srv/sites | tr '\n' ' '; echo; id $(echo st) 2>&1 | head -1 >/dev/null
+echo "=== sil"; api -X DELETE "$S?confirm_domain=st.localhost" | J d; ls /srv/sites | tr '\n' ' '; echo; id $(echo st) 2>&1 | head -1 >/dev/null

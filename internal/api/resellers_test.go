@@ -380,7 +380,13 @@ func TestResellerDeleteOwnSite(t *testing.T) {
 	if e.code(a, "DELETE", fmt.Sprintf("/api/v1/sites/%d", sb), "") != 403 {
 		t.Fatal("başkasının sitesi silinmemeli")
 	}
-	if e.code(a, "DELETE", fmt.Sprintf("/api/v1/sites/%d", sa), "") != 200 {
+	if e.code(a, "DELETE", fmt.Sprintf("/api/v1/sites/%d", sa), "") != 400 || e.code(a, "DELETE", fmt.Sprintf("/api/v1/sites/%d?confirm_domain=yanlis.example.com", sa), "") != 400 {
+		t.Fatal("alan adı yazılmadan ya da yanlış yazılınca site silinmemeli")
+	}
+	if _, err := e.st.SiteByID(sa); err != nil {
+		t.Fatal("reddedilen silme siteyi etkilememeli")
+	}
+	if e.code(a, "DELETE", fmt.Sprintf("/api/v1/sites/%d?confirm_domain=a1.example.com", sa), "") != 200 {
 		t.Fatal("kendi sitesini silebilmeli")
 	}
 	if e.st.SiteReseller(sa) != 0 {
@@ -793,4 +799,37 @@ func mustHash(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return string(h)
+}
+
+// Site silme alan adı yazılarak onaylanır (sunucu tarafında zorunlu): eksik/yanlış 400, site yerinde kalır;
+// müşteri hesabı siteyi hiç silemez (403); doğru alan adıyla bayi ve yönetici siler.
+func TestSiteDeleteNeedsTypedDomain(t *testing.T) {
+	e := newRSEnv(t, sites.DryRun{})
+	_, a := e.reseller("bayi-a", 5, 5, 0, 0)
+	sa := e.site(a, "a1.example.com")
+	cu := e.customer(a, "musteri-a")
+	e.code(a, "PUT", fmt.Sprintf("/api/v1/reseller/customers/%d/sites", cu), fmt.Sprintf(`{"sites":[%d]}`, sa))
+	cust := e.login("musteri-a", rsPass)
+	p := fmt.Sprintf("/api/v1/sites/%d", sa)
+	for _, q := range []string{"", "?confirm_domain=", "?confirm_domain=baska.example.com", "?confirm=a1.example.com", "?confirm_domain=a1.example.com.evil"} {
+		if c := e.code(a, "DELETE", p+q, ""); c != 400 {
+			t.Fatalf("bayi %q: %d (400 beklenir)", q, c)
+		}
+		if c := e.code(e.admin, "DELETE", p+q, ""); c != 400 {
+			t.Fatalf("yönetici %q: %d (400 beklenir)", q, c)
+		}
+	}
+	if c := e.code(cust, "DELETE", p+"?confirm_domain=a1.example.com", ""); c != 403 {
+		t.Fatalf("müşteri doğru onayla bile silemez: %d", c)
+	}
+	if _, err := e.st.SiteByID(sa); err != nil {
+		t.Fatalf("reddedilen silmeler siteyi bırakmalı: %v", err)
+	}
+	if c := e.code(a, "DELETE", p+"?confirm_domain=a1.example.com", ""); c != 200 {
+		t.Fatalf("bayi doğru alan adıyla silmeli: %d", c)
+	}
+	sb := e.site(a, "b1.example.com")
+	if c := e.code(e.admin, "DELETE", fmt.Sprintf("/api/v1/sites/%d?confirm_domain=b1.example.com", sb), ""); c != 200 {
+		t.Fatalf("yönetici doğru alan adıyla silmeli: %d", c)
+	}
 }

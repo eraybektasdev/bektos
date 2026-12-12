@@ -61,7 +61,7 @@ func TestSuspendResumeFlow(t *testing.T) {
 		t.Fatalf("yedekler: %v", prov.backups)
 	}
 	// askıdaki site silinebilir
-	if r := do(t, h, "DELETE", "/api/v1/sites/1", "", ck); r.Code != 200 {
+	if r := do(t, h, "DELETE", "/api/v1/sites/1?confirm_domain=a.example.com", "", ck); r.Code != 200 {
 		t.Fatal(r.Code, r.Body)
 	}
 	if len(prov.dels) != 1 {

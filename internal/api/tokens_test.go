@@ -155,7 +155,7 @@ func TestSiteScopedToken(t *testing.T) {
 	}
 
 	// site silinince token hiçbir siteye erişemez (boş liste != kısıtsız)
-	if rr := do(t, h, "DELETE", "/api/v1/sites/1", "", ck); rr.Code != 200 {
+	if rr := do(t, h, "DELETE", "/api/v1/sites/1?confirm_domain=a.com", "", ck); rr.Code != 200 {
 		t.Fatalf("site silme: %d %s", rr.Code, rr.Body)
 	}
 	if rr := bearer(h, "GET", "/api/v1/sites", "", full); strings.Contains(rr.Body.String(), "domain") {

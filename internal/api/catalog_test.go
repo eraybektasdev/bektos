@@ -221,7 +221,7 @@ func TestCatalogInstallFlow(t *testing.T) {
 
 	// site silinince kurulum kaydı da gider
 	id := int64(site["id"].(float64))
-	if r := do(t, e.h, "DELETE", fmt.Sprintf("/api/v1/sites/%d", id), "", e.ck); r.Code != 200 {
+	if r := do(t, e.h, "DELETE", fmt.Sprintf("/api/v1/sites/%d?confirm_domain=bulut.example.com", id), "", e.ck); r.Code != 200 {
 		t.Fatal(r.Code, r.Body)
 	}
 	if rec, _ := e.st.CatalogInstalls(); len(rec) != 0 {

@@ -20,14 +20,14 @@ sid_of() { api $B/api/v1/sites | J "next((str(x['id']) for x in d if x['domain']
 uid_of() { api $B/api/v1/users | J "next((str(x['id']) for x in d if x['username']=='$1'),'')"; }
 cleanup() {
   for u in $U1 $U2; do i=$(uid_of $u); [ -n "$i" ] && api -X DELETE $B/api/v1/users/$i >/dev/null; done
-  for d in $D $D2; do i=$(sid_of $d); [ -n "$i" ] && api -X DELETE $B/api/v1/sites/$i >/dev/null; done
+  for d in $D $D2; do i=$(sid_of $d); [ -n "$i" ] && api -X DELETE "$B/api/v1/sites/$i?confirm_domain=$d" >/dev/null; done
   if [ "$WPLOG_WAS" = "False" ]; then api -X POST -d '{"enabled":false}' $B/api/v1/firewall/wplogin >/dev/null; fi
   cd /tmp; rm -rf "$W"
 }
 trap cleanup EXIT
 # önceki yarım kalmış çalıştırmadan artanlar
 for u in $U1 $U2; do i=$(uid_of $u); [ -n "$i" ] && api -X DELETE $B/api/v1/users/$i >/dev/null; done
-for d in $D $D2; do i=$(sid_of $d); [ -n "$i" ] && api -X DELETE $B/api/v1/sites/$i >/dev/null; done
+for d in $D $D2; do i=$(sid_of $d); [ -n "$i" ] && api -X DELETE "$B/api/v1/sites/$i?confirm_domain=$d" >/dev/null; done
 
 echo "=== erişim günlüğünü aç (gerekirse)"
 WPLOG_WAS=$(api $B/api/v1/firewall | J "d.get('wp_login_protection')")
@@ -115,7 +115,7 @@ api -X PUT -d '{"sites":[]}' $B/api/v1/users/$UID1/sites >/dev/null
 ok "atamasız müşteri 403" "$(cli -o /dev/null -w '%{http_code}' $B/api/v1/sites/$SID/traffic)" 403
 
 echo "=== site silinince trafik satırları gider; aynı adla yeni site 0'dan başlar"
-api -X DELETE $B/api/v1/sites/$SID >/dev/null
+api -X DELETE "$B/api/v1/sites/$SID?confirm_domain=$D" >/dev/null
 ok "silinen site 404" "$(api -o /dev/null -w '%{http_code}' $B/api/v1/sites/$SID/traffic)" 404
 R=$(api -X POST -d "{\"domain\":\"$D\",\"kind\":\"static\"}" $B/api/v1/sites); SID=$(echo "$R" | J "d['site']['id']" 2>/dev/null)
 ok "aynı adla yeniden kuruldu" "$([ -n "$SID" ] && echo ok)" ok

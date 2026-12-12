@@ -9,3 +9,4 @@
 - Bayi, katalog, trafik, e-posta ve PHP kurulumu için test kapsamı genişletildi.
 - WordPress ve PHP ayarları sunucuda tarayıcı üzerinden denendi.
 - Zamanlı görevler, ana SFTP girişi ve IP engelleme kontrolleri tamamlandı.
+- Dizin koruması, kaynak sınırları ve webhook için uçtan uca betikler eklendi.

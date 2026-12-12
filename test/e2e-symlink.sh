@@ -74,7 +74,7 @@ DP=/srv/sites/symclone.localhost/public
 if [ -d "$DP" ]; then
   ok "klonda sır yok" "$(grep -rl "$SECRET" $DP 2>/dev/null | wc -l)" 0
   CID=$(api $B/api/v1/sites | J "next((x['id'] for x in d if x['domain']=='symclone.localhost'),'')")
-  [ -n "$CID" ] && api -X DELETE "$B/api/v1/sites/$CID?confirm=symclone.localhost" >/dev/null
+  [ -n "$CID" ] && api -X DELETE "$B/api/v1/sites/$CID?confirm_domain=symclone.localhost" >/dev/null
 else echo "ATLA klon oluşmadı"; fi
 
 echo "=== 5) zip: bağ içeren arşiv açılınca dışarıyı gösteren bağ çıkmaz"

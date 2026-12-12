@@ -18,7 +18,7 @@ const KB = (n) => (n >= 1048576 ? (n / 1048576).toFixed(1) + " GB" : n >= 1024 ?
 const when = (v) => new Date(v).toLocaleString("tr-TR");
 
 // Site yönetim ekranı: üstte özet, altta sekmeler. Her kutu mevcut bir işlemi (çekmece/pencere) açar.
-export default function SitePage({ ui, api, site, h, onBack, canEdit, canScan = true, busy, tab: tabProp, onTab }) {
+export default function SitePage({ ui, api, site, h, onBack, canEdit, canScan = true, busy, bkRev = 0, tab: tabProp, onTab }) {
   const { Card, PageHeader, Btn, Note, Pill, FieldRow, Switch, Txt } = ui;
   const susp = site.status === "suspended";
   const statusLabel = ({ active: "Etkin", running: "Çalışıyor", ready: "Hazır", deployed: "Yayında", suspended: "Askıda" })[site.status] || site.status;
@@ -49,6 +49,8 @@ export default function SitePage({ ui, api, site, h, onBack, canEdit, canScan = 
   const loadLg = () => { setLg(null); api("/sites/" + site.id + "/logs/site").then(fresh(setLg)).catch(fresh(() => setLg({ access_enabled: false, access: [] }))); };
   const [sw, setSw] = useState(null);
   const loadSw = () => { if (wp) api("/sites/" + site.id + "/wp/settings").then(fresh(setSw)).catch(() => {}); };
+  // Üst bileşen yedek listesini değiştirince (aktarım, klon, geri yükleme, silme) bu sayfanın listesi de yenilenir.
+  useEffect(() => { if (!bkRev || phpApp) return; api("/sites/" + site.id + "/backups").then(fresh((bk) => setD((o) => ({ ...o, backups: Array.isArray(bk) ? bk : o.backups })))).catch(() => {}); }, [bkRev]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setD({}); setSw(null); setAl(null); setDc(null); load(); loadSw(); loadAl(); loadDc(); }, [site.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const url = "https://" + site.domain;

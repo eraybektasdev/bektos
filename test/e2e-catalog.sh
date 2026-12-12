@@ -26,14 +26,14 @@ cleanup() {
   if [ -z "$AID" ]; then AID=$(api $B/api/v1/apps | J "next((i['id'] for i in d['installed'] if i['domain']=='$AD'),'')" 2>/dev/null); fi
   [ -n "$AID" ] && api -X DELETE "$B/api/v1/apps/$AID?purge=1" >/dev/null 2>&1
   if [ -z "$SID" ]; then SID=$(api $B/api/v1/sites | J "next((x['id'] for x in d if x['domain']=='$SD'),'')" 2>/dev/null); fi
-  [ -n "$SID" ] && api -X DELETE $B/api/v1/sites/$SID >/dev/null 2>&1
+  [ -n "$SID" ] && api -X DELETE "$B/api/v1/sites/$SID?confirm_domain=$SD" >/dev/null 2>&1
   # artıklar: bu koşunun adlarını taşıyan vhost / site klasörü
   rm -f /etc/caddy/sites/$AD.caddy 2>/dev/null
 }
 trap cleanup EXIT
 # önceki yarım kalmış koşuların artığı (aynı önek, farklı rastgele ad)
 for old in $(api $B/api/v1/sites | J "' '.join(x['domain'] for x in d if x['domain'].startswith('e2ecat-'))" 2>/dev/null); do
-  oid=$(api $B/api/v1/sites | J "next(x['id'] for x in d if x['domain']=='$old')"); api -X DELETE $B/api/v1/sites/$oid >/dev/null
+  oid=$(api $B/api/v1/sites | J "next(x['id'] for x in d if x['domain']=='$old')"); api -X DELETE "$B/api/v1/sites/$oid?confirm_domain=$old" >/dev/null
 done
 
 echo "== 1. katalog listesi"
@@ -68,7 +68,7 @@ BODY=$(curl -sk --resolve $SD:443:127.0.0.1 https://$SD/ 2>/dev/null)
 has "site HTTPS ile sayfayı sunuyor" "$BODY" "<html"
 ok "katalogda installed listesinde" "$(api $B/api/v1/catalog | J "any(i['domain']=='$SD' for a in d['apps'] if a['id']=='static-landing' for i in a['installed'])")" True
 ok "audit kaydı catalog.install" "$(api "$B/api/v1/audit?action=catalog.install&domain=$SD&per_page=1" | J "d['total']>=1")" True
-ok "site silinir" "$(api -o /dev/null -w '%{http_code}' -X DELETE $B/api/v1/sites/$SID)" 200
+ok "site silinir" "$(api -o /dev/null -w '%{http_code}' -X DELETE "$B/api/v1/sites/$SID?confirm_domain=$SD")" 200
 SID=""
 ok "silince klasör yok" "$([ -e /srv/sites/$SD ] && echo var || echo yok)" yok
 ok "silince installed kaydı yok" "$(api $B/api/v1/catalog | J "any(i['domain']=='$SD' for a in d['apps'] for i in a['installed'])")" False

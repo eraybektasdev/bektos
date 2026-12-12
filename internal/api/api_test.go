@@ -64,7 +64,7 @@ func TestFlow(t *testing.T) {
 	if rr := do(t, h, "POST", "/api/v1/sites", `{"domain":"ornek.com","kind":"nextjs","repo_url":"https://github.com/o/app"}`, ck); rr.Code != 409 {
 		t.Fatalf("duplicate 409: %d", rr.Code)
 	}
-	if rr := do(t, h, "DELETE", "/api/v1/sites/1", "", ck); rr.Code != 200 {
+	if rr := do(t, h, "DELETE", "/api/v1/sites/1?confirm_domain=ornek.com", "", ck); rr.Code != 200 {
 		t.Fatalf("delete: %d", rr.Code)
 	}
 	// form-encoded POST (CSRF) engellenmeli

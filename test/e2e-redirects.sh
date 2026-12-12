@@ -168,7 +168,7 @@ else
 fi
 
 echo "=== sil"
-api -X DELETE $S | J "d.get('error') or 'silindi'"
+api -X DELETE "$S?confirm_domain=$D" | J "d.get('error') or 'silindi'"
 ok "vhost silindi" "$(ls /etc/caddy/sites | grep -c "^$D.caddy")" 0
 ok "sayfa dizini silindi" "$(ls /etc/caddy/pages 2>/dev/null | grep -c "^$D$")" 0
 echo "=== sonuç: $PASS geçti, $FAIL kaldı"

@@ -244,7 +244,7 @@ if [ -n "$APID" ]; then
   ok "uygulama: park alan adı ana adresle aynı yanıtı verir" "$(status uapp.localhost)" "$(status $AP)"
   ok "uygulama: park alan adı www -> ad 301" "$(status www.uapp.localhost)" 301
   api -X DELETE "$AH?host=uapp.localhost&confirm_host=uapp.localhost" | J "d.get('error') or 'kaldırıldı'"
-  api -X DELETE $B/api/v1/sites/$APID | J "d.get('error') or 'uygulama silindi'"
+  api -X DELETE "$B/api/v1/sites/$APID?confirm_domain=$AP" | J "d.get('error') or 'uygulama silindi'"
 else
   FAIL=$((FAIL+1)); echo "FAIL uygulama sitesi kurulamadı: $(echo "$R" | head -c 200)"
 fi
@@ -257,12 +257,12 @@ ok "dns.point kaydı yok (DNS kapalıydı)" "$(echo "$A" | grep -c '"dns.point"'
 
 echo "=== site silinince"
 ok "silmeden önce 3 ek vhost" "$(grep -l '^# bektOS host ' /etc/caddy/sites/*.caddy | wc -l | tr -d ' ')" 3
-api -X DELETE $S | J "d.get('error') or 'silindi'"
+api -X DELETE "$S?confirm_domain=$D" | J "d.get('error') or 'silindi'"
 ok "ana vhost silindi" "$(ls /etc/caddy/sites | grep -c "^$D.caddy")" 0
 ok "ek adres vhost'ları silindi" "$(grep -l "^# bektOS host .*site=$D " /etc/caddy/sites/*.caddy 2>/dev/null | wc -l | tr -d ' ')" 0
 ok "alt alan adı artık sunulmaz" "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $SUB:443:127.0.0.1 https://$SUB/)" 000
 ok "Caddy yapılandırması geçerli" "$(caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; echo $?)" 0
 ok "ad serbest: aynı adla yeni site kurulabilir" "$(R=$(api -X POST -d "{\"domain\":\"$SUB\",\"kind\":\"static\"}" $B/api/v1/sites); echo "$R" | J "d.get('error') or 'ok'")" ok
-api -X DELETE $B/api/v1/sites/$(api $B/api/v1/sites | J "[x['id'] for x in d if x['domain']=='$SUB'][0]") | J "d.get('error') or 'silindi'"
+api -X DELETE "$B/api/v1/sites/$(api $B/api/v1/sites | J "[x['id'] for x in d if x['domain']=='$SUB'][0]")?confirm_domain=$SUB" | J "d.get('error') or 'silindi'"
 echo "=== sonuç: $PASS geçti, $FAIL kaldı"
 [ "$FAIL" = 0 ]

@@ -90,7 +90,8 @@ func TestResellerDeleteDuringSiteCreate(t *testing.T) {
 		t.Fatalf("site bayiye bağlanmalı: %v", ids)
 	}
 	// kurulum bittikten sonra sayaç sıfırlanır: site silinince bayi silinebilir
-	if c := e.code(a, "DELETE", fmt.Sprintf("/api/v1/sites/%d", ids[0]), ""); c != 200 {
+	own, _ := e.st.SiteByID(ids[0])
+	if c := e.code(a, "DELETE", fmt.Sprintf("/api/v1/sites/%d?confirm_domain=%s", ids[0], own.Domain), ""); c != 200 {
 		t.Fatalf("site silinemedi: %d", c)
 	}
 	if c, b := e.req(e.admin, "DELETE", fmt.Sprintf("/api/v1/resellers/%d", rid), ""); c != 200 {

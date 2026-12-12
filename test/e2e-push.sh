@@ -53,4 +53,4 @@ api -X POST -d "{\"target_id\":1,\"what\":\"all\",\"confirm_domain\":\"wp.localh
 echo "canlida breaker var mi: $(ls -d $LP/wp-content/plugins/breaker 2>&1 | head -c 60) (yok beklenir)"
 echo "canli web: $(web wp.localhost -o /dev/null -w '%{http_code}' https://wp.localhost/) (200)  blogname: $(wpl option get blogname)"
 echo "=== 5) denetim"; api $B/api/v1/audit | python3 -c 'import sys,json;[print(e["action"],e["detail"]) for e in json.load(sys.stdin)[:6]]'
-echo "=== temizlik"; api -X DELETE $B/api/v1/sites/$SID; echo; rm -f $LP/wp-content/themes/staging-isareti.php
+echo "=== temizlik"; api -X DELETE "$B/api/v1/sites/$SID?confirm_domain=staging.localhost"; echo; rm -f $LP/wp-content/themes/staging-isareti.php

@@ -1042,7 +1042,7 @@ func toolDelete(s *Server, a map[string]any) (string, error) {
 			if st.Domain != want {
 				return "", fmt.Errorf("confirm_domain (%s) site #%d ile eşleşmiyor (%s). Silinmedi", want, id, st.Domain)
 			}
-			return s.api("DELETE", fmt.Sprintf("/sites/%d", id), nil)
+			return s.api("DELETE", fmt.Sprintf("/sites/%d?confirm_domain=%s", id, url.QueryEscape(st.Domain)), nil)
 		}
 	}
 	return "", fmt.Errorf("site #%d bulunamadı", id)

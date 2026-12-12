@@ -216,7 +216,7 @@ A=$(api "$B/api/v1/audit?q=$D")
 for k in ipblock.deny.add ipblock.deny.delete ipblock.allow.add ipblock.allow.delete ipblock.mode ipblock.hotlink ipblock.deny.add.failed; do has "denetim: $k" "$A" "$k"; done
 
 echo "=== sil"
-api -X DELETE $S | J "d.get('error') or 'silindi'"
+api -X DELETE "$S?confirm_domain=$D" | J "d.get('error') or 'silindi'"
 ok "vhost silindi" "$(ls /etc/caddy/sites | grep -c "^$D.caddy")" 0
 echo "=== sonuç: $PASS geçti, $FAIL kaldı"
 [ "$FAIL" = 0 ]
