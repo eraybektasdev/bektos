@@ -62,3 +62,6 @@ WordPress siteleri için tablo bakımı (denetle, analiz, optimize, onar; onarı
 
 ## Arayüz deneyimi
 Sayfa durumu adres çubuğundaki `#/...` parçasında tutulur: geri/ileri düğmesi, yenileme ve derin bağlantı (`#/site/12/domains`, `#/settings/api`) çalışır. Oturum düşerse (süre dolması, başka yerden kapatma) panel giriş ekranına döner ve girişten sonra kaldığınız sayfaya geri getirir. Silme ve geri alınamaz işlemler tarayıcı penceresi yerine uygulama içi onay penceresi açar. Dar ekranda menü soldan açılan çekmecedir; Ayarlar sekmelere (Güvenlik, Oturumlar, Bildirimler, API) ayrılmıştır. Ayrıntı: [docs/arayuz.md](docs/arayuz.md).
+
+## Lisans ve güvenlik
+GNU AGPL-3.0 ([LICENSE](LICENSE)). Güvenlik açığı bildirimi için [SECURITY.md](SECURITY.md).
