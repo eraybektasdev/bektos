@@ -6,6 +6,10 @@ bektOS, **kendi Linux sunucunuza kurabileceğiniz ücretsiz ve açık kaynaklı 
 
 > **v0.1.0 alfa sürümüdür.** İlk deneme için ayrı bir test sunucusu kullanın. Siteler arasındaki yalıtım henüz tamamlanmadığı için farklı müşterilerin canlı sitelerini aynı sunucuda barındırmanızı önermiyoruz. [Bilinen sınırlamalar](docs/STATUS.md)
 
+[![bektOS genel bakış ekranında etkin site sayısı, son 24 saatin işlemci kullanımı, bellek, depolama ve sistem durumu](docs/screenshots/genel-bakis.png)](docs/screenshots/genel-bakis.png)
+
+*Ekran görüntüleri bektOS’un deneme ortamından alınmıştır. Siteler, sunucu ölçümleri ve yedekler örnek verilerle gösterilir.*
+
 ## Neler yapabilirsiniz?
 
 | Yapmak istediğiniz işlem | Rehber |
@@ -33,6 +37,10 @@ Kurulum için yönetici yetkisiyle SSH üzerinden erişebildiğiniz bir Linux su
 3. **Yönetici hesabınızı oluşturun.** Terminali açık bırakın ve tarayıcınızda [http://localhost:8443](http://localhost:8443) adresine gidin. Kodu **Kurulum belirteci** alanına girin.
 4. **Sitenizi ekleyin.** Alan adınızı sunucunuza yönlendirin. Panelde **Siteler → Yeni site** yolunu izleyip site türünü seçin. Mevcut bir WordPress yedeğiniz varsa **Siteler → İçe aktar** seçeneğini kullanın.
 5. **İlk yedeğinizi alın.** Siteler listesinden alan adınıza tıklayın. **Yedekler → Şimdi yedekle** ile ilk yedeği oluşturun.
+
+| Yeni site oluşturma | Site yedekleri |
+| --- | --- |
+| [![Yeni site sihirbazında WordPress seçili. Diğer seçenekler Next.js, statik site ve Node.js.](docs/screenshots/yeni-site.png)](docs/screenshots/yeni-site.png) | [![Yedekler sekmesinde geçmiş yedeklerin tarihleri, boyutları ve Şimdi yedekle düğmesi](docs/screenshots/yedekler.png)](docs/screenshots/yedekler.png) |
 
 Paneli kendi alan adınızdan HTTPS ile açmak için [panel ayarlarına](docs/panel-security.md) bakın.
 
