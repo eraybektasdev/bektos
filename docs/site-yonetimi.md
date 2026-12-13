@@ -1,6 +1,6 @@
 # Site yönetim ekranı, kurulum sihirbazı ve WordPress araçları
 
-Siteler sayfasında bir alan adına tıklayınca o sitenin kendi yönetim ekranı açılır. Sol menü de aynı mantıkla gruplanır: **Genel** (Anasayfa), **Web** (Siteler, Uygulamalar, Alan adı/DNS, E-posta, Yedekleme), **Güvenlik**, **Sunucu**, **Hesap**. Anasayfadaki "Hızlı başlangıç" kartları sık işlere (yeni WordPress, içe aktarma, e-posta, DNS, yedek, güvenlik taraması) tek tıkla götürür.
+Siteler sayfasında bir alan adına tıklayınca o sitenin kendi yönetim ekranı açılır. Sol menü beş gruptan oluşur. **Genel** (Anasayfa), **Web** (Siteler, Uygulamalar, Alan adı/DNS, E-posta, Yedekleme), **Güvenlik**, **Sunucu**, **Hesap**. Anasayfadaki "Hızlı başlangıç" kartları sık işlere (yeni WordPress, içe aktarma, e-posta, DNS, yedek, güvenlik taraması) tek tıkla götürür.
 
 ## Yeni site sihirbazı
 `Siteler → Yeni site`: önce tür (WordPress, Next.js, Node.js, **Statik site**), sonra o türün ayarları.

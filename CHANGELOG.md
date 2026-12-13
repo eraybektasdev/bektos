@@ -6,7 +6,7 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ### Belgeler
 
-- Kurulum ve güncelleme yönergeleri, özellik karşılaştırmaları ve doğrulama kayıtları v0.1.0 ile uyumlu hale getirildi.
+- Kurulum ve güncelleme yönergeleri, özellik belgeleri ve doğrulama kayıtları v0.1.0 ile uyumlu hale getirildi.
 
 ## [0.1.0] - 2026-12-13
 

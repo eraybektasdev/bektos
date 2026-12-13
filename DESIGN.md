@@ -1,6 +1,6 @@
 # bektOS arayüz sistemi
 
-Görsel temel mevcut Ingot UI Loopo shell, kart, tablo, sekme, rozet ve simge bileşenleridir. Site yönetimi ve PHP ayarları konuya göre gruplandırılır. Yeni sunucu yeteneği veya gerçek olmayan çalışma durumu tasarıma eklenmez.
+Görsel temel mevcut Ingot UI Loopo shell, kart, tablo, sekme, rozet ve simge bileşenleridir. Site yönetimi ve PHP ayarları konuya göre gruplandırılır. Arayüz yalnızca sunucunun desteklediği işlevleri ve ölçülen durumları gösterir.
 
 ## Görsel dil
 
