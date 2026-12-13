@@ -313,3 +313,17 @@ func TestGetShRefusesNonRoot(t *testing.T) {
 		t.Fatalf("root değilken reddetmeli: %v\n%s", err, out)
 	}
 }
+
+// /etc/os-release'i ana kabukta kaynak almak VERSION değişkenini ezer ("24.04.5 LTS (…)") ve get.sh
+// BEKTOS_VERSION doğrulamasında düşer; gerçek sunucuda (Ubuntu 24.04) görüldü.
+func TestGetShDoesNotSourceOsReleaseInMainShell(t *testing.T) {
+	b, err := os.ReadFile("get.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), ". /etc/os-release") {
+			t.Fatalf("get.sh:%d ana kabukta os-release kaynak alıyor; alt kabuk kullanın", i+1)
+		}
+	}
+}

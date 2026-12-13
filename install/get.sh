@@ -3,7 +3,6 @@
 #   curl -fsSL https://github.com/eraybektasdev/bektos/releases/latest/download/get.sh | sudo bash
 #   PANEL_DOMAIN=panel.ornek.com BEKTOS_VERSION=v0.1.0 sudo -E bash get.sh
 #
-# NOT: Depo şu an ÖZEL; sürüm dosyaları herkese açık olana kadar bu tek satır çalışmaz (indirme 404 verir).
 # Betik GitHub Sürümü'nden tarball + SHA256SUMS indirir, SHA-256'yı DOĞRULAR (uyuşmazlıkta durur), geçici dizine
 # açar ve paketin içindeki install/install.sh'ı çalıştırır. Bu betiğin kendisi dışında doğrulanmamış içerik çalıştırılmaz.
 # Ortam: BEKTOS_VERSION (örn. v0.1.0; yoksa en son sürüm), BEKTOS_REPO (varsayılan eraybektasdev/bektos), PANEL_DOMAIN, PANEL_ADDR.
@@ -17,11 +16,12 @@ VERSION="${BEKTOS_VERSION:-}"
 BASE="https://github.com/$REPO/releases"
 
 if [ -r /etc/os-release ]; then
-  . /etc/os-release
-  case "${ID:-}:${VERSION_ID:-}" in
+  # os-release VERSION değişkenini ezer; alt kabukta oku
+  OS_ID="$(. /etc/os-release; echo "${ID:-}")"; OS_VER="$(. /etc/os-release; echo "${VERSION_ID:-}")"; OS_PRETTY="$(. /etc/os-release; echo "${PRETTY_NAME:-${ID:-}}")"
+  case "$OS_ID:$OS_VER" in
     ubuntu:22.04|ubuntu:24.04|debian:12) ;;
-    ubuntu:*|debian:*) echo "UYARI: ${PRETTY_NAME:-$ID} doğrulanmış sürümler arasında değil (Ubuntu 22.04/24.04, Debian 12); devam ediliyor." >&2 ;;
-    *) echo "Desteklenmeyen OS: ${ID:-bilinmiyor} (yalnız Ubuntu/Debian)" >&2; exit 1 ;;
+    ubuntu:*|debian:*) echo "UYARI: $OS_PRETTY doğrulanmış sürümler arasında değil (Ubuntu 22.04/24.04, Debian 12); devam ediliyor." >&2 ;;
+    *) echo "Desteklenmeyen OS: ${OS_ID:-bilinmiyor} (yalnız Ubuntu/Debian)" >&2; exit 1 ;;
   esac
 else
   echo "/etc/os-release yok; desteklenmeyen sistem" >&2; exit 1
