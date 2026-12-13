@@ -4,6 +4,7 @@ package main
 import (
 	"flag"
 	"log"
+	"net"
 	"os"
 	"runtime"
 
@@ -21,5 +22,5 @@ func main() {
 		log.Fatal("panel-agent root olarak çalışmalıdır")
 	}
 	log.Printf("panel-agent %s üzerinde dinliyor", *sock)
-	log.Fatal(agent.Serve(*sock, *group, &agent.Linux{H: agent.OSHost{}}))
+	log.Fatal(agent.Serve(*sock, *group, &agent.Linux{H: agent.OSHost{}, LookupHost: net.DefaultResolver.LookupHost}))
 }

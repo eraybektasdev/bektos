@@ -266,3 +266,50 @@ func TestInstallEnablesFail2ban(t *testing.T) {
 		t.Fatal("install.sh fail2ban servisini etkinleştirmiyor")
 	}
 }
+
+func TestGetShSyntaxAndSafety(t *testing.T) {
+	if out, err := exec.Command("bash", "-n", "get.sh").CombinedOutput(); err != nil {
+		t.Fatalf("bash -n get.sh: %v\n%s", err, out)
+	}
+	b, err := os.ReadFile("get.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, want := range []string{
+		"set -euo pipefail",
+		`id -u`,        // root denetimi
+		"sha256sum -c", // sağlama doğrulaması
+		"SHA256SUMS",
+		"uyuşmuyor", // uyuşmazlıkta iptal
+		"--proto '=https'",
+		"PANEL_DOMAIN",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("get.sh içinde %q yok", want)
+		}
+	}
+	// Doğrulamadan önce bash'e boru yapılmamalı
+	for _, ln := range strings.Split(s, "\n") {
+		l := strings.TrimSpace(ln)
+		if strings.HasPrefix(l, "#") {
+			continue
+		}
+		if strings.HasSuffix(l, "| bash") || strings.HasSuffix(l, "| sh") || strings.Contains(l, "| bash ") {
+			t.Errorf("get.sh doğrulanmamış içeriği kabuğa borulamamalı: %s", l)
+		}
+	}
+	if strings.Index(s, "sha256sum -c") > strings.Index(s, "install/install.sh\" ] ||") {
+		t.Error("SHA-256 doğrulaması install.sh çalıştırılmadan önce gelmeli")
+	}
+}
+
+func TestGetShRefusesNonRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root olarak koşuluyor")
+	}
+	out, err := exec.Command("bash", "get.sh").CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "root") {
+		t.Fatalf("root değilken reddetmeli: %v\n%s", err, out)
+	}
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # bektOS güncelleme: yeni paneld + panel-agent binary'lerini kurar; açılmazsa eskisine döner.
 # Kullanım: sudo ./update.sh <bin-dizini>            (dizinde paneld, panel-agent; isteğe bağlı SHA256SUMS)
-#           sudo ./update.sh <https://.../bektos-linux-ARCH.tar.gz> <beklenen-sha256>
+#           sudo ./update.sh <https://.../bektos-<sürüm>-linux-<arch>.tar.gz> <beklenen-sha256>
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "root olarak çalıştırın (sudo)"; exit 1; }
 SRC="${1:-}"; [ -n "$SRC" ] || { sed -n 2,5p "$0"; exit 1; }

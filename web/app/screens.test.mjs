@@ -1,7 +1,7 @@
 // node --test app/screens.test.mjs  (npm test)
 // Ekran kayıt defteri (screens/index.js) için DOM gerektirmeyen duman testi: her kayıt geçerli, her içe aktarma gerçek bir
 // dosyaya gidiyor, her ekran dosyası varsayılan bileşen veriyor, her ekran bir yerden kullanılıyor. Ekranların GERÇEK
-// çizimi (boş veriyle render, konsol hatası) için tarayıcı/jsdom gerekir; bu depoda kurulu değil (docs/DURUM.md).
+// çizimi (boş veriyle render, konsol hatası) için tarayıcı/jsdom gerekir; bu depoda kurulu değil (docs/STATUS.md).
 import test from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";

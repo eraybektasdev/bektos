@@ -64,7 +64,9 @@ func withoutImport(conf, imp string) string {
 }
 
 // maybeWAF adds the filter import to a freshly generated vhost when the filter is switched on.
+// Ayrıca www adı DNS'te kesin yoksa www yönlendirme bloğunu çıkarır (www.go); tüm yeni vhost yolları buradan geçer.
 func (l *Linux) maybeWAF(ctx context.Context, conf, domain string) string {
+	conf = l.maybeWWW(ctx, conf, domain)
 	if l.wafEnabled(ctx) {
 		return withImport(conf, domain, wafImport)
 	}

@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-// knownOrphanOut: betiği olmayan eski çıktılar. Yeniden üretilemedikleri için KANIT SAYILMAZ (docs/DURUM.md); yeni
+// knownOrphanOut: betiği olmayan eski çıktılar. Yeniden üretilemedikleri için KANIT SAYILMAZ (docs/STATUS.md); yeni
 // yetim çıktı eklenemez, bu liste yalnız küçülür.
 var knownOrphanOut = map[string]bool{"e2e-https.out": true, "e2e-whmcs.out": true, "e2e2.out": true}
 

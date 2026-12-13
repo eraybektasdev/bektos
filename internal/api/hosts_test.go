@@ -437,7 +437,7 @@ func TestHostsNotUnderAnotherSitesDomain(t *testing.T) {
 	if r := do(t, e.h, "POST", e.base(), `{"kind":"subdomain","host":"y.shop.example.com"}`, cli); r.Code != 200 {
 		t.Errorf("benzer adlı ayrı site engel olmamalı: %d %s", r.Code, r.Body)
 	}
-	// yönetici: park/ek alan adı olarak başka sitenin alt alan adını bilerek ekleyebilir (kasıtlı; DURUM.md)
+	// yönetici: park/ek alan adı olarak başka sitenin alt alan adını bilerek ekleyebilir (kasıtlı; docs/history/audit-2026-12.md AGEN-GUV-4)
 	if r := do(t, e.h, "POST", e.base(), `{"kind":"addon","host":"x.diger.example.org"}`, e.ck); r.Code != 200 {
 		t.Errorf("yönetici ek alan adı ekleyebilir: %d %s", r.Code, r.Body)
 	}

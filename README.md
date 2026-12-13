@@ -1,6 +1,6 @@
 # bektOS — ücretsiz, modern, AI-uyumlu hosting paneli
 
-Durum: **geliştirme sürümü, henüz yayınlanmış sürüm yok** (`paneld -version` derlemedeki sürümü yazar). Panel API + arayüz ve root `panel-agent` (gerçek sağlayıcı) birlikte çalışır; `make run` ise ajan olmadan **dry-run** başlatır (sunucuda hiçbir şey değişmez). Gerçek sunucuda doğrulama durumu için `docs/DURUM.md`'ye bakın; değişiklik geçmişi `CHANGELOG.md`.
+Durum: **geliştirme sürümü, henüz yayınlanmış sürüm yok** (`paneld -version` derlemedeki sürümü yazar). Panel API + arayüz ve root `panel-agent` (gerçek sağlayıcı) birlikte çalışır; `make run` ise ajan olmadan **dry-run** başlatır (sunucuda hiçbir şey değişmez). Gerçek sunucuda doğrulama durumu için [docs/STATUS.md](docs/STATUS.md)'ye bakın; değişiklik geçmişi [CHANGELOG.md](CHANGELOG.md).
 
 ```bash
 make build   # UI + Go binary → bin/paneld
@@ -8,7 +8,31 @@ make test
 make run     # http://127.0.0.1:8443
 ```
 
-Mimari özeti aşağıda; güncel durum ve doğrulama matrisi: [docs/DURUM.md](docs/DURUM.md).
+Mimari: [ARCHITECTURE.md](ARCHITECTURE.md). Güncel durum ve doğrulama matrisi: [docs/STATUS.md](docs/STATUS.md). Yol haritası: [ROADMAP.md](ROADMAP.md). Tüm belgeler: [docs/README.md](docs/README.md). Katkı: [CONTRIBUTING.md](CONTRIBUTING.md). Güvenlik bildirimi: [SECURITY.md](SECURITY.md).
+
+## Özellikler
+"VPS" sütunu yalnız gerçek sunucuda (UpCloud) koşulmuş ya da elle denenmiş kanıtı gösterir; ayrıntı ve sınırlar [docs/STATUS.md](docs/STATUS.md)'de.
+
+| Özellik | Belge | Gerçek VPS'te denendi mi? |
+|---|---|---|
+| WordPress/statik/Node site kurulumu, SSL | [site-yonetimi.md](docs/site-yonetimi.md) | Evet (Ubuntu 24.04/22.04, Debian 12; Let's Encrypt gerçek alan adıyla) |
+| Site askıya alma | [askiya-alma.md](docs/askiya-alma.md) | Evet |
+| Yedekleme, zamanlama, tekil geri yükleme | [backup.md](docs/backup.md) | Evet (e2e); yedek yöneticisi arayüzü elle denenmedi |
+| Yönlendirme, özel hata sayfası, bakım modu | [yonlendirmeler.md](docs/yonlendirmeler.md) | Evet (e2e) |
+| Alt alan adı, park/ek alan adı | [alt-alan-adlari.md](docs/alt-alan-adlari.md) | Evet (e2e); Cloudflare DNS yalnız sahte API |
+| IP engeli, hotlink koruması | [ip-engeli.md](docs/ip-engeli.md) | Evet (e2e) |
+| Veritabanı araçları | [veritabani-araclari.md](docs/veritabani-araclari.md) | Evet (e2e) |
+| WordPress Toolkit | [wp-toolkit.md](docs/wp-toolkit.md) | Evet (e2e); çekirdek güncellemesi gerçek bekleyenle denenmedi |
+| Dosya yöneticisi, ek SFTP hesapları | [files.md](docs/files.md), [sftp.md](docs/sftp.md) | Evet (e2e); ek hesap ekranı elle denenmedi |
+| E-posta yönetimi | [eposta-yonetimi.md](docs/eposta-yonetimi.md) | Kısmen (e2e); giden teslim denenmedi |
+| Site trafiği, uptime geçmişi | [trafik.md](docs/trafik.md), [uptime.md](docs/uptime.md) | Evet (e2e) |
+| Bayi (reseller) rolü | [bayiler.md](docs/bayiler.md) | Evet (e2e); marka arayüzü elle denenmedi |
+| Uygulama kataloğu (PHP/statik) | [uygulama-katalogu.md](docs/uygulama-katalogu.md) | Kısmen (e2e; hangi uygulamaların kurulduğu STATUS.md'de teyit bekliyor) |
+| Docker uygulama mağazası | [apps.md](docs/apps.md) | Hayır (sunucuda Docker yok) |
+| PHP sürümü kurma/kaldırma | [php.md](docs/php.md) | Hayır (yalnız birim testi) |
+| Güvenlik taraması, bektoswp | [bektoswp.md](docs/bektoswp.md), [tarama-raporlari.md](docs/tarama-raporlari.md) | Evet (tarama elle denendi) |
+| Kullanıcılar, oturumlar, denetim kaydı | [users.md](docs/users.md), [denetim-kaydi.md](docs/denetim-kaydi.md) | Evet (e2e) |
+| API, token'lar, MCP | [api.md](docs/api.md), [mcp.md](docs/mcp.md) | Evet (token e2e'leri); gerçek LLM çağrıları denenmedi |
 
 ## Gerçek sunucuya kurulum (Ubuntu 24.04 / Debian 12, temiz VPS)
 ```bash
@@ -17,7 +41,13 @@ scp -r bin/linux install kullanici@SUNUCU:~/bektos/
 ssh kullanici@SUNUCU 'cd ~/bektos && sudo bash install/install.sh ./linux'
 ```
 Mimari: `paneld` (yetkisiz kullanıcı, API+UI) → unix socket → `panel-agent` (root, yalnızca tipli işlemler). WordPress: site başına Unix kullanıcısı, PHP-FPM havuzu (open_basedir), MariaDB kullanıcısı, Caddy + otomatik SSL, wp-cli.
-**Uyarı:** Gerçek VPS'lerde (UpCloud) Ubuntu 24.04, Debian 12 ve Ubuntu 22.04 üzerinde kurulum ve e2e paketleri denendi (ayrıntı `docs/DURUM.md`); gerçek alan adıyla Let's Encrypt çalıştı. Henüz denenmeyenler: giden e-posta teslimi (SPF/DKIM/PTR), Cloudflare DNS, Docker uygulama mağazası, arm64. Üretimde kullanmadan önce bir test VPS'inde deneyin.
+### Tek satırla kurulum (yayın sonrası)
+```bash
+curl -fsSL https://github.com/eraybektasdev/bektos/releases/latest/download/get.sh | sudo bash
+```
+`install/get.sh` sürüm paketini indirir, SHA-256'yı doğrular ve `install.sh`'ı çalıştırır. **Depo şu an özel ve henüz yayınlanmış sürüm yok; sürüm dosyaları herkese açılana kadar bu satır çalışmaz** ve gerçek sunucuda denenmedi. Doğrulanmış işletim sistemleri: Ubuntu 22.04/24.04 ve Debian 12; arm64 denenmedi.
+
+**Uyarı:** Gerçek VPS'lerde (UpCloud) Ubuntu 24.04, Debian 12 ve Ubuntu 22.04 üzerinde kurulum ve e2e paketleri denendi (ayrıntı `docs/STATUS.md`); gerçek alan adıyla Let's Encrypt çalıştı. Henüz denenmeyenler: giden e-posta teslimi (SPF/DKIM/PTR), Cloudflare DNS, Docker uygulama mağazası, arm64. Üretimde kullanmadan önce bir test VPS'inde deneyin.
 
 ## Güvenlik taraması ve bektoswp
 WordPress siteleri panelden taranır (zafiyetli eklenti/tema, değiştirilmiş çekirdek dosyası, yüklemelerde PHP dosyası). Zafiyet verisi bizim ücretsiz veritabanımız **bektoswp**'tan gelir (NVD + topluluk kayıtları, anahtar gerekmez). Ayrıntı, kayıt ekleme ve sınırlar: [docs/bektoswp.md](docs/bektoswp.md).
@@ -28,8 +58,10 @@ Panel API-first'tür: token'larla ve `bektos-mcp` (MCP sunucusu) ile ajanlar sit
 ## Site askıya alma
 Yönetici bir siteyi askıya alıp geri açabilir: 503 sayfası, PHP havuzu/uygulama servisi durur, zamanlı görevler ve otomatik yedekler atlanır, veri silinmez. Ayrıntı: [docs/askiya-alma.md](docs/askiya-alma.md).
 
+## Denetim kaydı
 Denetim kaydı sayfalanır; kullanıcı, işlem, durum, IP ve tarih aralığına göre süzülür, IP sütunu gösterir ve CSV olarak indirilir. Ayrıntı: [docs/denetim-kaydi.md](docs/denetim-kaydi.md).
 
+## Tarama raporları
 Zafiyet taraması raporları Güvenlik sayfasındaki Tarama merkezinde ve site Güvenlik sekmesinde görünür (tarih, puan, önem derecesine göre bulgular); "Tüm siteleri tara" WordPress sitelerini sırayla tarar. Ayrıntı: [docs/tarama-raporlari.md](docs/tarama-raporlari.md).
 
 ## Kullanıcı erişimi
@@ -42,12 +74,13 @@ Site başına yola dayalı 301/302 yönlendirme, özel 403/404/500/502/503 sayfa
 Site başına IP/CIDR engel listesi, izin listesi ("yalnız izinli IP'ler" kipi, istenirse yalnız `/wp-admin` gibi yollar için) ve hotlink koruması (başka sitelerden resim/video çalmayı 403 ile keser): Caddy `remote_ip` / `Referer` eşleştiricileri, `caddy validate` ile doğrulanır, hata olursa geri alınır; kendi IP'nizi ya da geniş bir aralığı engellemek alan adı onayı ister. Günlükler ekranından tek tıkla "IP engelle". Ülke/ASN engeli yoktur. Ayrıntı: [docs/ip-engeli.md](docs/ip-engeli.md).
 
 ## E-posta yönetimi
-Posta kutusu kotası ve kullanımı (Dovecot quota), kutu başına yönlendirme (kopya kutuda kalabilir; döngü denetimli), otomatik yanıt (Sieve `vacation`, `sievec` ile denetlenir), panelin ürettiği tek seferlik parolayla sıfırlama ve DNS sorgusuyla SPF/DKIM/DMARC/MX/PTR denetimi. Değişiklikte Postfix/Dovecot doğrulanır, reddederse önceki durum geri konur. Ekran: **E-posta yönetimi**. Belge: `docs/eposta-yonetimi.md` (gerçek sunucuda denenmedi; sınırlar orada).
+Posta kutusu kotası ve kullanımı (Dovecot quota), kutu başına yönlendirme (kopya kutuda kalabilir; döngü denetimli), otomatik yanıt (Sieve `vacation`, `sievec` ile denetlenir), panelin ürettiği tek seferlik parolayla sıfırlama ve DNS sorgusuyla SPF/DKIM/DMARC/MX/PTR denetimi. Değişiklikte Postfix/Dovecot doğrulanır, reddederse önceki durum geri konur. Ekran: **E-posta yönetimi**. Belge: `docs/eposta-yonetimi.md` (sınırlar orada; giden e-posta teslimi gerçek sunucuda denenmedi).
 
 ## Site trafiği
-Site başına istek sayısı, durum kodu dağılımı (2xx/3xx/4xx/5xx), bant genişliği, en çok istenen yollar ve 7/30/90 günlük seri: Caddy erişim günlüğünü ajan okur, panel günlük toplamları 90 gün saklar. IP adresi, tarayıcı bilgisi ve sorgu dizgesi saklanmaz. Erişim günlüğü yalnız Güvenlik duvarında "WordPress giriş koruması" açıkken tutulur. Gerçek sunucuda denenmedi. Ayrıntı: [docs/trafik.md](docs/trafik.md).
+Site başına istek sayısı, durum kodu dağılımı (2xx/3xx/4xx/5xx), bant genişliği, en çok istenen yollar ve 7/30/90 günlük seri: Caddy erişim günlüğünü ajan okur, panel günlük toplamları 90 gün saklar. IP adresi, tarayıcı bilgisi ve sorgu dizgesi saklanmaz. Erişim günlüğü yalnız Güvenlik duvarında "WordPress giriş koruması" açıkken tutulur. Gerçek sunucuda e2e ile denendi (ayrıntı STATUS.md). Ayrıntı: [docs/trafik.md](docs/trafik.md).
 
-Bayi (reseller) rolü: yönetici bayi hesabı açar ve kota verir (site, müşteri, disk, trafik; yalnız yeni açılışı engeller) ve isteğe bağlı panel adı/logosu tanımlar; bayi kendi müşterilerini ve WordPress/statik sitelerini yönetir, başka bayinin verisini göremez. Gerçek sunucuda ve tarayıcıda denenmedi. Ayrıntı: [docs/bayiler.md](docs/bayiler.md).
+## Bayi rolü
+Bayi (reseller) rolü: yönetici bayi hesabı açar ve kota verir (site, müşteri, disk, trafik; yalnız yeni açılışı engeller) ve isteğe bağlı panel adı/logosu tanımlar; bayi kendi müşterilerini ve WordPress/statik sitelerini yönetir, başka bayinin verisini göremez. Gerçek sunucuda e2e ile denendi; arayüz (marka/logo) elle denenmedi. Ayrıntı: [docs/bayiler.md](docs/bayiler.md).
 
 ## Dosya yöneticisi ve SFTP hesapları
 Dosya yöneticisi (WordPress, statik, Node.js ve Next.js siteleri) zip'leme / zip açma, izin (chmod; 777 ve setuid reddedilir) ve **çöp kutusu** içerir: silinen öğe 30 gün geri getirilebilir, kalıcı silme alan adı onayı ister. Site başına en çok 10 **ek SFTP hesabı**: tek klasöre kilitli (chroot), parola ve/veya SSH anahtarı, salt okunur, kota (aşılınca yazma kapanır, silme serbest). Ayrıntı: [docs/files.md](docs/files.md), [docs/sftp.md](docs/sftp.md).

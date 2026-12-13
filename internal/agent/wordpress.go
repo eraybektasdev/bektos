@@ -36,6 +36,8 @@ type Linux struct {
 	linkNext int
 	// NewStore overrides the S3 client (tests).
 	NewStore func(remote.Config) remote.ObjectStore
+	// LookupHost: www adının DNS'te var olup olmadığını sorar (www.go); nil ise www bloğu hep yazılır (testler).
+	LookupHost func(ctx context.Context, host string) ([]string, error)
 }
 
 // ident derives deterministic, shell-safe names (user, db, pool) from a domain.

@@ -1,0 +1,24 @@
+name: Özellik isteği
+description: Yeni özellik veya iyileştirme önerin
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: sorun
+    attributes:
+      label: Çözmek istediğiniz sorun
+    validations:
+      required: true
+  - type: textarea
+    id: oneri
+    attributes:
+      label: Önerilen çözüm
+    validations:
+      required: true
+  - type: textarea
+    id: alternatif
+    attributes:
+      label: Düşünülen alternatifler
+  - type: textarea
+    id: ek
+    attributes:
+      label: Ek bilgi

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Sembolik bağ saldırıları: kiracı (site kullanıcısı) kendi public/ klasörüne root'a ait dosyalara işaret eden bağlar koyar;
 # root ajanın bunları izleyip sırrı sızdırmadığını / dışarıya yazmadığını / root dosyasının sahibini değiştirmediğini doğrular.
-# Konteynerde çalışır (wp.localhost WordPress sitesi gerekir). Bu betik denetim turu (docs/denetim-2026-12-09.md, küme 1-3)
-# düzeltmelerinin KONTEYNER kanıtıdır; sahte-host birim testleri bunu gerçek çekirdekte doğrulamaz.
-# Çıktıda "FAIL" satırı = sızıntı/yazma/sahiplik ihlali. "BILINEN" satırı = bilinçli açık bırakılan (FAIL sayılmaz).
+# Konteynerde wp.localhost adlı bir WordPress sitesi gerektirir.
+# Kapsam için docs/history/denetim-2026-12-09.md içindeki ilk üç bulgu grubuna bakın.
+# FAIL satırları başarısız kontrolleri, BILINEN satırları ise ayrı izlenen sınırlamaları gösterir.
 set -u
 cd /tmp
 if systemctl cat bektos | grep -q secure-cookies; then B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; else B=http://localhost:8443; CO=''; fi
@@ -103,7 +103,7 @@ ok "root dosyasına ACL eklenmedi" "$(getfacl -p $OUT/victim2 | grep -v '^#' | t
 ok "root dosyasının içeriği aynı" "$(cat $OUT/victim2)" "$SECRET"
 rm -f $P/wp-config.php; cp -a /tmp/wpconfig.e2e.orig $P/wp-config.php; rm -f /tmp/wpconfig.e2e.orig
 
-echo "=== 8) web: Caddy file_server bağı izler (BILINEN açık, docs/DURUM.md)"
+echo "=== 8) web: Caddy file_server bağı izler (BILINEN açık, docs/STATUS.md)"
 CODE=$(curl -sk --resolve wp.localhost:443:127.0.0.1 -o /tmp/e2e-sym-web -w '%{http_code}' https://wp.localhost/leak)
 ok "web: Caddy'nin okuyamadığı root dosyası (0600) sızmaz" "$(grep -c "$SECRET" /tmp/e2e-sym-web 2>/dev/null)" 0
 as ln -s $OUT/pub $P/leakpub

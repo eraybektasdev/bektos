@@ -12,7 +12,7 @@
 # echo yazar (çıkış kodu hep 0); onların doğruluğunu hâlâ gözle okumak gerekir, bu betik yalnız açık hataları yakalar.
 # Önkoşul: panelde wp.localhost (WordPress) ve app.localhost siteleri. e2e-extradb.sh wp.localhost'u SİLER; bu yüzden
 # en sona konur, ondan sonra siteyi yeniden kurmak gerekir.
-# DURUM: bu betik yazıldı ama gerçek konteynerde koşturulmadı (docs/DURUM.md "Doğrulama durumu").
+# Doğrulama kapsamı ve ortama bağlı sınırlamalar docs/STATUS.md içinde açıklanır.
 set -u
 cd "$(dirname "$0")"
 C=${E2E_CONTAINER:-bektos-test}

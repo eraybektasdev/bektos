@@ -13,3 +13,4 @@ internal/ui/dist/*
 .idea/
 .vscode/
 .claude/settings.local.json
+dist/
