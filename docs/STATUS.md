@@ -62,3 +62,6 @@ Tarih: UpCloud turları 2026-12-12/13; o turdan sonra değişen kod sonradan yen
 
 ## Denenmediği açıkça bilinenler
 Giden e-posta teslimi (SPF/DKIM/PTR), Cloudflare DNS (gerçek hesap), Docker uygulama mağazası, ek PHP sürümü kurulumu (gerçek `apt`), arm64, Debian 12/Ubuntu 22.04/24.04 dışındaki dağıtımlar, `get.sh` tek satırlık kurulum (sürüm dosyaları yok), gerçek GitHub/GitLab webhook'u, TOCTOU yarış zamanlaması, bazı arayüz ekranlarının gerçek veriyle elle denenmesi (yedek yöneticisi, bayi, ek SFTP hesapları, PHP kurulum).
+
+## Sürüm (2026-12-13)
+`v0.1.0` yayımlandı (`release.yml` ilk kez gerçek etiketle koştu: amd64+arm64 tarball, `SHA256SUMS`, `get.sh`). `get.sh` tek satırı Ubuntu 24.04'te **mevcut kurulumun üzerine** (yükseltme yolu) denendi: SHA-256 doğrulandı, kurulum rc=0, servisler etkin, gerçek alan adlı site 200. Gerçek **temiz sunucuda** tek satırla ilk kurulum ve arm64 denenmedi.

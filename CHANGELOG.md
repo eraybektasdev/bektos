@@ -28,7 +28,7 @@ Güncel durum ve doğrulama bilgisi için `docs/STATUS.md`.
 - `update.sh`: tutarlı (WAL farkında) veritabanı yedeği, zaman damgalı yedek dizinleri, geri dönüşte veritabanını geri yükleme, sağlık adresini kurulu birimden okuma.
 - `install.sh`: yeniden çalıştırmada mevcut adres/bayrak/alan adı korunur; Caddyfile yedeklenmeden ezilmez.
 
-## [0.1.0] - taslak (yayınlanmadı)
+## [0.1.0] - 2026-12-13
 
 İlk sürüm adayı; tarih ve etiket belirlenmedi. Özet:
 
