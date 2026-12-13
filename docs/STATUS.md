@@ -58,7 +58,7 @@ Tarih: UpCloud turları 2026-12-12/13; o turdan sonra değişen kod sonradan yen
 
 ## Sertleştirme turu (2026-12-13, gerçek VPS: UpCloud Ubuntu 22.04)
 - **Gerçek sunucuda denendi:** Caddy yönetim API'si unix sokette (reload çalışıyor, 2019 kapalı, site kullanıcısı sokete erişemiyor); panel sırlarının şifrelenmesi ve eski düz metin değerin göçü; Caddy/PHP-FPM yapılandırma izinleri 0640 (site kullanıcısı okuyamıyor, Caddy/FPM yeniden yükleniyor, site oluşturma/silme çalışıyor); sonrasında tam e2e paketi (`hosts` hariç, o bilinen ortam sorunu) 0 FAIL.
-- Yalnız Ubuntu 22.04'te denendi; Debian 12 / Ubuntu 24.04'te yeniden denenmedi. `install.sh`'i yeniden çalıştırmak eski kurulumları taşır.
+- Ubuntu 22.04 (tam paket, hosts ortam sorunu hariç 0 FAIL), Ubuntu 24.04 (12 betik 0 FAIL; gerçek alan adlı `t1.eraybektas.dev` kurulumdan önce ve sonra 200) ve **Debian 12 temiz kurulumu** (kurulum, soket 0600, izinler, `secrets.key`; tam paket) üzerinde denendi. Debian'da `e2e-hosts` (6 FAIL: panel alan adı varsayımı) ve `e2e-sftp2` (3 FAIL, `app.localhost` sitesi önceki betik tarafından silindiği için 307; panel hatası değil, betik sırası) ortam kaynaklıdır; diğer tüm betikler 0 FAIL. `install.sh`'i yeniden çalıştırmak eski kurulumları taşır.
 
 ## Denenmediği açıkça bilinenler
 Giden e-posta teslimi (SPF/DKIM/PTR), Cloudflare DNS (gerçek hesap), Docker uygulama mağazası, ek PHP sürümü kurulumu (gerçek `apt`), arm64, Debian 12/Ubuntu 22.04/24.04 dışındaki dağıtımlar, `get.sh` tek satırlık kurulum (sürüm dosyaları yok), gerçek GitHub/GitLab webhook'u, TOCTOU yarış zamanlaması, bazı arayüz ekranlarının gerçek veriyle elle denenmesi (yedek yöneticisi, bayi, ek SFTP hesapları, PHP kurulum).
