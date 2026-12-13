@@ -8,6 +8,13 @@ updates:
     directory: "/web"
     schedule:
       interval: weekly
+    groups:
+      react:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+    ignore:
+      # Büyük sürüm atlamaları (ör. Next 15→16) arayüz gerçek panelde denenerek elle yapılır.
+      - dependency-name: "next"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
