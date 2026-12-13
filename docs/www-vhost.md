@@ -11,7 +11,7 @@ Karar (en az riskli): **yeni vhost yazılırken** `www.<alan>` DNS'te kesin olar
   taşıma ve ek adres yazma yolları). Çözümleyici `Linux.LookupHost`; `cmd/panel-agent` gerçek çözümleyiciyi bağlar.
 - Testler: `internal/agent/www_test.go` (birim, sahte çözümleyici).
 
-Bilinen sınırlar (dürüst durum):
+Bilinen sınırlar:
 - Yeniden değerlendirme YOK: www DNS kaydı sonradan eklenirse blok kendiliğinden gelmez; vhost yeniden üretilince
   (ör. askıya alma/geri açma bunu yapmaz, saklanan içeriği döner) gelir. Gerekirse site yeniden oluşturulur ya da
   bloğu elle eklenir. Sonraki adım: panelde "www yönlendirmesini yeniden değerlendir" eylemi.

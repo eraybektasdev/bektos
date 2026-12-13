@@ -2,7 +2,7 @@
 
 **Bayi** rolü, kendi müşterilerini (rol `client`) ve onların sitelerini yöneten hesaptır. Yönetici her bayiye kota (site, müşteri, disk, trafik) ve isteğe bağlı panel adı/logosu (beyaz etiket) verir. Bayi yalnızca kendi verisini görür; başka bayinin ya da yöneticinin verisine, kullanıcı/token/ayar yönetimine giremez.
 
-> Durum: yalnız Go birim/API/MCP testleri ve arayüz derlemesi var. **Gerçek sunucuda ve tarayıcıda DENENMEDİ** (ayrıntı: "Sınırlar").
+> Bayi rolü [e2e-reseller2](../test/e2e-reseller2.sh) ile konteynerde ve gerçek VPS üzerinde denendi. Marka ve logo ayarları tarayıcıda elle doğrulanmadı. [Doğrulama kapsamı](STATUS.md)
 
 ## Veri modeli
 - `resellers` (kullanıcı kimliği, kotalar, `panel_name`, `logo_url`), `reseller_sites` (site kimliği → bayi), `users.owner_id` (müşteri → bayi). Eski veritabanı açılışta `ALTER TABLE` ile yükseltilir.
@@ -69,8 +69,13 @@ Yalnız yönetici ya da tam yetkili token: `list_resellers`, `get_reseller`, `se
 ## Arayüz
 Yönetici: **Hesap → Bayiler** (tablo, yeni bayi, kota ve marka, ayrıntı, silme). Bayi: aynı yerde **Müşterilerim** (kota/kullanım, müşteri tablosu, site atama, e-posta/parola, silme, panel görünümü). Yeni site sihirbazı bayiye yalnız WordPress ve statik türünü gösterir. Menü simgesi `Briefcase`.
 
-## Sınırlar (dürüstçe)
-- **Gerçek sunucuda ve tarayıcıda denenmedi.** Kanıt: `internal/api/resellers_test.go` (yetki yükseltme, bayiler arası yalıtım, kota, tür kısıtı, marka, token), `internal/api/resellers_race_test.go` (eşzamanlı kota, kurulum sürerken silme, sahiplik yazılamazsa geri alma, ret kaydı seli, PATCH denetim kaydı), `internal/api/resellers_ui_guard_test.go` (ekran çevirisi, panel adının çevrilmemesi), `internal/store/resellers_test.go`, `internal/mcp/resellers_test.go`, `npm run build`, `npm test`, çeviri denetimi. Yarış testleri sahte sağlayıcıyla yapıldı; gerçek WordPress kurulumu süresince silme denenmedi.
+## Sınırlar
+- Otomatik kontroller şu dosyaları ve komutları kapsıyor.
+  - `internal/api/resellers_test.go` (yetki yükseltme, bayiler arası yalıtım, kota, tür kısıtı, marka, token)
+  - `internal/api/resellers_race_test.go` (eşzamanlı kota, kurulum sürerken silme, sahiplik yazılamazsa geri alma, ret kaydı seli, PATCH denetim kaydı)
+  - `internal/api/resellers_ui_guard_test.go` (ekran çevirisi, panel adının çevrilmemesi)
+  - `internal/store/resellers_test.go`, `internal/mcp/resellers_test.go`, `npm run build`, `npm test`, çeviri denetimi
+- Yarış testleri sahte sağlayıcıyla yapıldı; gerçek WordPress kurulumu süresince silme denenmedi.
 - Kotalar yalnız yeni açılışı engeller; disk ölçümü gecikmeli ve DB/e-posta hariçtir; trafik erişim günlüğüne bağlıdır; dosya sistemi kotası, CPU/RAM sınırı ve fatura yoktur.
 - Paket (kaynak limiti) ataması yalnız yöneticidedir; bayi müşterisine paket veremez, müşteriyi askıya alamaz, "müşteri olarak gir" yapamaz.
 - Bayinin siteleri yönetici panelinde diğer sitelerle birlikte görünür; yönetici bir siteyi sonradan bir bayiye devretme arayüzü yoktur (site, bayi tarafından açılırken ona bağlanır).

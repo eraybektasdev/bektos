@@ -22,7 +22,7 @@ PHP yöneticisi ekranındaki **PHP sürümü kur / kaldır** bölümü (yalnız 
 - **API:** `GET /system/php`, `GET /system/php/status`, `POST /system/php/install` ve `/remove` (`{"version":"8.4","confirm":"php8.4"}`; onay sözcüğü yazılmadan sunucu reddeder), `POST /system/php/repo` (`{"confirm":"ondrej"}`). Oturumda yalnız yönetici; token ile yalnız auth'un izin verdiği (kısıtsız `full`, `server` izinli özel; salt okunur yalnız okur) token'lar. Denetim kaydı: `php.install`, `php.remove`, `php.repo` (+ `.failed`).
 - **MCP:** `get_php_versions`, `get_php_install_status`, `install_php_version`, `remove_php_version` (ikisi de `confirm: "php<sürüm>"` ister; kullanıcıdan açık onay almadan çağırmayın). Depo ekleme MCP'de yoktur.
 
-## Sınırlar (dürüstçe)
+## Sınırlar
 - Sürüm geçişi gerçek bir ikinci PHP ile bu geliştirme ortamında denenemedi (kutuda tek sürüm var); mantık (taşıma, sıra, geri alma, eksik eklenti) birim testlerle sınandı. Sınırlar ve geçersiz girdi reddi gerçek sunucuda uçtan uca sınandı.
 - Panelin kullandığı wp-cli (güncelleme, cron, tarama) sistemin varsayılan `php`'siyle çalışır; sitenin FPM sürümünden farklı olabilir.
 - Yeni oluşturulan siteler ve klonlar sistemin varsayılan PHP sürümüyle başlar.

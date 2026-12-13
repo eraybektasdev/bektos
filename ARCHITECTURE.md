@@ -1,6 +1,6 @@
 # bektOS mimarisi
 
-Bu belge kodu okuyarak yazıldı (`cmd/`, `internal/`, `install/`, `modules/`, `test/`). Neyin gerçek sunucuda denendiği ve neyin denenmediği "Test katmanları" bölümünde ve `docs/STATUS.md` dosyasında ayrıca belirtilir. Bu belge güvenlik garantisi vermez; "Tehdit modeli" bölümü kodun amaçladığı sınırı ve bilinen sınırlamaları anlatır.
+Neyin gerçek sunucuda denendiği ve neyin denenmediği "Test katmanları" bölümünde ve `docs/STATUS.md` dosyasında ayrıca belirtilir. Bu belge güvenlik garantisi vermez; "Tehdit modeli" bölümü kodun amaçladığı sınırı ve bilinen sınırlamaları anlatır.
 
 ## 1. Bileşenler
 
@@ -10,7 +10,7 @@ Bu belge kodu okuyarak yazıldı (`cmd/`, `internal/`, `install/`, `modules/`, `
 | `panel-agent` | `cmd/panel-agent`, `internal/agent`, `internal/sites` | root | `/run/bektos/agent.sock` üzerinde dinler; yalnız tiplenmiş işlemleri yapar (kullanıcı, PHP-FPM havuzu, Caddy vhost, MariaDB, cron, yedek, SFTP, posta vb.) |
 | `bektos-mcp` | `cmd/bektos-mcp`, `internal/mcp` | çağıranın kullanıcısı | stdio MCP sunucusu; panelin HTTP API'sini `bk_...` token'ı ile çağırır, panelin dışında ek yetkisi yoktur |
 | `bektoswp` | `cmd/bektoswp`, `internal/bektoswp`, `internal/vuln` | yok (komut satırı aracı) | WordPress zafiyet beslemesini üretir/sorgular (NVD + topluluk kayıtları). `paneld` beslemeyi günde bir günceller (`-auto-update`) |
-| WHMCS modülü | `modules/whmcs/servers/bektos/bektos.php` | WHMCS tarafında | Panel API'sine yönetici hesabıyla bağlanır; site + müşteri girişi oluşturma/silme, bağlantı testi. Askıya alma/geri açma bu modülde desteklenmiyor (dosya başlığında yazar) |
+| WHMCS modülü | `modules/whmcs/servers/bektos/bektos.php` | WHMCS tarafında | Panel API'sine yönetici hesabıyla bağlanır; site + müşteri girişi oluşturma/silme, bağlantı testi. Askıya alma ve geri açma işlevleri var |
 | Arayüz | `web/` | tarayıcı | Next.js statik çıktısı; `bash test/build-ui.sh` ile `internal/ui/dist`'e kopyalanır (git'e girmez) |
 
 `paneld` tek başına `-agent-socket` verilmezse dry-run modunda çalışır (`sites.DryRun`): sunucuda hiçbir şey değişmez. Yerel geliştirme `make run` ile böyle yapılır.
@@ -60,7 +60,7 @@ Eşzamanlılık: ajan site başına kilit (`lockSite`) ve genel kilit (`l.mu`) k
 - Ajan keyfi komut kabul etmez. Protokol `Request` yapısındaki tipli alanlardır (`internal/agent/proto.go`); her `op` kendi doğrulamasını yapar. Komut adları koda gömülüdür, kullanıcı girdisi yalnız argv öğesi olarak ya da doğrulanmış/türetilmiş değer olarak girer. Yapılandırma şablonları (`poolConf`, `caddyConf`) doğrulanmış/türetilmiş değerlerle doldurulur.
 
 ### Ele geçirilmiş `paneld` ne yapabilir
-`paneld` ele geçirilirse saldırgan ajan soketine yazabilir; yani ajanın sunduğu TÜM tiplenmiş işlemleri çağırabilir (site oluşturma/silme, yedek geri yükleme, dosya işlemleri, DB araçları, güvenlik duvarı, posta, SFTP hesabı vb.) ve SQLite dosyasındaki her şeyi okur/yazar (kullanıcılar, token özetleri, ayarlar). Yani sınır "paneld'in yapamayacağı bir şey" değil, "paneld'in keyfi komut ve keyfi dosya yazamaması"dır: ajan işlemlerinin kendi doğrulamalarına bağlıdır. Bu doğrulamaların tamamının kusursuz olduğu kanıtlanmış değildir; ajan işlemlerinin her biri ayrı bir saldırı yüzeyidir ve `docs/denetim-2026-12-09.md` bunların bir kısmının denetim bulgularını içerir.
+`paneld` ele geçirilirse saldırgan ajan soketine yazabilir; yani ajanın sunduğu TÜM tiplenmiş işlemleri çağırabilir (site oluşturma/silme, yedek geri yükleme, dosya işlemleri, DB araçları, güvenlik duvarı, posta, SFTP hesabı vb.) ve SQLite dosyasındaki her şeyi okur/yazar (kullanıcılar, token özetleri, ayarlar). Yani sınır "paneld'in yapamayacağı bir şey" değil, "paneld'in keyfi komut ve keyfi dosya yazamaması"dır: ajan işlemlerinin kendi doğrulamalarına bağlıdır. Bu doğrulamaların tamamının kusursuz olduğu kanıtlanmış değildir; ajan işlemlerinin her biri ayrı bir saldırı yüzeyidir ve [iç denetim raporu](docs/history/denetim-2026-12-09.md) bunların bir kısmının denetim bulgularını içerir.
 
 Ek olarak: panel ayarları (Cloudflare token'ı, asistan anahtarı, bildirim adresleri, site için dağıtım kancası sırrı gibi anahtarlar) SQLite `settings` tablosundadır; bu değerler AES-256-GCM ile şifreli saklanır (`internal/store/secrets.go`, anahtar `secrets.key`); anahtar da paneld kullanıcısına ait olduğundan ele geçirilmiş paneld bunları yine okuyabilir.
 
@@ -144,14 +144,14 @@ Komut: `go vet ./... && go test ./...` (`make test`); arayüz: `bash test/build-
 
 1. **Birim testleri** (`*_test.go`): doğrulama, store (geçici SQLite), API (`httptest`, sahte sağlayıcı), MCP, crypt.
 2. **Sahte host testleri** (`internal/agent/*_test.go`): `Host` arayüzü sahte bir uygulamayla değiştirilir (ör. `fakeHost`); çalıştırılan komutlar, yazılan dosyalar ve geri alma davranışı doğrulanır. Gerçek `useradd`, Caddy, MariaDB ve PHP-FPM davranışını KANITLAMAZ.
-3. **Konteyner e2e** (`test/e2e-*.sh`): Ubuntu 24.04 + systemd Docker konteyneri (`test/Dockerfile`, `test/deploy-container.sh`) içinde gerçek Caddy, MariaDB, PHP-FPM, wp-cli ile. `bash test/e2e-all.sh` hepsini koşturur. Çoğu betiğin başarı ölçütü çıktı okumasına dayanır; `e2e-all.sh` yalnız açık `FAIL` satırlarını ve çıkış kodunu yakalar. `e2e-all.sh`'nin kendi başlığında konteynerde koşturulmadığı notu vardır; güncel durum için `docs/STATUS.md`.
+3. **Konteyner e2e** (`test/e2e-*.sh`): Ubuntu 24.04 + systemd Docker konteyneri (`test/Dockerfile`, `test/deploy-container.sh`) içinde gerçek Caddy, MariaDB, PHP-FPM, wp-cli ile. `bash test/e2e-all.sh` hepsini koşturur. Çoğu betiğin başarı ölçütü çıktı okumasına dayanır; `e2e-all.sh` yalnız açık `FAIL` satırlarını ve çıkış kodunu yakalar. Kayıtlı sonuçlar için [doğrulama durumuna](docs/STATUS.md) bakın.
 4. **Gerçek VPS**: UpCloud üzerinde kurulum ve e2e paketlerinin Ubuntu 24.04, Debian 12 ve Ubuntu 22.04'te koşturulduğu, arayüzün elle denendiği ve gerçek alan adıyla Let's Encrypt'in denendiği `docs/STATUS.md`'de kayıtlıdır. Aynı dosya denenmeyenleri de listeler (giden e-posta teslimi, Cloudflare DNS, Docker uygulama mağazası, arm64); bu alanlar için bu belge de doğrulama iddia etmez. Özellik başına doğrulama düzeyi farklıdır, her özelliğin durumu `docs/STATUS.md` "Doğrulama durumu"nda.
-5. **CI**: `.github/workflows/ci.yml` (arayüz derleme, `npm test`, `go vet`, `go test`; e2e betikleri CI'da KOŞMAZ). `test/e2e_hygiene_test.go` betikleri koşturmaz, yalnız betik/çıktı dosyalarının bakım düzenini denetler.
+5. **CI** arayüz derlemesi, `npm test`, `go vet`, `go test`, `gofmt`, `govulncheck`, `npm audit` ve ShellCheck içerir. Uçtan uca betikler CI kapsamında çalıştırılmaz. `test/e2e_hygiene_test.go` betikleri koşturmaz, yalnız betik/çıktı dosyalarının bakım düzenini denetler.
 
 ## 10. Bilinen sınırlamalar (mimari düzeyinde)
 
 - Ajan soketinde ek kimlik doğrulama yok; sınır dosya izni ve ajan işlemlerinin doğrulamalarıdır.
 - Panel ayarlarındaki sırlar SQLite'ta AES-256-GCM ile şifrelidir, ama anahtar (`secrets.key`) aynı kullanıcıya aittir: yalnız veritabanı dosyası sızarsa korur, ele geçirilmiş paneld'e karşı değil (bkz. `docs/panel-security.md`).
 - Çok kiracılı yalıtım Unix kullanıcısı + `open_basedir` + ayrı havuz/DB kullanıcısı düzeyindedir; konteyner/VM düzeyinde yalıtım değildir.
-- WHMCS modülü askıya alma/geri açmayı desteklemiyor.
+- WHMCS modülü gerçek bir WHMCS kurulumunda doğrulanmadı. [Modülün kapsamı](docs/adminer-whmcs.md)
 - Ajan yeniden başlayınca bellekteki iş kayıtları kaybolur.

@@ -8,9 +8,9 @@
 - **MCP:** `get_uptime` (site_id verilmezse tümü; salt okunur).
 - **Arayüz:** "Çalışma süresi" (Sunucu grubu): site tablosu + seçilen sitenin yanıt süresi çubukları ve kesinti tablosu.
 
-## Sınırlar (dürüstçe)
+## Sınırlar
 - Ölçüm **sunucunun kendisinden** yapılır; DNS hatası, sunucuya giden ağın kopması ya da yalnız dışarıdan görülen sorunlar ölçülmez. Gerçek bir dış nokta (başka sunucudan yoklama) YOK.
 - Panel kapalıyken yoklama yapılmaz; o aralık "kesinti" değil, boşluk olarak kalır (yüzde yalnız yapılan yoklamalardan hesaplanır).
 - Özel yol, anahtar sözcük denetimi ya da yoklama aralığı ayarı yok (her zaman `/`, dakikada bir).
 - Site yeniden adlandırılırsa (taşıma) eski alan adının geçmişi yeni adla birleşmez.
-- Gerçek sunucuda ve tarayıcıda gerçek veriyle denenmedi; yalnız Go birim/API testleri (`internal/store/uptime_test.go`, `internal/api/uptime_test.go`) ve arayüz derlemesi var.
+- [Doğrulama kayıtları](STATUS.md) erişilebilirlik geçmişi için VPS üzerinde uçtan uca deneme bildiriyor. Tarayıcıda gerçek veriyle elle doğrulama kaydı bulunmuyor. Birim ve API testleri `internal/store/uptime_test.go` ve `internal/api/uptime_test.go` dosyalarındadır.

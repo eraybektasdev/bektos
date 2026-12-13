@@ -62,7 +62,7 @@ Hepsi `server` kaynağındandır (özel token'da `server` izni). Değiştirenler
 
 Denetim kaydı: `notify.set/clear`, `notify.email.set/clear/failed`, `notify.prefs`, `notify.test`, `notifications.clear`; gönderim hataları `notify.failed` (parolasız). MCP: salt okunur `list_notifications` aracı.
 
-## Sınırlar (dürüstçe)
+## Sınırlar
 - Bildirim kutusu ve eşleme **tek panelde** tutulur; sessiz saatte engellenen webhook/e-posta daha sonra yeniden gönderilmez (yalnızca zilde kalır).
 - Site yoklaması yalnızca bu sunucudaki Caddy'yi dener: DNS yanlışlığı, güvenlik duvarı ya da dış ağ kesintisi gibi "dışarıdan erişilemez" durumlar görülmez (harici izleme için Uygulamalar'daki Uptime Kuma kullanılabilir). Bağlantı reddi ve 5xx dışındaki bozuk sayfalar (ör. 200 dönen hata sayfası) açık sayılır.
 - Güvenlik taraması bildirimi yalnızca panelden/API'den çalıştırılan tarama için üretilir; zamanlanmış otomatik tarama yoktur. Yedek hatası yalnızca zamanlı (günlük) yedek ve uzak yükleme içindir; elle alınan yedeğin hatası zaten ekranda gösterilir.

@@ -22,4 +22,4 @@ Hedeflerimiz (en iyi çaba): 7 gün içinde yanıt, 90 gün içinde düzeltme ve
 - Giden e-posta teslimi, spam filtresi ve virüs taraması kapsam dışıdır (bkz. `docs/mail.md`).
 - Proje alfa aşamasındadır ve bağımsız bir dış güvenlik incelemesinden geçmemiştir; üretimde müşteri verisiyle kullanmadan önce kendi değerlendirmenizi yapın.
 
-Ayrıntılı iç denetim: `docs/denetim-2026-12-09.md`, panel güvenliği: `docs/panel-security.md`.
+Bkz. [Panel güvenliği](docs/panel-security.md), [bilinen sınırlamalar](docs/STATUS.md) ve [9 Aralık 2026 tarihli iç denetim raporu](docs/history/denetim-2026-12-09.md).

@@ -20,7 +20,7 @@ Her site için istek sayısı, durum kodu dağılımı (2xx/3xx/4xx/5xx/diğer),
 - **MCP:** `get_site_traffic` (`site_id` yoksa özet; `days`; salt okunur). Bkz. [mcp.md](mcp.md).
 - **Arayüz:** "Site trafiği" (Sunucu grubu): site tablosu, durum kodu dağılımı, günlük yığılmış çubuklar, en çok istenen yollar.
 
-## Sınırlar (dürüstçe)
+## Sınırlar
 - **Erişim günlüğü varsayılan KAPALI.** Günlük yalnız Güvenlik duvarı sayfasında "WordPress giriş koruması" açılınca tutulur (mevcut mekanizma; ayrı bir "yalnız trafik günlüğü" anahtarı YOK). Kapalıyken yeni veri toplanmaz ve ekran bunu söyler. Açıldıktan sonra yalnız o andan itibaren vhost'u yeniden yazılan siteler günlüğe girer; açmadan önceki trafik bilinmez.
 - Günler **UTC**'dir; bugünün sayısı gün bitene kadar artar.
 - **Bant genişliği** yalnız yanıt gövdesinin baytıdır (üst bilgiler, TLS ve gelen veri hariç); sunucu ağ sayacıyla birebir tutmaz.
@@ -29,4 +29,4 @@ Her site için istek sayısı, durum kodu dağılımı (2xx/3xx/4xx/5xx/diğer),
 - Site yeniden adlandırılırsa (taşıma) eski alan adının geçmişi yeni adla birleşmez; site silinince satırları silinir. Silme toplayıcı kilidi altında yapılır: o sırada süren bir toplama önce biter, satırlar sonra silinir (silinen alan adının satırları yeniden yazılıp aynı adla açılan yeni siteye kalmaz).
 - Bot ayrımı (kullanıcı aracısı), ülke, yönlendiren site, yanıt süresi yok.
 - Panel kapalıyken günlük birikir; açılınca imleçten devam eder (günlük dönmediyse kayıp olmaz).
-- **Gerçek sunucuda ve tarayıcıda gerçek veriyle denenmedi.** Yalnız Go birim/API/MCP testleri (`internal/agent/trafficx_test.go`, `internal/store/traffic_test.go`, `internal/api/traffic_test.go`, `internal/mcp/traffic_test.go`) ve arayüz derlemesi var; gerçek Caddy günlük satırı biçimi mevcut koddaki (`traffic.go`, `sitelogs.go`) alanlara dayanır. Döndürülmüş dosya adı biçimi (`bektos-access-<zaman>.log[.gz]`) Caddy belgelerine göre varsayıldı, gerçek Caddy'de doğrulanmadı.
+- [Trafik betiği](../test/e2e-traffic.sh) konteynerde ve VPS üzerinde Caddy günlüklerinden istek sayımını, tarih aralıklarını ve erişim izinlerini denedi. Döndürülmüş günlük dosyalarının ad biçimi ve gerçek verilerle tarayıcı görünümü ayrıca doğrulanmadı. [Doğrulama kapsamı](STATUS.md)

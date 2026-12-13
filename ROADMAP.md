@@ -1,27 +1,26 @@
 # bektOS yol haritası
 
-Güncel doğrulama durumu: `docs/STATUS.md`. Bu dosya sıradaki işleri ve açık teknik boşlukları listeler; hiçbiri taahhüt değildir. Karar (2026-12-07): yeni özellik dondurulur, sağlamlık önce gelir (denetim, düzeltme, gerçek sunucu doğrulaması).
+[v0.1.0](https://github.com/eraybektasdev/bektos/releases/tag/v0.1.0) sonrasında öncelik site yalıtımı ve kurulum güvenilirliğidir. Aşağıdaki çalışmalar için yayın tarihi belirlenmedi. Tamamlanan çalışmalar [değişiklik geçmişinde](CHANGELOG.md), deneme sonuçları [durum belgesinde](docs/STATUS.md) yer alır.
 
-## Sıradaki adımlar
-1. Tüm `test/e2e-*.sh` betiklerini konteynerde yeniden koş (regresyon); düzeltmelerden sonra UpCloud'a güncel ikilileri dağıt ve gerçek ortamda dene.
-2. İş bitince ücretli UpCloud sunucusunu sil.
-3. Sürüm süreci: ilk herkese açık sürüm (`.github/workflows/release.yml`), depo herkese açılınca `install/get.sh` tek satırlık kurulumunu gerçek sürümle dene.
-4. Yan dallar `feat/g3-izleme` ve `feat/g3-kurulum` (alternatif uygulamalar): karşılaştırma raporuna göre birleştirme kararı (ionCube gibi parçalar alınabilir).
-5. Dokümantasyon: belge adlarının tutarlılığı (P2, henüz yapılmadı).
-6. Arayüz: ilk kullanım kontrol listesi ve aranabilir "Tüm araçlar" sayfası.
-7. Test: `e2e-hosts` (panel alan adı varsayımı) ve `e2e-sftp2` (betik sırası) ortam bağımlılıklarını gider.
+## Site yalıtımı ve veri koruması
 
-## Açık teknik boşluklar
-- **Caddy sembolik bağı izler** (kök çözüm yok): `/srv/sites` için `nosymfollow` ya da ayrıcalıksız ikinci Caddy süreci düşünüldü, gerçek sunucuda denenmeden uygulanmadı. Ayrıntılı plan, saldırı yüzeyi tablosu ve doğrulama adımları: [docs/sftp-hardening-plan.md](docs/sftp-hardening-plan.md).
-- Ana SFTP girişi chroot'suz; cron serbest kabuk komutu çalıştırır.
-- TOCTOU yarış zamanlaması ve SFTP bağ taramasının izleme döngüsü e2e'de denenmedi.
-- Docker uygulama mağazası: `--read-only`, ortam değişkeniyle kapalı kayıt/yönetici tohumlama, görüntü özetlerinin otomatik yenilenmesi yok; hiçbiri gerçek Docker'da denenmedi.
-- Uygulama kataloğu ve PHP sürümü kurma: gerçek `apt`/ek PHP sürümü ile doğrulanmadı.
-- Giden e-posta teslimi (SPF/DKIM/PTR), Cloudflare DNS gerçek hesapla, arm64: denenmedi.
-- paneld açılışında askı durumu eşitlemesi; kısıtlı token'ın MCP'de yasak araçları gizlemesi; ek veritabanlarının klon/push ile taşınması; silmeden önce otomatik yedek.
-- Ülke/ASN IP engeli, dış nokta uptime yoklaması, bayiye paket atama/impersonation: yapılmadı.
-- Statik/uygulama sitelerinde taşıma sırasında yazma engellenmiyor; bakım modu WordPress'in 10 dakika kuralıyla sınırlı.
-- `www.` vhost'u: NXDOMAIN ise artık yazılmıyor (yalnız birim testli, gerçek sunucuda DNS'li/DNS'siz senaryo denenmedi); DNS sonradan eklenirse vhost yeniden üretilene kadar `www` yönlenmez.
-- Sertleştirme turu sonrası kalanlar (2026-12-13): ana SFTP girişi hâlâ chroot'suz (yalnız yapılandırma dosyaları ve sırlar okunamaz hale geldi; `/proc` komut satırları, paylaşımlı `/tmp` ve alan adı varlığı açık: `docs/sftp-hardening-plan.md`); cron site kullanıcısıyla serbest kabuk komutu çalıştırır (systemd sandbox gerekir); Caddy `/var/lib/caddy` altındaki TLS özel anahtarlarını sembolik bağ üzerinden sunabilecek yetkidedir (bağ taraması 5 dakikada bir, kök çözüm ayrı Caddy süreci/yalıtım); secrets.key aynı kullanıcıya ait olduğundan ele geçirilmiş paneld sırları yine okur; uzak yedek kimlik bilgileri bu şifrelemenin kapsamı dışında.
-- Eksik e2e: arayüz ekranlarının gerçek render duman testi (jsdom/Playwright kurulu değil).
-- Tarihsel "KAPATILMADI" listeleri: `docs/history/audit-2026-12.md`.
+- Caddy’nin site dışındaki dosyaları sembolik bağlantılar üzerinden sunmasını önlemek. Ayrı bir dosya sistemi görünümünü ve sınırlı yetkiyle çalışan ikinci bir süreci değerlendirmek. [SFTP ve site yalıtımı planı](docs/sftp-hardening-plan.md)
+- Ana SFTP hesabını site diziniyle sınırlandırmak ve cron görevlerinin erişimini daraltmak.
+- Docker uygulamalarında salt okunur kök dosya sistemi, ilk yönetici hesabı ve imaj özetlerinin güncellenmesi için kurallar belirlemek.
+- Panel açılışında askı durumunu eşitlemek, MCP araç listesini token izinlerine göre süzmek ve uzak yedek kimlik bilgilerinin saklanmasını gözden geçirmek.
+- Site silmeden önce otomatik yedek almak, ek veritabanlarını klonlama ve canlıya aktarma kapsamına eklemek. Statik ve uygulama sitelerinde taşıma sırasında yazma işlemlerini sınırlamak.
+
+## Kurulum ve doğrulama
+
+- Temiz VPS üzerinde `get.sh` ile ilk kurulumu ve arm64 paketlerini doğrulamak.
+- `e2e-hosts` betiğindeki panel alan adı varsayımını ve `e2e-sftp2` betiğinin çalışma sırasına bağımlılığını gidermek.
+- Dosya işlemlerinde yarış koşullarını ve periyodik bağlantı taramasını gerçek sunucuda sınamak.
+- Gerçek Cloudflare hesabı, giden e-posta teslimi, Docker mağazası, PHP katalog uygulamaları ve ek PHP sürümü kurulumu için uçtan uca kontrolleri tamamlamak.
+- `www` kaydının sonradan eklenmesini ve bulunmamasını gerçek DNS ile sınamak.
+
+## Kullanım ve belgeler
+
+- İlk kurulum için DNS, SSL ve yedekleme adımlarını gösteren bir kontrol listesi eklemek.
+- Arayüzün tarayıcıda açıldığını ve temel işlemlerin çalıştığını otomatik olarak denetlemek.
+- Belge adlarında ortak bir dil ve adlandırma düzeni belirlemek.
+- Ülke ve ağ numarasına göre IP engelleme, dış noktadan erişilebilirlik ölçümü, bayiye paket atama ve müşteri olarak giriş seçeneklerini değerlendirmek.

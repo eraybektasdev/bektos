@@ -1,6 +1,6 @@
 # Katkı rehberi
 
-bektOS'a katkı vermek istediğiniz için teşekkürler. Bu belge geliştirme ortamını, test komutlarını ve proje kurallarını özetler. Başlamadan önce `docs/STATUS.md` dosyasını okuyun (dal durumu, test ortamları, doğrulama durumu, bilinen eksikler).
+bektOS'a katkı vermek istediğiniz için teşekkürler. Bu belge geliştirme ortamını, test komutlarını ve proje kurallarını özetler. Başlamadan önce `docs/STATUS.md` dosyasını okuyun (test ortamları, doğrulama durumu, bilinen eksikler).
 
 ## Geliştirme ortamı
 - Go (sürüm `go.mod` içinde yazılıdır).

@@ -7,7 +7,7 @@ Panelde **İzleme** sayfası: sunucunun işlemci, bellek, disk ve yük grafikler
 - **Site başına kullanım:** ajan `du` (site klasörü ve yedekleri) ve `ps` (site kullanıcısının süreçleri) çalıştırır; sonuç 5 dakika önbelleklenir, **Yenile** önbelleği atlar. Büyük sitelerde ölçüm birkaç saniye sürebilir.
 - **AI ajanlar:** `get_resource_usage` (sistem durumu; `kind=sites` ile site başına) salt okunur token ile çağrılabilir.
 
-## Sınırlar (dürüstçe)
+## Sınırlar
 - Yalnızca Linux (`/proc`); macOS'ta geliştirme sırasında ölçüm boş kalır.
 - İşlemci yüzdesi dakikalık ortalamadır; saniyelik tepeleri göstermez. Site başına işlemci, her sürecin ömrü boyunca ortalamasıdır (`ps pcpu`), anlık değil.
 - PHP siteleri yalnızca istek işlenirken süreç taşır (`ondemand`); boştayken bellek/işlemci "—" görünür.

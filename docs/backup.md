@@ -73,7 +73,7 @@ Yedek alma, geri yükleme, tekil geri yükleme ve uzak kopya yükleme ajanda **a
 ## Ajan kilidi kapsamı (geri yükleme)
 Ajan, site değiştiren işlemleri alan adı başına bir kilitle ve paylaşılan kaynaklar için genel kilitle (`l.mu`) yürütür (düzen: [wp-toolkit.md](wp-toolkit.md) "Ajan kilitleri"); yedek alma ve geri yükleme site kilidinin yanında genel kilidi de alır, yani bu işlemler sürerken başka sitelerin genel-kilitli işlemleri hâlâ bekler. Geri yükleme için kapsam **daraltıldı**: yalnızca arşivi *okuyan* yavaş adımlar kilitten önce yapılır (uzakta kalan kopyanın indirilmesi/şifre çözme, üye listesi, site türüne uygunluk, bağ denetimi); kilit yalnız canlı siteye dokunan kısmı kapsar (güvenlik yedeği, aşama dizinine açma, veritabanı yükleme, dosya değişimi). Böylece çok GB'lık bir uzak yedeğin indirilmesi diğer sitelerin işlemlerini bekletmez; arşiv hatalıysa güvenlik yedeği hiç alınmaz. Tekil geri yüklemede de uzak kopyanın indirilmesi kilit dışındadır. **Hâlâ kilit altında:** yedek alma (tar/mysqldump), güvenlik yedeği, arşivi açma, veritabanı yükleme ve dosya değişimi: çok büyük bir sitenin yedeği/geri yüklemesi sürerken diğer sitelerin kurulum/silme/güncelleme gibi işlemleri sıra bekler.
 
-## Sınırlar (dürüst liste)
+## Sınırlar
 - **Çok büyük yedeklerde dosya listesi:** geri yükleme, klon, taşıma ve gezgin yedeğin üye listesini akışla ve eksiksiz okur (eskiden `Run` çıktısı 1 MiB'ta kırpılır, büyük arşivde `db.sql`/`wp-config.php` kaybolup iyi yedek "uyumlu değil" sayılabilirdi). Liste 64 MiB'ı (yaklaşık yarım milyon dosya) aşarsa işlem AÇIK HATAYLA durur ("arşivdeki dosya listesi çok büyük"), asla kırpılmış listeyle devam edilmez. Bağ denetimi bundan bağımsız, sınırsızdır (bkz. [import.md](import.md)).
 - **Yedekler aynı diskte.** Sunucu diski giderse yedekler de gider. Sunucu dışına kopya için aşağıdaki "Uzak yedek"i (S3) kullanın.
 - **Geri yükleme aynı siteye yapılır;** farklı bir alan adına kopya için *Klonla* (yedekten) kullanılır.
@@ -119,7 +119,7 @@ ile yapılamaz: ele geçirilmiş bir token yedeklerin akacağı yeri değiştire
 (yalnızca döngü adresinde `http://` kabul edilir, link-local adresler engelli). Ajanlar durumu okuyabilir
 (`get_remote_backup_status`), listeyi görebilir ve geri yükleme isteyebilir.
 
-**Sınırlar (dürüstçe).**
+**Sınırlar.**
 - WordPress yedeği ek veritabanlarını da içerir (`extra-<ad>.sql`); geri yüklemede silinmiş ek veritabanı yeniden oluşturulmaz, atlanır.
 - Yalnızca S3 uyumlu depo; SFTP/Google Drive yok.
 - 64 MiB'ı aşan arşivler S3 çok parçalı yükleme (multipart) ile gider (64 MiB parçalar, başarısız parça 3 kez denenir, hata olursa yarım yükleme iptal edilir); küçükler tek PUT'tur. Şifreleme için geçici olarak arşiv boyutunda ek disk gerekir. Bağlantı, **her iki yönde** 5 dakika boyunca hiç bayt akmazsa kesilir (takılı depo işlemi sonsuza dek bekletmez); bir yönde ilerleme (örneğin yavaş bir yükleme) diğer yönün bekleme süresini de yeniler, yani yavaş ama sürekli yükleme kesilmez (eskiden yanıt bekleyen okuma tarafı 5 dakikada zaman aşımına uğrayıp yavaş yüklemeyi ortadan kesiyordu).

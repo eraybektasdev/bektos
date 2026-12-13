@@ -13,7 +13,7 @@ Panel → WordPress sitesi → *Klonla* (API: `POST /sites/{id}/clone`, MCP: `cl
 - Kopyalanan dosyaların ACL'leri sıfırlanıp yeni sitenin sahibiyle yeniden kurulur; `wp-config.php`'ye web sunucusu erişemez.
 - Hedef alan adı kaynakla başlamamalı (`a.com` → `a.com.tr` adres değişimini kendi çıktısı üzerinde tekrar uygulardı).
 
-## Sınırlar (dürüst liste)
+## Sınırlar
 - **Test sitesinden canlıya aktarma (push) yok.** Staging'de yaptığınız değişikliği canlıya taşımak şimdilik elle.
 - `wp-config.php` içindeki özel sabitler (bellek sınırı, multisite vb.) **taşınmaz**; panelin yazdığı standart yapı kullanılır.
 - **Test sitesi gerçek e-posta gönderebilir** (kopya, canlı sitenin eklentilerini ve müşteri verisini içerir). E-posta/ödeme eklentilerini test modunda kapatın.
@@ -39,7 +39,7 @@ Panel → test sitesi → *Canlıya aktar* (API: `POST /sites/{id}/push`, MCP: `
 4. Canlının arama motoru görünürlüğü korunur (test sitesindeki `blog_public=0` canlıya geçmez). Test sitesinin parolası/`noindex` başlığı Caddy ayarında olduğu için canlıya taşınmaz.
 5. Tablo önekleri farklıysa veritabanı aktarımı reddedilir.
 
-## Sınırlar (dürüst liste)
+## Sınırlar
 - **Veritabanı aktarımı canlıdaki yeni içeriğin üzerine yazar:** kopyadan sonra canlıda gelen siparişler, yorumlar, form kayıtları, yeni yazılar kaybolur (yedekte durur). Sık güncellenen/e-ticaret sitelerinde yalnızca `code` kullanın.
 - Tablo bazında/seçmeli veritabanı birleştirme yok. Canlıda olup test sitesinde olmayan tablolar silinmez, aynı adlı tablolar değiştirilir.
 - Kod aktarımı **klasörü tümüyle değiştirir**: canlıda olup test sitesinde olmayan eklenti/temalar silinir.

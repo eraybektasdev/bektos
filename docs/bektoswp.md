@@ -41,7 +41,7 @@ go run ./cmd/bektoswp lookup -feed feed.json plugin contact-form-7 5.3.1
 - `affected`: en fazla iki koşul. `<`, `<=`, `>`, `>=`, `=` ya da `*` (tüm sürümler).
 - Göndermeden önce `go run ./cmd/bektoswp check` çalıştırın. Her kaydın bir kaynağı (`references`) olmalı.
 
-## Sınırlar (dürüst liste)
+## Sınırlar
 - **Kapsam Patchstack/Wordfence kadar geniş değil.** Onlar kendi araştırmacılarıyla CVE öncesi açıkları da toplar. NVD yalnızca CVE atanmış kayıtları içerir ve WordPress eklentilerini geç ve eksik işler.
   Örneğin NVD'de Elementor'un ana eklentisi `elementor` adıyla yoktur.
 - **Ad eşleştirme tahminidir.** NVD ürün adları (`contact_form_7_plugin`) wordpress.org slug'ından farklı olabilir. Ad `-` ile normalleştirilir ve `-plugin`/`-theme` soneki atılarak iki ad denenir. Kaçan eşleşmeler olur.

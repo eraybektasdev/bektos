@@ -1,10 +1,10 @@
 # Ana SFTP girişi: chroot ve sertleştirme planı
 
-Durum: yalnızca analiz ve plan. Bu belge kodu değiştirmez. Aşağıdaki hiçbir madde gerçek bir sunucuda denenmedi. Konteyner (`bektos-test`) kanıtı yalnızca ek hesapların (`sftpx`) chroot'u için vardır (`test/e2e-sftp2.sh`). Ana girişin chroot'suz olması belgelenmiş bir tasarım kararıdır (`docs/sftp.md`, denetim DOSY-GUV-3).
+> **v0.1.0 güncellemesi** — Aşağıdaki analiz ve öneriler, 13 Aralık’taki izin değişikliklerinden önceki tasarımı belgeliyor. Caddy site dosyaları artık `0640 root:caddy`, PHP-FPM havuzları `0640 root:root` izinleriyle korunuyor. Bu değişiklikler [VPS üzerinde doğrulandı](STATUS.md). Ana SFTP hesabı için chroot ve Caddy’nin sembolik bağlantıları izlemesine karşı kalıcı yalıtım hâlâ plan aşamasında. [Güncel SFTP davranışı](sftp.md)
 
 Kaynaklar: `internal/agent/sftp.go` (`sftpBlock`), `internal/agent/sftpx.go` (jail + bind-mount modeli), `internal/agent/static.go` ve `wordpress.go` (site kullanıcısı, izinler, FPM havuzu), `docs/sftp.md`, `docs/history/audit-2026-12.md` (3. küme ve DOSY-GUV-3), `SECURITY.md`. Sunucuda hiçbir şey çalıştırılmadı. Linux davranışı olarak yazılanlar kodun ürettiği izinlerden ve genel Debian/Ubuntu varsayılanlarından çıkarılmıştır (aşağıda "Doğrulanmadı" işaretli olanlar).
 
-## 1. Bugün ana giriş neyi yapabilir
+## 1. İzin değişikliğinden önceki ana giriş
 
 Ana giriş şöyle kurulur (`sftpBlock`): `Match User <site kimliği>` altında `ForceCommand internal-sftp -P symlink,hardlink`, `PermitTTY no`, tüm yönlendirmeler kapalı, `ChrootDirectory` yok. Oturum sitenin Unix kullanıcısıyla (kabuk `nologin`, ev dizini `/srv/sites/<alan>`) çalışır. Yani `sftp-server` süreci chroot'suz, site uid'siyle tüm dosya sistemini görür. Sınırı yalnızca Unix izinleri ve ACL'ler koyar. Aşağıdaki liste kodun yazdığı izinlerden türetilmiştir.
 
@@ -119,7 +119,7 @@ docs/STATUS.md ve `docs/history/audit-2026-12.md` ayrıca belirtir: cron site ku
 
 ### Aşama 0: Ön ölçüm (kod yok, gerçek sunucu gerekir)
 Test sunucusunda site kullanıcısı olarak aşağıdakileri çalıştırıp bu belgenin 1. bölümündeki tabloyu doğrulayın ve sonucu docs/STATUS.md'ye "denendi" olarak yazın:
-`ls /srv/sites`, `cat /etc/caddy/sites/*.caddy`, `cat /etc/php/*/fpm/pool.d/*.conf`, `ls -l /run/php /run/mysqld /run/bektos`, `ps aux`, `stat /srv/sites /tmp`. Bugün bu bilgiler doğrulanmış değildir.
+`ls /srv/sites`, `cat /etc/caddy/sites/*.caddy`, `cat /etc/php/*/fpm/pool.d/*.conf`, `ls -l /run/php /run/mysqld /run/bektos`, `ps aux`, `stat /srv/sites /tmp`. İlk analiz sırasında bu bilgiler doğrulanmış değildir.
 
 ### Aşama 1: Güvenle yapılabilenler (gerçek sunucusuz kod ve birim testi)
 1. `sftpBlock`'a `DisableForwarding yes`, `PermitUserRC no`, `PermitUserEnvironment no` ekleyin (`PermitUserEnvironment` yalnızca genel bağlamda geçerli sayılabilir; `sshd -T`/`sshd -t` ile hangi yönergelerin `Match` içinde geçerli olduğunu konteynerde doğrulayın, geçersizse eklemeyin). `sftpxBlock`'a aynısını ekleyin. `sftp_test.go`/`sftpx_test.go` metin eşleşmeleri güncellenir; `sameDropIn` yeniden yazıma yol açar, `sftpReconcile` eski ayarları yeni üretime çeker (gerçek sunucuda DENENMEDİ).
@@ -160,18 +160,8 @@ Mevcut betikler: `test/e2e-sftp.sh` (ana giriş), `test/e2e-sftp2.sh` (ek hesapl
 
 Birim testleri: `sftp_test.go` (`sftpBlock` metni, `sftpReconcile`), kaynak tarayan izin testi (yeni `.caddy`/`pool.d` 0644 yazılmasın), mutasyon denemesi (düzeltme geri alınınca test düşmeli, mevcut kalıpla).
 
-## 6. Şimdi güvenle yapılabilecekler (gerçek sunucu döngüsü olmadan)
+## 6. Kalan çalışmalar
 
-- Bu belge ve `docs/sftp.md`'ye açıkça "doğrulanmamış sızıntı tablosu" bağlantısı.
-- `sftpBlock`/`sftpxBlock`'a yalnızca konteynerde `sshd -t` ile geçerliliği doğrulanan ek yönergeler (`DisableForwarding yes`; diğerleri geçerli olduğu doğrulanırsa). `sshd -t` ve geri alma korunduğu için sunucuyu kilitleme riski düşüktür, ama bu da gerçek sunucuda DENENMEDİ olarak işaretlenmelidir.
-- Mod sabitlerini toplayan yardımcı ve kaynak tarayan test (davranışı değiştirmeden, yalnızca mevcut 0644'leri tek yerde toplayarak). Yeni modu etkinleştirmeyin: Caddy/FPM okumasını gerçek sunucuda görmeden `.caddy` dosyalarını 0640 yapmak tüm siteleri düşürebilir.
-- Konteyner e2e'ye yalnızca ölçüm (okuma) adımları ekleme.
-- Jail kod parçalarını (Seçenek B) bayrağın arkasında, varsayılan kapalı yazma; etkinleştirmeden.
+Ana kullanıcı için chroot uygulaması, site taşıma ve ev dizinini yeniden oluşturan işlemlerle birlikte doğrulanmalıdır. Ek hesapların chroot ile çalışması, ana hesabın aynı koşullarda çalıştığını göstermez.
 
-Şimdi yapılmaması gerekenler: `hidepid`, `/srv/sites` 0711, `.caddy`/havuz modlarını fiilen 0640 yapmak, ev dizinini root'a devretmek, chroot'u varsayılan açmak. Hepsi gerçek sunucuda doğrulama ister.
-
-## 7. Dürüstlük notu
-
-- Bölüm 1 koddan ve standart Linux varsayılanlarından çıkarılmıştır; hiçbir madde canlı bir sunucuda ölçülmemiştir.
-- Chroot mekanizması (bind mount jail) yalnızca konteynerde ek hesaplar için denenmiştir; ana kullanıcıya uygulanması, ev dizinini yeniden yaratan akışlarla etkileşimi, taşıma ve ölçek davranışı hiç denenmemiştir.
-- Cron, Node ve PHP kullanıcı kodu aynı uid'yle çalıştığı için SFTP chroot'u tek başına dosya sistemi görünürlüğünü kapatmaz. Gerçek yalıtım için ayrı bir katman (kullanıcı başına systemd sandbox, `ProtectSystem`/`InaccessiblePaths`, ayrıcalıksız Caddy) gerekir; bu ayrı ve daha büyük bir işdir.
+Cron, Node.js ve PHP işlemleri aynı site kullanıcısıyla çalışır. Bu nedenle SFTP kapsamı dışındaki dosya erişimi ve web sunucusunun sembolik bağlantıları izlemesi ayrıca ele alınmalıdır. [Yol haritası](../ROADMAP.md)

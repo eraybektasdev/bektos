@@ -4,7 +4,7 @@ Kök belgeler: [README](../README.md), [ARCHITECTURE](../ARCHITECTURE.md), [ROAD
 **Doğrulama durumu için tek kaynak: [STATUS.md](STATUS.md).** Bir özellik belgesinin "çalışıyor" demesi gerçek sunucuda denendiği anlamına gelmez; STATUS.md matrisine bakın.
 
 ## Durum ve geçmiş
-- [STATUS.md](STATUS.md): doğrulama matrisi, test ortamları, tuzaklar, bilinen açıklar.
+- [Doğrulama durumu](STATUS.md) — Kurulum kapsamı, VPS sonuçları ve bilinen sınırlamalar.
 - [9 Aralık 2026 iç denetim raporu](history/denetim-2026-12-09.md) ve [düzeltme kayıtları](history/audit-2026-12.md).
 
 ## Site ve uygulama yönetimi
@@ -14,7 +14,7 @@ Kök belgeler: [README](../README.md), [ARCHITECTURE](../ARCHITECTURE.md), [ROAD
 [wp-toolkit.md](wp-toolkit.md), [wp-onarim.md](wp-onarim.md), [cache.md](cache.md), [bektoswp.md](bektoswp.md)
 
 ## Veri, yedek ve dosyalar
-[backup.md](backup.md), [database.md](database.md), [veritabani-araclari.md](veritabani-araclari.md), [files.md](files.md), [sftp.md](sftp.md), [sftp-hardening-plan.md](sftp-hardening-plan.md) (plan; uygulanmadı)
+[backup.md](backup.md), [database.md](database.md), [veritabani-araclari.md](veritabani-araclari.md), [files.md](files.md), [sftp.md](sftp.md), [sftp-hardening-plan.md](sftp-hardening-plan.md) (kısmen uygulandı)
 
 ## Güvenlik
 [panel-security.md](panel-security.md), [firewall.md](firewall.md), [ip-engeli.md](ip-engeli.md), [malware.md](malware.md), [tarama-raporlari.md](tarama-raporlari.md), [denetim-kaydi.md](denetim-kaydi.md)
