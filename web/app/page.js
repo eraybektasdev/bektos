@@ -7,6 +7,7 @@ import { parseHash, buildHash } from "./route.mjs";
 import { waitBackupJob } from "./bkjob.mjs";
 import NewSite from "./wizard";
 import Overview from "./overview";
+import Tools from "./tools";
 import { PhpSettingsForm, phpFormError } from "./php-settings";
 import SitePage from "./sitepage";
 import { SCREENS } from "./screens";
@@ -357,6 +358,7 @@ function Dashboard({ user, onLogout }) {
 
   const nav0 = [
     { id: "home", label: "Anasayfa", icon: I.LayoutDashboard, group: "Genel", keywords: "ana sayfa özet dashboard" },
+    { id: "tools", label: "Araç dizini", icon: I.Search, group: "Genel", keywords: "araçlar tüm araçlar dizin liste ara" },
     { id: "sites", label: "Siteler", icon: I.Server, badge: sites.length, group: "Web", keywords: "site wordpress web alan adı" },
     { id: "apps", label: "Uygulamalar", icon: I.Puzzle, group: "Web", keywords: "uygulama node nextjs next.js" },
     { id: "dns", label: "Alan adı / DNS", icon: I.Globe, group: "Web", keywords: "dns cloudflare kayıt" },
@@ -559,6 +561,8 @@ function Dashboard({ user, onLogout }) {
       {page === "home" && <Overview me={me} sites={sites} sitesLoaded={sitesLoaded} mon={mon} hours={monH} onHours={setMonH} hm={hm} services={svc}
         onNavigate={setPage} onSite={(id) => { setSiteId(Number(id)); setPage("site"); }} onImport={() => { setPage("sites"); imOpen(); }}
         refreshing={!!busyMsg} onRefresh={() => run("Yenileniyor…", async () => { await Promise.all([load(), loadMon(monH), loadHome(), api("/services").then(setSvc).catch(() => setSvc(null))]); })} />}
+
+      {page === "tools" && <Tools items={nav.filter((n) => n.id !== "tools" && n.id !== "home" && n.id !== "settings")} onOpen={setPage} />}
 
       {page === "server" && <>
         <PageHeader title="Sunucu" sub="İşletim sistemi güvenlik güncellemeleri ve SSL sertifikalarının durumu." />

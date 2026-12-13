@@ -2949,5 +2949,11 @@
  "Yalnızca sitede ayarlı ": "Only pushes to the branch set on the site (",
  " dalına yapılan push'lar yayın başlatır.": ") start a deployment.",
  "Sitede dal ayarlı olmadığı için her dala yapılan push yayın başlatır.": "No branch is set on the site, so a push to any branch starts a deployment.",
- "Bu adres yerel ya da özel bir ağ adresi; GitHub ona ulaşamaz. Webhook için panelin herkese açık adresini kullanın.": "This is a local or private network address that GitHub cannot reach. For the webhook, use the panel's public address."
+ "Bu adres yerel ya da özel bir ağ adresi; GitHub ona ulaşamaz. Webhook için panelin herkese açık adresini kullanın.": "This is a local or private network address that GitHub cannot reach. For the webhook, use the panel's public address.",
+ "Araç dizini": "Tool directory",
+ "Panelin tüm araçları tek yerde; aramak için yazmaya başlayın.": "All panel tools in one place; start typing to search.",
+ "Araç ara…": "Search tools…",
+ "Araç ara": "Search tools",
+ "Eşleşen araç yok.": "No matching tools.",
+ "araçlar tüm araçlar dizin liste ara": "tools all tools directory list search"
 }

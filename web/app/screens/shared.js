@@ -8,7 +8,7 @@ export const isScoped = (role) => role === "client" || role === "reseller";
 
 // Yerleşik sayfalar: hangi roller görebilir.
 const BUILTIN = {
-  home: ["admin", "viewer"], sites: ["admin", "viewer", "client", "reseller"], site: ["admin", "viewer", "client", "reseller"], newsite: ["admin", "viewer", "reseller"],
+  home: ["admin", "viewer"], tools: ["admin", "viewer", "client", "reseller"], sites: ["admin", "viewer", "client", "reseller"], site: ["admin", "viewer", "client", "reseller"], newsite: ["admin", "viewer", "reseller"],
   apps: ["admin", "viewer"], dns: ["admin", "viewer"], mail: ["admin", "viewer"], backup: ["admin", "viewer"],
   security: ["admin", "viewer"], firewall: ["admin", "viewer"], server: ["admin", "viewer"], monitor: ["admin", "viewer"],
   users: ["admin"], assistant: ["admin"], settings: ["admin", "viewer", "client", "reseller"],

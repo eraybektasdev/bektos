@@ -71,3 +71,12 @@
 @media(max-width:1100px) { .bk-overview-columns { grid-template-columns:minmax(0,1fr); } .bk-overview-kpis { gap:12px; grid-template-columns:repeat(2,minmax(0,1fr)); } .bk-overview .ig-card { padding:16px; } }
 @media(max-width:760px) { .bk-overview { gap:20px; } .bk-overview .ig-title { font-size:24px; } .bk-overview .ig-sub { font-size:13px; line-height:1.6; } .bk-overview .ig-head { gap:14px; } .bk-overview-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } .bk-overview-kpis .ig-card { min-height:133px; padding:15px; } .bk-overview-kpis .ig-kpi-value { font-size:29px; } .bk-quick-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .bk-quick-action { padding:15px 12px !important; gap:9px; } .bk-quick-action small { font-size:11px; line-height:1.5; } .bk-quick-action > svg:last-child { display:none; } .bk-resource-toolbar { gap:6px; } .bk-resource-updated .ig-pill { font-size:10px; } .bk-overview .ig-head .ig-actions { width:100%; } .bk-health-row { gap:8px; } .bk-overview .ig-card-head { gap:10px; } .bk-overview .ig-card-head .ig-tabs { margin-left:0; } }
 @media(prefers-reduced-motion:reduce) { .bk-overview *, .ig-sidebar { transition:none !important; } }
+
+.bk-tools { display:flex; flex-direction:column; gap:20px; max-width:1100px; width:100%; margin:0 auto; }
+.bk-tools-search { display:flex; align-items:center; gap:10px; padding:10px 14px; border:1px solid var(--ig-line); border-radius:12px; background:var(--ig-card, #fff); }
+.bk-tools-search input { flex:1; border:0; outline:0; background:transparent; font:inherit; color:inherit; }
+.bk-tools h2 { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--ig-muted, #6b7280); margin:0 0 10px; }
+.bk-tools-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:10px; }
+.bk-tool { display:flex; align-items:center; gap:10px; padding:12px 14px; border:1px solid var(--ig-line); border-radius:12px; background:var(--ig-card, #fff); text-align:left; cursor:pointer; font:inherit; color:inherit; }
+.bk-tool:hover, .bk-tool:focus-visible { border-color:var(--ig-accent); }
+.bk-tools-none { color:var(--ig-muted, #6b7280); }
