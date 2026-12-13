@@ -220,3 +220,49 @@ func TestInstallRerunPreservesSettings(t *testing.T) {
 		t.Fatalf("dosya yokken boş beklenir: %q", got)
 	}
 }
+
+// Temiz sunucuda (birim/Caddy dosyası yok) yardımcılar set -e -o pipefail altında betiği düşürmemeli:
+// gerçek Debian 12 kurulumunda install.sh sessizce çıkış 2 ile bitmişti.
+func TestHelpersSurviveStrictModeOnCleanServer(t *testing.T) {
+	for _, tc := range []struct{ script, marker, call string }{
+		{"install.sh", "bektos-install-helpers", "x=\"$(panel_addr_from_unit /yok/bektos.service)\"; y=\"$(panel_domain_from_caddy /yok/_panel.caddy)\"; echo ok${x}${y}"},
+		{"update.sh", "bektos-update-helpers", "x=\"$(panel_addr_from_unit /yok/bektos.service)\"; echo ok${x}"},
+	} {
+		lib := helpers(t, tc.script, tc.marker)
+		f := filepath.Join(t.TempDir(), "lib.sh")
+		if err := os.WriteFile(f, []byte(lib), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command("bash", "-c", "set -euo pipefail; . "+f+"; "+tc.call).CombinedOutput()
+		if err != nil || strings.TrimSpace(string(out)) != "ok" {
+			t.Fatalf("%s: err=%v out=%q", tc.script, err, out)
+		}
+	}
+}
+
+// Yeniden kurulumda (PANEL_DOMAIN eklenince) birim değişir; `enable --now` çalışan süreci yeniden başlatmaz.
+// Gerçek Debian sunucuda panel -secure-cookies/-trust-proxy olmadan çalışmaya devam etmişti.
+func TestInstallRestartsServicesAfterUnitChange(t *testing.T) {
+	b, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if strings.Contains(s, "enable --now bektos-agent bektos") {
+		t.Fatal("enable --now çalışan servisi yeniden başlatmaz; restart kullanın")
+	}
+	if !strings.Contains(s, "systemctl restart bektos-agent bektos") {
+		t.Fatal("daemon-reload sonrası restart yok")
+	}
+}
+
+// Ubuntu 22.04'te fail2ban paketi kurulunca servis etkin/başlamış olmuyordu (gerçek sunucuda "Could not find server").
+func TestInstallEnablesFail2ban(t *testing.T) {
+	b, err := os.ReadFile("install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "systemctl enable --now fail2ban") {
+		t.Fatal("install.sh fail2ban servisini etkinleştirmiyor")
+	}
+}

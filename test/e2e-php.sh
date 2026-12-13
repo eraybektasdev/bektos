@@ -15,18 +15,19 @@ echo "--- PHP'nin gordugu varsayilanlar"; probe
 echo "=== 2) sinirlari ayarla"
 api -X PUT -d '{"settings":{"memory_limit":"512M","upload_max_filesize":"64M","post_max_size":"80M","max_execution_time":120,"max_input_vars":5000}}' $B/api/v1/sites/1/php | J "d.get('error') or d['steps']"
 echo "--- PHP'nin gordugu:"; probe
-grep -n "php_admin_value\[\(memory\|upload\|post\|max_\)" /etc/php/8.3/fpm/pool.d/*.conf | cut -c1-120
+PHPV=$(ls /etc/php | sort -V | tail -1); PHPD=/etc/php/$PHPV/fpm/pool.d; WPU=$(stat -c %U /srv/sites/wp.localhost)
+grep -n "php_admin_value\[\(memory\|upload\|post\|max_\)" $PHPD/*.conf | cut -c1-120
 echo "=== 3) gecersiz degerler reddedilmeli (havuz degismemeli)"
-SUM=$(md5sum < /etc/php/8.3/fpm/pool.d/$(ls /etc/php/8.3/fpm/pool.d | grep ^w0974))
+SUM=$(md5sum < $PHPD/$WPU.conf)
 for body in '{"settings":{"memory_limit":"256M\nphp_admin_value[disable_functions]="}}' '{"settings":{"upload_max_filesize":"64M","post_max_size":"8M"}}' '{"settings":{"memory_limit":"9999M"}}' '{"version":"7.4","settings":{}}' '{"version":"../x","settings":{}}'; do
   api -X PUT -d "$body" $B/api/v1/sites/1/php | J "d.get('error') or d"; done
-echo "$SUM  $(md5sum < /etc/php/8.3/fpm/pool.d/$(ls /etc/php/8.3/fpm/pool.d | grep ^w0974))" | awk '{print ($1==$3)?"havuz ayni":"HAVUZ DEGISTI"}'
+echo "$SUM  $(md5sum < $PHPD/$WPU.conf)" | awk '{print ($1==$3)?"havuz ayni":"HAVUZ DEGISTI"}'
 echo "=== 4) ayni degerleri tekrar gonder: degisiklik yok"
 api -X PUT -d '{"settings":{"memory_limit":"512M","upload_max_filesize":"64M","post_max_size":"80M","max_execution_time":120,"max_input_vars":5000}}' $B/api/v1/sites/1/php | J "d['steps']"
 echo "=== 5) varsayilana don (bos)"
 api -X PUT -d '{"settings":{}}' $B/api/v1/sites/1/php | J "d['settings']"; probe | head -3
 echo "=== 6) site korumalari duruyor (open_basedir, disable_functions)"
-grep -c "open_basedir\|disable_functions" /etc/php/8.3/fpm/pool.d/$(ls /etc/php/8.3/fpm/pool.d | grep ^w0974)
+grep -c "open_basedir\|disable_functions" $PHPD/$WPU.conf
 echo "=== 7) token: okuma ve yazma (tam yetki) calisir, salt okunur yazamaz"
 TR=$(api -X POST -d '{"name":"e2e-ro","scope":"read"}' $B/api/v1/tokens | J "d['token']")
 curl $CO -s -H "Authorization: Bearer $TR" $B/api/v1/sites/1/php | J "d['version']"

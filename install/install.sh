@@ -9,13 +9,13 @@ case "$ID" in ubuntu|debian) ;; *) echo "Desteklenmeyen OS: $ID (şimdilik Ubunt
 # Yeniden çalıştırmada mevcut kurulumun ayarları ortam değişkeni verilmediyse korunur: aksi halde birim
 # -secure-cookies/-trust-proxy bayraklarını ve -addr değerini kaybeder, panel vhost'u bayat kalırdı.
 panel_addr_from_unit() { # $1: birim dosyası; stdout: -addr değeri (yoksa boş)
-  sed -n 's/^ExecStart=.*[[:space:]]-addr[= ]\([^[:space:]]*\).*/\1/p' "$1" 2>/dev/null | head -1
+  sed -n 's/^ExecStart=.*[[:space:]]-addr[= ]\([^[:space:]]*\).*/\1/p' "$1" 2>/dev/null | head -1 || true
 }
 unit_has_flag() { # $1: birim dosyası, $2: bayrak (örn. -trust-proxy)
   grep -Eq "^ExecStart=.*[[:space:]]$2([[:space:]]|\$)" "$1" 2>/dev/null
 }
 panel_domain_from_caddy() { # $1: _panel.caddy; stdout: ilk "alan.adı {" satırındaki alan adı (yoksa boş)
-  sed -n 's/^\([A-Za-z0-9.-][A-Za-z0-9.-]*\)[[:space:]]*{[[:space:]]*$/\1/p' "$1" 2>/dev/null | head -1 | tr 'A-Z' 'a-z'
+  sed -n 's/^\([A-Za-z0-9.-][A-Za-z0-9.-]*\)[[:space:]]*{[[:space:]]*$/\1/p' "$1" 2>/dev/null | head -1 | tr 'A-Z' 'a-z' || true
 }
 # <<< bektos-install-helpers
 
@@ -124,6 +124,8 @@ CADDY
   mv /etc/caddy/sites/_panel.caddy.tmp /etc/caddy/sites/_panel.caddy
 fi
 systemctl enable --now caddy mariadb $(systemctl list-unit-files --no-legend "php*-fpm.service" | awk "{print \$1}")
+# fail2ban paketi Ubuntu 22.04'te servisi kendiliğinden etkinleştirmiyor; panelin wp-login/posta jail'leri onsuz yüklenemez.
+systemctl enable --now fail2ban
 systemctl reload caddy || systemctl restart caddy
 
 install -m 0755 "$BINDIR/paneld" /usr/local/bin/paneld
@@ -166,7 +168,9 @@ WantedBy=multi-user.target
 UNIT
 
 systemctl daemon-reload
-systemctl enable --now bektos-agent bektos
+systemctl enable bektos-agent bektos
+# Yeniden çalıştırmada (ör. PANEL_DOMAIN eklemek) birim ve ikililer değişir; çalışan süreçler yeni bayrakları almak için yeniden başlatılmalı.
+systemctl restart bektos-agent bektos
 echo
 # paneld hiç kullanıcı yokken belirteci kendisi de üretir; birkaç saniye bekleyip gösterilir.
 for i in 1 2 3 4 5; do [ -s /var/lib/bektos/setup-token ] && break; sleep 1; done

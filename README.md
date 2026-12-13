@@ -16,7 +16,7 @@ scp -r bin/linux install kullanici@SUNUCU:~/bektos/
 ssh kullanici@SUNUCU 'cd ~/bektos && sudo bash install/install.sh ./linux'
 ```
 Mimari: `paneld` (yetkisiz kullanıcı, API+UI) → unix socket → `panel-agent` (root, yalnızca tipli işlemler). WordPress: site başına Unix kullanıcısı, PHP-FPM havuzu (open_basedir), MariaDB kullanıcısı, Caddy + otomatik SSL, wp-cli.
-**Uyarı:** Linux sağlayıcısı birim testlerle doğrulandı, gerçek sunucuda henüz denenmedi — önce bir test VPS'inde deneyin.
+**Uyarı:** Gerçek VPS'lerde (UpCloud) Ubuntu 24.04, Debian 12 ve Ubuntu 22.04 üzerinde kurulum ve e2e paketleri denendi (ayrıntı `docs/DURUM.md`); gerçek alan adıyla Let's Encrypt çalıştı. Henüz denenmeyenler: giden e-posta teslimi (SPF/DKIM/PTR), Cloudflare DNS, Docker uygulama mağazası, arm64. Üretimde kullanmadan önce bir test VPS'inde deneyin.
 
 ## Güvenlik taraması ve bektoswp
 WordPress siteleri panelden taranır (zafiyetli eklenti/tema, değiştirilmiş çekirdek dosyası, yüklemelerde PHP dosyası). Zafiyet verisi bizim ücretsiz veritabanımız **bektoswp**'tan gelir (NVD + topluluk kayıtları, anahtar gerekmez). Ayrıntı, kayıt ekleme ve sınırlar: [docs/bektoswp.md](docs/bektoswp.md).

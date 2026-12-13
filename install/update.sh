@@ -24,7 +24,7 @@ for b in paneld panel-agent; do [ -x "$BIN/$b" ] || { echo "Bulunamadı: $BIN/$b
 # >>> bektos-update-helpers (install/scripts_test.go bu bloğu çıkarıp dener; üst düzey komut içermemeli)
 # Panelin gerçek dinleme adresi: kurulumda systemd biriminin ExecStart satırına (-addr) gömülür.
 panel_addr_from_unit() { # $1: birim dosyası; stdout: -addr değeri (yoksa boş)
-  sed -n 's/^ExecStart=.*[[:space:]]-addr[= ]\([^[:space:]]*\).*/\1/p' "$1" 2>/dev/null | head -1
+  sed -n 's/^ExecStart=.*[[:space:]]-addr[= ]\([^[:space:]]*\).*/\1/p' "$1" 2>/dev/null | head -1 || true
 }
 health_url() { # $1: dinleme adresi (":8443", "0.0.0.0:8443", "[::]:8443" curl için loopback'e çevrilir)
   local a="$1"
