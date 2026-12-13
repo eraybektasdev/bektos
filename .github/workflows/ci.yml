@@ -1,0 +1,29 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Arayüz derle ve göm
+        run: |
+          (cd web && npm ci)
+          bash test/build-ui.sh
+      - name: Arayüz testleri (çeviri ve kural denetimleri dahil)
+        run: cd web && npm test
+      - name: Go vet
+        run: go vet ./...
+      - name: Go testleri
+        run: go test ./...

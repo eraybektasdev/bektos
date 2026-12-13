@@ -8,6 +8,7 @@ make test
 make run     # http://127.0.0.1:8443
 ```
 
+Mimari özeti aşağıda; güncel durum ve doğrulama matrisi: [docs/DURUM.md](docs/DURUM.md).
 
 ## Gerçek sunucuya kurulum (Ubuntu 24.04 / Debian 12, temiz VPS)
 ```bash
