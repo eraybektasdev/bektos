@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -19,6 +21,15 @@ var tablePrefixRe = regexp.MustCompile(`\$table_prefix\s*=\s*'([A-Za-z0-9_]{1,40
 // database password), and the old address is replaced everywhere in the database.
 // staging=true additionally blocks search engines and puts the site behind a password.
 func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, err error) {
+	defer l.lockSites(src, dst)()
+	return l.cloneCore(src, dst, backup, staging, false)
+}
+
+// cloneCore is Clone without taking the agent lock (the caller holds it). external=true: backup is an archive that came
+// from ANOTHER server (src is only the name it is stored under, no site of that name has to exist here); the address
+// to replace is read from the restored database, and anything that is not a plain file or folder is dropped, because
+// the archive is not trusted the way this server's own backups are.
+func (l *Linux) cloneCore(src, dst, backup string, staging, external bool) (res sites.Result, err error) {
 	src, err = sites.ValidateDomain(src)
 	if err != nil {
 		return res, err
@@ -27,24 +38,33 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 	if err != nil {
 		return res, err
 	}
-	if src == dst {
+	if src == dst && !external {
 		return res, fmt.Errorf("hedef alan adı kaynakla aynı olamaz")
 	}
-	if strings.HasPrefix(dst, src) { // the replacement would otherwise rewrite its own output (a.com → a.com.tr → a.com.tr.tr)
+	if strings.HasPrefix(dst, src) && src != dst { // the replacement would otherwise rewrite its own output (a.com → a.com.tr → a.com.tr.tr)
 		return res, fmt.Errorf("hedef alan adı kaynak alan adıyla başlamamalı")
 	}
 	if backup != "" && !ValidBackupName(backup) {
 		return res, fmt.Errorf("geçersiz yedek adı")
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	ctx := context.Background()
+	if external && backup == "" {
+		return res, fmt.Errorf("arşiv adı gerekli")
+	}
+	ctx := longCtx(context.Background()) // copying and loading a big site can take a long while
+	if l.hostEntryExists(ctx, dst) {
+		return res, fmt.Errorf("%s zaten bir sitenin alt alan adı / park / ek alan adı olarak kullanılıyor", dst)
+	}
 
 	sid, did := ident(src), ident(dst)
 	shome, dhome := sitesRoot+"/"+src, sitesRoot+"/"+dst
 	dpublic := dhome + "/public"
-	if k, e := l.siteKind(ctx, shome); e != nil || k != "wordpress" {
-		return res, fmt.Errorf("kaynak bir WordPress sitesi değil")
+	if !external {
+		if k, e := l.siteKind(ctx, shome); e != nil || k != "wordpress" {
+			return res, fmt.Errorf("kaynak bir WordPress sitesi değil")
+		}
+		if l.isSuspended(ctx, src) { // kopyalama wp-cli (PHP) kullanır; askıdaki kaynak önce geri açılmalı
+			return res, errSuspended
+		}
 	}
 	if _, e := l.H.Run(ctx, "", "test", "-e", dhome); e == nil {
 		return res, fmt.Errorf("hedef alan adı için sunucuda zaten bir klasör var")
@@ -98,18 +118,36 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 			if e := l.ensureArchive(ctx, src, backup); e != nil {
 				return e
 			}
-			list, e := l.H.Run(ctx, "", "tar", "-tzf", arch)
+			list, e := l.tarNames(ctx, arch)
+			if errors.Is(e, errListTooBig) {
+				return e
+			}
 			if e != nil || !strings.Contains(list, "db.sql") || !strings.Contains(list, "public/wp-config.php") {
 				return fmt.Errorf("yedek bir WordPress yedeği değil")
 			}
-			return run("", "tar", "--acls", "-xzf", arch, "-C", stage)
+			// ownership never comes from the archive (it may have been fetched from remote storage or uploaded);
+			// devices/fifos have no business in a site and are refused before anything is copied
+			if e := l.checkArchiveLinks(ctx, arch, true); e != nil {
+				return e
+			}
+			if e := run("", "tar", "--acls", "--no-same-owner", "-xzf", arch, "-C", stage); e != nil {
+				return e
+			}
+			return l.refuseSpecialFiles(ctx, stage)
 		}); err != nil {
 			return
 		}
 		srcPublic = stage + "/public"
 	}
 	phpPrefix := "wp_"
-	if out, e := l.H.Run(ctx, "", "cat", "--", srcPublic+"/wp-config.php"); e == nil {
+	var cfgOut string
+	var cfgErr error
+	if backup == "" { // live tree: tenant-controlled, read as the site user (a link must not make root read another site's file)
+		cfgOut, cfgErr = l.readAsSite(ctx, sid, srcPublic+"/wp-config.php")
+	} else {
+		cfgOut, cfgErr = l.H.Run(ctx, "", "cat", "--", srcPublic+"/wp-config.php")
+	}
+	if out, e := cfgOut, cfgErr; e == nil {
 		if m := tablePrefixRe.FindStringSubmatch(out); m != nil {
 			phpPrefix = m[1]
 		}
@@ -141,7 +179,10 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 	}); err != nil {
 		return
 	}
-	dbPass := randHex(16)
+	dbPass, err := randHex(16)
+	if err != nil {
+		return
+	}
 	if err = step("yeni veritabanı ve kullanıcı oluşturuldu", func() error {
 		undo = append(undo, func() { _ = l.dropDB(ctx, did) })
 		return run(fmt.Sprintf("CREATE DATABASE `%[1]s` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci;\n"+
@@ -153,10 +194,17 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 
 	// 3) content
 	if err = step("dosyalar kopyalandı", func() error {
-		if e := run("", "cp", "-a", srcPublic+"/.", dpublic+"/"); e != nil {
+		if backup == "" {
+			// the live source tree is controlled by the source site user (public itself may be a link to another site):
+			// read it as that user and write it as the new site's user, nothing here runs as root
+			if e := run("", "bash", "-c", `set -o pipefail; runuser -u "$1" -- tar -C "$2" -cf - . | runuser -u "$3" -- tar -C "$4" -xpf -`,
+				"clone-copy", sid, srcPublic, did, dpublic); e != nil {
+				return e
+			}
+		} else if e := run("", "cp", "-a", srcPublic+"/.", dpublic+"/"); e != nil {
 			return e
 		}
-		if e := run("", "chown", "-R", did+":"+did, dpublic); e != nil {
+		if e := run("", "chown", "-R", "-h", did+":"+did, dpublic); e != nil {
 			return e
 		}
 		// start from clean ACLs, then give the web server read access like a fresh site
@@ -169,35 +217,57 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 	}); err != nil {
 		return
 	}
+	if external { // an archive from elsewhere: links could point at server files, devices have no business in a web root
+		if odd, _ := l.H.Run(ctx, "", "find", dpublic, "!", "-type", "f", "!", "-type", "d"); strings.TrimSpace(odd) != "" {
+			n := len(strings.Split(strings.TrimSpace(odd), "\n"))
+			if err = run("", "find", dpublic, "!", "-type", "f", "!", "-type", "d", "-delete"); err != nil {
+				return
+			}
+			add(fmt.Sprintf("%d bağlantı/özel dosya güvenlik için silindi", n))
+		}
+	}
 	if err = step("wp-config.php yeni veritabanı bilgileriyle yazıldı", func() error {
 		salts, e := l.H.Run(ctx, "", "curl", "-fsS", "https://api.wordpress.org/secret-key/1.1/salt/")
 		if e != nil {
 			return e
 		}
-		if e := l.H.WriteFile(dpublic+"/wp-config.php", []byte(wpConfigPrefix(did, dbPass, salts, phpPrefix)), 0o640); e != nil {
+		// dpublic holds the copied (tenant-controlled) tree: no link may redirect the root write or chown
+		if e := l.writeOwned(ctx, dhome, dpublic+"/wp-config.php", []byte(wpConfigPrefix(did, dbPass, salts, phpPrefix)), 0o640, did); e != nil {
 			return e
 		}
-		if e := run("", "chown", did+":"+did, dpublic+"/wp-config.php"); e != nil {
-			return e
-		}
-		return run("", "setfacl", "-x", "u:"+webUser, dpublic+"/wp-config.php")
+		return l.dropWebACL(ctx, did, dpublic+"/wp-config.php")
 	}); err != nil {
 		return
 	}
 	if err = step("veritabanı aktarıldı", func() error {
-		return run("SOURCE "+stage+"/db.sql;\n", "mysql", did)
+		// the archive may come from another server: never root's client or root's MariaDB login (see loadDump)
+		return l.loadDump(ctx, did, sqlLogin{user: did, pass: dbPass}, did, stage+"/db.sql", false)
 	}); err != nil {
 		return
 	}
-	if err = step("adresler "+src+" → "+dst+" olarak değiştirildi", func() error {
-		for _, p := range [][2]string{{"https://" + src, "https://" + dst}, {"http://" + src, "https://" + dst}, {"//" + src, "//" + dst}} {
-			if _, e := asUser("search-replace", p[0], p[1], "--all-tables-with-prefix", "--quiet"); e != nil {
-				return e
+	oldHost := src
+	if external { // the archive's own address is in its database, not in its name
+		if su, e := asUser("option", "get", "siteurl"); e == nil {
+			if u, e := url.Parse(strings.TrimSpace(su)); e == nil && u.Host != "" {
+				oldHost = strings.ToLower(u.Hostname())
 			}
 		}
-		return nil
-	}); err != nil {
-		return
+		if oldHost != dst && strings.HasPrefix(dst, oldHost) {
+			err = fmt.Errorf("hedef alan adı arşivdeki adresle (%s) başlamamalı: adres değiştirme kendi çıktısını yeniden yazar", oldHost)
+			return
+		}
+	}
+	if oldHost != dst {
+		if err = step("adresler "+oldHost+" → "+dst+" olarak değiştirildi", func() error {
+			for _, p := range [][2]string{{"https://" + oldHost, "https://" + dst}, {"http://" + oldHost, "https://" + dst}, {"//" + oldHost, "//" + dst}} {
+				if _, e := asUser("search-replace", p[0], p[1], "--all-tables-with-prefix", "--quiet"); e != nil {
+					return e
+				}
+			}
+			return nil
+		}); err != nil {
+			return
+		}
 	}
 
 	// 4) web server
@@ -206,7 +276,10 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 	if err = step("Caddy yapılandırması yazıldı, SSL otomatik alınacak", func() error {
 		conf := caddyConf(dst, dpublic, sock)
 		if staging {
-			pw := randHex(8)
+			pw, e := randHex(8)
+			if e != nil {
+				return e
+			}
 			h, e := bcrypt.GenerateFromPassword([]byte(pw), 12)
 			if e != nil {
 				return e
@@ -236,6 +309,7 @@ func (l *Linux) Clone(src, dst, backup string, staging bool) (res sites.Result, 
 	if creds == nil {
 		creds = map[string]string{}
 	}
+	l.recordSiteKind(ctx, dst, "wordpress")
 	creds["login_url"] = "https://" + dst + "/wp-admin/"
 	creds["note"] = "Yönetici hesapları kaynak siteyle aynıdır (aynı kullanıcı adı ve parola)."
 	res.Credentials = creds

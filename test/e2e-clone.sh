@@ -45,5 +45,5 @@ CP=/srv/sites/copy.localhost/public; CID=$(stat -c %U $CP)
 echo "kopya blogname: $(runuser -u $CID -- wp --path=$CP --skip-plugins --skip-themes option get blogname) (yedek anindaki deger; KAYNAK-SONRA OLMAMALI)"
 echo "parolasiz erisim: $(web copy.localhost -o /dev/null -w '%{http_code}' https://copy.localhost/) (200/301/302; staging degil)  siteurl: $(runuser -u $CID -- wp --path=$CP --skip-plugins --skip-themes option get siteurl)"
 echo "=== 3) temizlik"
-for d in staging.localhost copy.localhost; do ID=$(api $B/api/v1/sites | python3 -c "import sys,json;print(next(x['id'] for x in json.load(sys.stdin) if x['domain']=='$d'))"); api -X DELETE $B/api/v1/sites/$ID; echo; done
+for d in staging.localhost copy.localhost; do ID=$(api $B/api/v1/sites | python3 -c "import sys,json;print(next(x['id'] for x in json.load(sys.stdin) if x['domain']=='$d'))"); api -X DELETE "$B/api/v1/sites/$ID?confirm_domain=$d"; echo; done
 echo "kaynak ayakta: $(web wp.localhost -o /dev/null -w '%{http_code}' https://wp.localhost/)  dizinler: $(ls /srv/sites)"

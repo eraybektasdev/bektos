@@ -2,6 +2,7 @@
 // Runtime TR/EN switch. The UI source is Turkish; en.json maps Turkish strings (whole labels or
 // fragments) to English. Whatever has no entry stays Turkish, so missing translations degrade gracefully.
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import en from "./en.json";
 
 const KEY = "bk-lang";
@@ -12,7 +13,7 @@ const frags = [...exact.entries()].filter(([k]) => k.trim().length >= 8).sort((a
 const cache = new Map();
 // "45 gün", "12 satır": number + short unit words are too short to live in en.json as fragments.
 const notLetter = "(?![A-Za-zÇĞİÖŞÜçğıöşü])";
-const unitRules = [["gün", "days"], ["saat", "hours"], ["satır", "rows"], ["tablo", "tables"], ["kayıt", "records"], ["eklenti", "plugins"], ["tema", "themes"], ["süreç", "processes"], ["dk", "min"], ["sn", "sec"], ["etkin", "active"]]
+const unitRules = [["gün", "days"], ["saat", "hours"], ["satır", "rows"], ["tablo", "tables"], ["kayıt", "records"], ["eklenti", "plugins"], ["tema", "themes"], ["süreç", "processes"], ["dk", "min"], ["sn", "sec"], ["etkin", "active"], ["öğe", "items"]]
   .map(([tr, en]) => [new RegExp("(\\d[\\d.,]*)\\s*" + tr + notLetter, "g"), "$1 " + en]);
 
 export function tr(text) {
@@ -34,7 +35,8 @@ export function tr(text) {
 let lang = "tr";
 const texts = new WeakMap();
 const attrs = new WeakMap();
-const skip = (el) => el && el.closest && el.closest("script,style,code,pre,textarea");
+// data-no-i18n: kullanıcı verisi (ör. bayinin beyaz etiket panel adı) çevrilmez; sekme başlığıyla aynı görünür.
+const skip = (el) => el && el.closest && el.closest("script,style,code,pre,textarea,[data-no-i18n]");
 
 function procText(n) {
   if (skip(n.parentElement)) return;
@@ -96,6 +98,14 @@ function start() {
 
 export function LangSwitch() {
   const [l, setL] = useState("tr");
+  const [slot, setSlot] = useState(null);
+  useEffect(() => {
+    const sync = () => { const next = document.getElementById("ig-language-slot"); setSlot((old) => old === next ? old : next); };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     let v = null;
     try { v = localStorage.getItem(KEY); } catch {}
@@ -105,6 +115,7 @@ export function LangSwitch() {
     relang();
   }, []);
   const pick = (x) => { lang = x; try { localStorage.setItem(KEY, x); } catch {} setL(x); relang(); };
-  const b = (x) => <button key={x} onClick={() => pick(x)} aria-pressed={l === x} style={{ border: 0, padding: "4px 8px", cursor: "pointer", font: "inherit", fontWeight: l === x ? 700 : 400, background: l === x ? "var(--ig-fg, #111)" : "transparent", color: l === x ? "var(--ig-bg, #fff)" : "inherit" }}>{x.toUpperCase()}</button>;
-  return <div data-no-i18n style={{ position: "fixed", right: 12, bottom: 12, zIndex: 50, display: "flex", border: "1px solid var(--ig-border, #ccc)", borderRadius: 6, overflow: "hidden", fontSize: 12, background: "var(--ig-bg, #fff)" }}>{["tr", "en"].map(b)}</div>;
+  const b = (x) => <button key={x} onClick={() => pick(x)} aria-label={x === "tr" ? "Türkçe" : "English"} aria-pressed={l === x}>{x.toUpperCase()}</button>;
+  const content = <div data-no-i18n className={"bk-lang-switch" + (slot ? "" : " bk-lang-fallback")}><span>Dil / Language</span><div>{["tr", "en"].map(b)}</div></div>;
+  return slot ? createPortal(content, slot) : content;
 }

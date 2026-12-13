@@ -37,10 +37,82 @@ type Client struct {
 	Cfg  Config
 	HTTP *http.Client
 	Now  func() time.Time
+	// PartSize is the size of one multipart-upload part, and the size above which Put goes multipart (0 = 64 MiB).
+	PartSize int64
 }
 
+const (
+	defaultPartSize = 64 << 20
+	maxParts        = 10000 // S3's limit per upload
+	connectTimeout  = 30 * time.Second
+	// stallTimeout: a connection that moves no byte for this long is cut (a depot that holds the connection open without
+	// sending or taking data would otherwise block an upload or a restore until the caller's deadline, or forever).
+	stallTimeout = 5 * time.Minute
+	partTries    = 3
+)
+
 func New(c Config) *Client {
-	return &Client{Cfg: c, HTTP: &http.Client{}, Now: time.Now}
+	return &Client{Cfg: c, HTTP: newHTTPClient(stallTimeout), Now: time.Now}
+}
+
+// newHTTPClient builds a client with connect/handshake limits and a per-read/write stall limit. There is deliberately no
+// overall Client.Timeout: a multi-GB transfer is bounded by the caller's context, not by a fixed duration.
+func newHTTPClient(stall time.Duration) *http.Client {
+	d := &net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}
+	return &http.Client{Transport: &http.Transport{
+		Proxy: http.ProxyFromEnvironment,
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := d.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &stallConn{Conn: c, stall: stall}, nil
+		},
+		TLSHandshakeTimeout: connectTimeout,
+		IdleConnTimeout:     60 * time.Second,
+		MaxIdleConns:        4,
+	}}
+}
+
+// stallConn cuts a connection that moves no byte in either direction for the stall period. The window is activity
+// based: a byte moved in one direction renews the deadline of the other too. Per-call deadlines alone were wrong for
+// uploads: the transport's read loop waits for the reply the whole time the body is being written, its read deadline
+// (set when the wait began) ran out after one stall period and a slow but steady upload of a big archive died in the
+// middle although every write was making progress.
+type stallConn struct {
+	net.Conn
+	stall time.Duration
+}
+
+// writeChunk bounds how much one underlying Write is asked to move, so a huge buffer on a slow link renews the
+// deadline as it progresses instead of having to finish inside one window.
+const writeChunk = 64 << 10
+
+func (c *stallConn) Read(p []byte) (int, error) {
+	_ = c.Conn.SetReadDeadline(time.Now().Add(c.stall))
+	return c.Conn.Read(p)
+}
+
+func (c *stallConn) Write(p []byte) (int, error) {
+	total := 0
+	for {
+		d := time.Now().Add(c.stall)
+		_ = c.Conn.SetWriteDeadline(d)
+		_ = c.Conn.SetReadDeadline(d) // a pending Read (waiting for the reply) stays alive as long as we are sending
+		chunk := p
+		if len(chunk) > writeChunk {
+			chunk = chunk[:writeChunk]
+		}
+		n, err := c.Conn.Write(chunk)
+		total += n
+		if err != nil {
+			return total, err
+		}
+		p = p[len(chunk):]
+		if len(p) == 0 {
+			return total, nil
+		}
+	}
 }
 
 // ValidateEndpoint allows https (and plain http only for loopback, e.g. a local MinIO) and refuses
@@ -183,14 +255,102 @@ func (c *Client) do(ctx context.Context, method, key string, query url.Values, b
 	return resp, nil
 }
 
-// Put uploads size bytes from r under key.
+// Put uploads size bytes from r under key. Up to PartSize it is one PUT; a single PUT is limited to 5 GB (AWS S3, R2),
+// so anything larger goes as a multipart upload. A reader that is also an io.ReaderAt (a file) lets a failed part be retried.
 func (c *Client) Put(ctx context.Context, key string, r io.Reader, size int64) error {
+	ps := c.PartSize
+	if ps <= 0 {
+		ps = defaultPartSize
+	}
+	if size > ps {
+		return c.putMultipart(ctx, key, r, size, ps)
+	}
 	resp, err := c.do(ctx, "PUT", key, nil, r, size)
 	if err != nil {
 		return err
 	}
 	resp.Body.Close()
 	return nil
+}
+
+func (c *Client) putMultipart(ctx context.Context, key string, r io.Reader, size, ps int64) (err error) {
+	if need := (size + maxParts - 1) / maxParts; ps < need { // keep within the part-count limit
+		ps = need
+	}
+	resp, err := c.do(ctx, "POST", key, url.Values{"uploads": {""}}, nil, 0)
+	if err != nil {
+		return err
+	}
+	var init struct {
+		UploadID string `xml:"UploadId"`
+	}
+	err = xml.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&init)
+	resp.Body.Close()
+	if err != nil || init.UploadID == "" {
+		return fmt.Errorf("çok parçalı yükleme başlatılamadı")
+	}
+	defer func() {
+		if err != nil { // do not leave billable orphan parts behind; ctx may be the reason for the failure
+			actx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			if resp, aerr := c.do(actx, "DELETE", key, url.Values{"uploadId": {init.UploadID}}, nil, 0); aerr == nil {
+				resp.Body.Close()
+			}
+		}
+	}()
+	ra, seekable := r.(io.ReaderAt)
+	var parts strings.Builder
+	parts.WriteString("<CompleteMultipartUpload>")
+	for n, off := 1, int64(0); off < size; n++ {
+		l := min(ps, size-off)
+		var etag string
+		for try := 1; ; try++ {
+			var body io.Reader = io.LimitReader(r, l)
+			if seekable {
+				body = io.NewSectionReader(ra, off, l)
+			}
+			etag, err = c.putPart(ctx, key, init.UploadID, n, body, l)
+			if err == nil {
+				break
+			}
+			if !seekable || try >= partTries || ctx.Err() != nil {
+				return fmt.Errorf("parça %d yüklenemedi: %w", n, err)
+			}
+		}
+		fmt.Fprintf(&parts, "<Part><PartNumber>%d</PartNumber><ETag>%s</ETag></Part>", n, etag)
+		off += l
+	}
+	parts.WriteString("</CompleteMultipartUpload>")
+	body := parts.String()
+	resp, err = c.do(ctx, "POST", key, url.Values{"uploadId": {init.UploadID}}, strings.NewReader(body), int64(len(body)))
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	// S3 may answer 200 and still report a failure in the body
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var res struct {
+		XMLName xml.Name
+		Code    string `xml:"Code"`
+		Message string `xml:"Message"`
+	}
+	if xml.Unmarshal(b, &res) == nil && res.XMLName.Local == "Error" {
+		return fmt.Errorf("S3 %s: %s", res.Code, res.Message)
+	}
+	return nil
+}
+
+func (c *Client) putPart(ctx context.Context, key, uploadID string, n int, body io.Reader, size int64) (string, error) {
+	resp, err := c.do(ctx, "PUT", key, url.Values{"partNumber": {fmt.Sprint(n)}, "uploadId": {uploadID}}, body, size)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	etag := resp.Header.Get("ETag")
+	if etag == "" {
+		return "", fmt.Errorf("S3 parça için ETag vermedi")
+	}
+	return etag, nil
 }
 
 // Get returns the object body; the caller closes it.

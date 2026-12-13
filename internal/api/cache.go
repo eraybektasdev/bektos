@@ -14,13 +14,13 @@ func (s *Server) cacheDo(w http.ResponseWriter, r *http.Request, op, audit strin
 	res, err := s.prov.Cache(site.Domain, sites.CacheOp{Op: op})
 	if err != nil {
 		if audit != "" {
-			s.st.Audit(userOf(r).Username, audit+".failed", site.Domain)
+			s.audit(r, audit+".failed", site.Domain)
 		}
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if audit != "" {
-		s.st.Audit(userOf(r).Username, audit, site.Domain)
+		s.audit(r, audit, site.Domain)
 	}
 	writeJSON(w, 200, res)
 }

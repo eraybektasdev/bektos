@@ -11,16 +11,24 @@ func (s *Server) sftpDo(w http.ResponseWriter, r *http.Request, op sites.SFTPOp,
 	if site == nil {
 		return
 	}
+	// Askıdaki sitede erişim açan işlemler (aç, parola sıfırla, anahtar ekle) reddedilir; kapatmak ve durum okumak serbest.
+	switch op.Op {
+	case "enable", "reset_password", "set_key":
+		if site.Status == "suspended" {
+			writeErr(w, 400, "site askıda; önce geri açın")
+			return
+		}
+	}
 	res, err := s.prov.SFTP(site.Domain, op)
 	if err != nil {
 		if audit != "" {
-			s.st.Audit(userOf(r).Username, audit+".failed", site.Domain)
+			s.audit(r, audit+".failed", site.Domain)
 		}
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if audit != "" {
-		s.st.Audit(userOf(r).Username, audit, site.Domain) // never the password or key
+		s.audit(r, audit, site.Domain) // never the password or key
 	}
 	writeJSON(w, 200, res)
 }

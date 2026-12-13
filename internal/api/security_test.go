@@ -128,6 +128,7 @@ func TestClientIPProxyTrust(t *testing.T) {
 		r.RemoteAddr = remote
 		if xff != "" {
 			r.Header.Set("X-Forwarded-For", xff)
+			r.Header.Set(proxyHeader, testProxySecret)
 		}
 		return r
 	}
@@ -135,6 +136,7 @@ func TestClientIPProxyTrust(t *testing.T) {
 		t.Fatalf("untrusted XFF honored: %s", got)
 	}
 	s.TrustProxy = true
+	s.ProxySecret = testProxySecret
 	if got := s.clientIP(mk("127.0.0.1:5000", "6.6.6.6, 9.9.9.9")); got != "9.9.9.9" {
 		t.Fatalf("want rightmost, got %s", got)
 	}

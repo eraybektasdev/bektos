@@ -43,15 +43,28 @@ func (l *Linux) pendingUpdates(ctx context.Context) ([]sites.PkgUpdate, error) {
 
 // SysUpdates shows and installs operating-system updates. Only security updates are installed by the panel,
 // and only by name from what apt itself reported, never from user input.
+//
+// check/apply run apt, so they exclude a PHP install/removal job in both directions (phpJobs.sysBegin). The PHP job
+// is checked BEFORE l.mu: a PHP removal holds l.mu for its whole apt run, and waiting there would hang the request
+// instead of refusing it. "list" only simulates (`apt-get -s`, no dpkg lock) and does not take l.mu.
 func (l *Linux) SysUpdates(op sites.UpdOp) (res sites.UpdResult, err error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	if op.Op == "check" || op.Op == "apply" {
+		if err = l.phpj.sysBegin(); err != nil {
+			return res, err
+		}
+		defer l.phpj.sysEnd()
+		if op.Op == "apply" { // packages restart MariaDB/PHP-FPM: wait for wp-cli work on any site, and hold new ones back
+			defer l.lockServices()()
+		}
+		l.mu.Lock()
+		defer l.mu.Unlock()
+	}
 	ctx := context.Background()
 	add := func(s string) { res.Steps = append(res.Steps, s) }
 	switch op.Op {
 	case "list":
 	case "check":
-		if _, e := l.H.Run(ctx, "", "apt-get", "update", "-qq"); e != nil {
+		if _, e := l.H.Run(ctx, "", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "update", "-qq"); e != nil {
 			return res, fmt.Errorf("paket listesi yenilenemedi: %s", shortErr(e))
 		}
 		add("paket listeleri yenilendi")
@@ -70,7 +83,7 @@ func (l *Linux) SysUpdates(op sites.UpdOp) (res sites.UpdResult, err error) {
 			add("bekleyen güvenlik güncellemesi yok")
 			break
 		}
-		args := append([]string{"DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--only-upgrade",
+		args := append([]string{"DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--only-upgrade",
 			"-o", "Dpkg::Options::=--force-confold", "--"}, names...)
 		if _, e := l.H.Run(ctx, "", "env", args...); e != nil {
 			return res, fmt.Errorf("güncelleme tamamlanamadı: %s", shortErr(e))

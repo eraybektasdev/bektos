@@ -50,7 +50,7 @@ func (s *Server) packagesCreate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "bu adla bir paket var")
 		return
 	}
-	s.st.Audit(userOf(r).Username, "package.create", p.Name)
+	s.audit(r, "package.create", p.Name)
 	writeJSON(w, 201, out)
 }
 
@@ -68,7 +68,7 @@ func (s *Server) packagesDelete(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.st.Audit(userOf(r).Username, "package.delete", strconv.FormatInt(id, 10))
+	s.audit(r, "package.delete", strconv.FormatInt(id, 10))
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }
 
@@ -133,7 +133,7 @@ func (s *Server) userPackage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "kaydedilemedi")
 		return
 	}
-	s.st.Audit(userOf(r).Username, "user.package", u.Username+" "+strconv.FormatInt(b.PackageID, 10))
+	s.audit(r, "user.package", u.Username+" "+strconv.FormatInt(b.PackageID, 10))
 	writeJSON(w, 200, map[string]any{"status": "ok", "notes": s.applyPackage(id, p)})
 }
 
@@ -152,18 +152,22 @@ func (s *Server) impersonate(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "yalnızca müşteri kullanıcıları adına oturum açılabilir")
 		return
 	}
+	if u.Disabled {
+		writeErr(w, 400, "hesap askıda; önce etkinleştirin")
+		return
+	}
 	c, err := r.Cookie(cookieName)
 	if err != nil {
 		writeErr(w, 401, "oturum gerekli")
 		return
 	}
-	if err := s.startSession(w, u); err != nil {
+	if err := s.startSession(w, r, u); err != nil {
 		writeErr(w, 500, "oturum açılamadı")
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: adminBackCookie, Value: c.Value, Path: "/", HttpOnly: true,
 		Secure: s.SecureCookies, SameSite: http.SameSiteStrictMode, MaxAge: int((2 * time.Hour).Seconds())})
-	s.st.Audit(userOf(r).Username, "impersonate.start", u.Username)
+	s.audit(r, "impersonate.start", u.Username)
 	u.Sites, _ = s.st.UserSites(u.ID)
 	writeJSON(w, 200, u)
 }
@@ -182,7 +186,7 @@ func (s *Server) impersonateStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if who, e := s.st.UserBySession(hashToken(cur.Value)); e == nil {
-		s.st.Audit(admin.Username, "impersonate.stop", who.Username)
+		s.auditAs(r, admin.Username, "impersonate.stop", who.Username)
 	}
 	_ = s.st.DeleteSession(hashToken(cur.Value))
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: back.Value, Path: "/", HttpOnly: true,

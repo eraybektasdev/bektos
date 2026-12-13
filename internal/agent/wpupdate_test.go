@@ -31,7 +31,7 @@ func TestWPUpdateRollsBackWhenSiteBreaks(t *testing.T) {
 	if err == nil || !contains(err.Error(), "geri yüklendi") {
 		t.Fatalf("want rollback error, got %v", err)
 	}
-	chk, restore := idx(h.fakeHost, "bektos-ok"), idx(h.fakeHost, "--same-owner")
+	chk, restore := idx(h.fakeHost, "bektos-ok"), idx(h.fakeHost, "tar --acls --no-same-owner -xzf")
 	if restore < chk {
 		t.Fatalf("restore must follow the failed check: %v", h.cmds)
 	}
@@ -50,7 +50,7 @@ func TestWPUpdateStopsAfterFailedStepAndRestores(t *testing.T) {
 	if h.has("theme update") {
 		t.Fatal("must not continue after a failed step")
 	}
-	if !h.has("--same-owner") {
+	if !h.has("tar --acls --no-same-owner -xzf") {
 		t.Fatal("must restore")
 	}
 }

@@ -7,7 +7,7 @@
  * with module "bektOS". The account must not use 2FA: a dedicated admin account is recommended.
  *
  * Actions: create (site + customer login + optional package), terminate (site + customer login),
- * test connection. Suspend/unsuspend are not supported by bektOS yet and report that clearly.
+ * suspend and unsuspend the site, and test the connection.
  */
 
 if (!defined('WHMCS')) {
@@ -177,12 +177,32 @@ function bektos_TerminateAccount(array $params)
     return 'success';
 }
 
+function bektos_SuspendResume(array $params, $action)
+{
+    $domain = strtolower(trim($params['domain']));
+    $jar = bektos_login($params);
+    if (strpos($jar, 'ERR:') === 0) {
+        return substr($jar, 4);
+    }
+    list($sl, $err) = bektos_call($params, $jar, 'GET', '/sites');
+    if ($err) {
+        return $err;
+    }
+    foreach (($sl ?: []) as $s) {
+        if ($s['domain'] === $domain) {
+            list($x, $err) = bektos_call($params, $jar, 'POST', '/sites/' . $s['id'] . '/' . $action, new stdClass());
+            return $err ? $err : 'success';
+        }
+    }
+    return 'Site not found on the panel: ' . $domain;
+}
+
 function bektos_SuspendAccount(array $params)
 {
-    return 'bektOS does not support suspending a site yet';
+    return bektos_SuspendResume($params, 'suspend');
 }
 
 function bektos_UnsuspendAccount(array $params)
 {
-    return 'bektOS does not support suspending a site yet';
+    return bektos_SuspendResume($params, 'resume');
 }

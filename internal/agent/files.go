@@ -12,7 +12,8 @@ import (
 	"github.com/bektos/bektos/internal/sites"
 )
 
-// Files performs one file-manager operation inside a WordPress site's web root.
+// Files performs one file-manager operation inside a site's web root (WordPress, static) or, for Node/Next apps,
+// inside the current release (the folder `current` points at; the panel-managed .env lives outside it).
 //
 // Safety model: every command runs as the site's own unprivileged user (runuser), so the OS
 // confines it exactly as it confines the site's PHP code; paths are cleaned, resolved with
@@ -26,17 +27,34 @@ func (l *Linux) Files(domain string, op sites.FileOp) (res sites.FileResult, err
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
-	if k, e := l.siteKind(ctx, home); e != nil || (k != "wordpress" && k != "static") {
-		return res, fmt.Errorf("dosya yöneticisi yalnızca WordPress ve statik siteler için")
+	k, e := l.siteKind(ctx, home)
+	if e != nil || (k != "wordpress" && k != "static" && k != "app") {
+		return res, fmt.Errorf("dosya yöneticisi bu site türünde kullanılamaz")
 	}
 	u := func(stdin, name string, args ...string) (string, error) {
 		return l.H.Run(ctx, stdin, "runuser", append([]string{"-u", id, "--", name}, args...)...)
 	}
-	rootReal, err := u("", "realpath", "-e", "--", home+"/public")
+	// ul streams the output of a command run as the site user line by line (listings that may be longer than what
+	// Host.Run keeps); see runLines.
+	ul := func(name string, args []string, fn func(string) error) error {
+		return runLines(ctx, l.H, "runuser", append([]string{"-u", id, "--", name}, args...), fn)
+	}
+	base := home + "/public"
+	if k == "app" {
+		base = home + "/current"
+	}
+	rootReal, err := u("", "realpath", "-e", "--", base)
 	if err != nil || rootReal == "" {
+		if k == "app" {
+			return res, fmt.Errorf("uygulamanın yayınlanmış bir sürümü yok; önce dağıtım yapın")
+		}
 		return res, fmt.Errorf("site dizini bulunamadı")
 	}
 	protected := rootReal + "/wp-config.php"
+	if k == "app" {
+		protected = "\x00" // no panel-managed secret lives inside a release
+	}
+	trashDir := home + "/.trash" // outside the web root: never served, not part of backups
 
 	// abs turns a user path into an absolute path inside the root. follow=true resolves the
 	// final component too (reading through a symlink); otherwise only the parent is resolved
@@ -204,6 +222,18 @@ func (l *Linux) Files(domain string, op sites.FileOp) (res sites.FileResult, err
 		}
 		_, e = u("", "rm", "-rf", "--", f)
 		return res, e
+
+	case "chmod":
+		return l.filesChmod(op, abs, u, rootReal, protected)
+
+	case "zip":
+		return l.filesZip(op, abs, u, rootReal, protected)
+
+	case "unzip":
+		return l.filesUnzip(op, abs, u, ul, rootReal, protected)
+
+	case "trash", "trash_list", "trash_restore", "trash_purge", "trash_empty":
+		return l.filesTrash(op, abs, u, rootReal, trashDir)
 	}
 	return res, fmt.Errorf("bilinmeyen dosya işlemi")
 }

@@ -86,13 +86,20 @@ func (l *Linux) Protect(domain string, op sites.ProtectOp) (res sites.ProtectRes
 	if _, e := sites.ValidateDomain(domain); e != nil {
 		return res, e
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
+	if op.Op != "list" {
+		if err = l.guardSuspended(ctx, domain); err != nil {
+			return res, err
+		}
+	}
 	path := caddyDir + "/" + domain + ".caddy"
 	conf, e := l.H.Run(ctx, "", "cat", "--", path)
 	if e != nil {
 		return res, fmt.Errorf("sitenin Caddy yapılandırması okunamadı")
+	}
+	if !strings.HasSuffix(conf, "\n") {
+		conf += "\n" // Run çıktıyı kırpar; geri almada dosyanın sonundaki satır sonu kaybolmasın
 	}
 	rules := parseProtect(conf)
 	show := func() {

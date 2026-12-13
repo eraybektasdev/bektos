@@ -27,8 +27,7 @@ func (l *Linux) extDomains(op sites.ExtOp) (sites.ExtResult, error) {
 	if err != nil {
 		return sites.ExtResult{}, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(primary)()
 	run := func(a ...string) error { _, e := l.H.Run(ctx, "", a[0], a[1:]...); return e }
 	list := func() []redirAlias {
 		out := []redirAlias{}

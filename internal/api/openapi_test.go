@@ -24,7 +24,7 @@ func TestOpenAPIListsEveryRoute(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &doc); err != nil || doc.OpenAPI == "" {
 		t.Fatalf("%v", err)
 	}
-	for _, want := range []string{"/api/v1/sites", "/api/v1/sites/{id}/backups", "/api/v1/firewall", "/api/v1/mail/boxes", "/api/v1/users/{uid}", "/api/v1/openapi.json"} {
+	for _, want := range []string{"/api/v1/sites", "/api/v1/sites/{id}/backups", "/api/v1/firewall", "/api/v1/mail/boxes", "/api/v1/users/{uid}", "/api/v1/openapi.json", "/api/v1/sites/{id}/db/extra", "/api/v1/sites/{id}/db/extra/{name}", "/api/v1/sites/{id}/ssl/retry", "/api/v1/notifications", "/api/v1/notifications/read", "/api/v1/notify/email", "/api/v1/notify/prefs"} {
 		if doc.Paths[want] == nil {
 			t.Errorf("%s şemada yok", want)
 		}

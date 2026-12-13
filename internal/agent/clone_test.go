@@ -27,7 +27,7 @@ func (c *cloneHost) Run(ctx context.Context, stdin, name string, args ...string)
 			return "uid=1", nil
 		}
 		return "", errNo
-	case name == "cat":
+	case name == "cat" || (name == "runuser" && len(args) == 6 && args[2] == "--" && args[3] == "cat"):
 		c.rec(cmd)
 		return "<?php\n$table_prefix = 'xy_';\n", nil
 	case name == "test" && len(args) == 2 && args[0] == "-f" && strings.HasPrefix(args[1], backupRoot): // backup archive exists
@@ -50,7 +50,7 @@ func TestCloneLiveOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	order := []string{"mysqldump", "useradd", "CREATE DATABASE", "cp -a /srv/sites/src.com/public/.", "mysql " + ident("dst.com"), "search-replace https://src.com https://dst.com"}
+	order := []string{"mysqldump", "useradd", "CREATE DATABASE", "clone-copy", "--defaults-extra-file", "search-replace https://src.com https://dst.com"}
 	last := -1
 	for _, o := range order {
 		i := -1
@@ -89,7 +89,7 @@ func TestCloneWpConfigIsNewAndKeepsPrefix(t *testing.T) {
 	if !strings.Contains(cfg, "$table_prefix = 'xy_';") {
 		t.Fatalf("table prefix lost:\n%s", cfg)
 	}
-	if h.modes["/srv/sites/dst.com/public/wp-config.php"] != 0o640 || !h.has("setfacl -x u:caddy /srv/sites/dst.com/public/wp-config.php") {
+	if h.modes["/srv/sites/dst.com/public/wp-config.php"] != 0o640 || !h.has("runuser -u "+ident("dst.com")+" -- setfacl -P -x u:caddy /srv/sites/dst.com/public/wp-config.php") {
 		t.Fatal("wp-config must be 0640 without web server access")
 	}
 }
@@ -126,13 +126,13 @@ func TestCloneFromBackup(t *testing.T) {
 	if h.has("mysqldump") {
 		t.Fatal("cloning from a backup must not dump the live database")
 	}
-	if !h.has("tar --acls -xzf "+backupRoot+"/src.com/20200101000000.tar.gz") || !h.has("cp -a "+backupRoot+"/.clone-") {
+	if !h.has("tar --acls --no-same-owner -xzf "+backupRoot+"/src.com/20200101000000.tar.gz") || !h.has("cp -a "+backupRoot+"/.clone-") {
 		t.Fatalf("must copy from the unpacked archive: %v", h.cmds)
 	}
 }
 
 func TestCloneRollsBack(t *testing.T) {
-	for _, fail := range []string{"search-replace", "cp -a", "mysql " + ident("dst.com")} {
+	for _, fail := range []string{"search-replace", "clone-copy", "--defaults-extra-file"} {
 		h := newClone()
 		h.failOn = fail
 		if _, err := (&Linux{H: h}).Clone("src.com", "dst.com", "", true); err == nil {
@@ -182,5 +182,26 @@ func TestCloneValidation(t *testing.T) {
 	app := &cloneHost{bkHost: &bkHost{fakeHost: newFake(), app: true}, exists: map[string]bool{}}
 	if _, err := (&Linux{H: app}).Clone("src.com", "dst.com", "", false); err == nil {
 		t.Error("app source accepted")
+	}
+}
+
+// The live source tree belongs to the source site user (public/ itself may be a link to another site): it is read as
+// that user and written as the new site's user, and its wp-config.php is read as that user too. Root never copies it.
+func TestCloneLiveSourceIsNeverReadAsRoot(t *testing.T) {
+	h := newClone()
+	if _, err := (&Linux{H: h}).Clone("src.com", "dst.com", "", false); err != nil {
+		t.Fatal(err)
+	}
+	sid, did := ident("src.com"), ident("dst.com")
+	for _, c := range h.cmds {
+		if strings.HasPrefix(c, "cp -a /srv/sites/src.com") || strings.HasPrefix(c, "cat -- /srv/sites/src.com") {
+			t.Fatalf("root touches the live source tree: %s", c)
+		}
+	}
+	if !h.has("runuser -u " + sid + " -- cat -- /srv/sites/src.com/public/wp-config.php") {
+		t.Fatalf("source config not read as the source user: %v", h.cmds)
+	}
+	if !h.has(`runuser -u "$1" -- tar -C "$2" -cf - . | runuser -u "$3" -- tar -C "$4" -xpf - clone-copy ` + sid + " /srv/sites/src.com/public " + did + " /srv/sites/dst.com/public") {
+		t.Fatalf("copy must be read as the source user and written as the new user: %v", h.cmds)
 	}
 }

@@ -31,14 +31,41 @@ func (l *Linux) WPUpdate(domain, target, slug string) (res sites.Result, err err
 	default:
 		return res, fmt.Errorf("geçersiz hedef")
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	ctx := context.Background()
+	defer l.lockSiteWP(domain)() // the site's own lock only: wp-cli runs tenant code (sitelock.go)
+	plan := wpPlan{slug: slug}
+	switch target {
+	case "core":
+		plan.core = "all"
+	case "plugin":
+		plan.plugins = true
+	case "theme":
+		plan.themes = true
+	case "all":
+		plan.core, plan.plugins, plan.themes = "all", true, true
+	}
+	return l.wpUpdateLocked(context.Background(), domain, plan)
+}
+
+// wpPlan says what one guarded update run covers. core: "" (leave alone) | "minor" (security/maintenance releases of
+// the installed branch only) | "all" (any newer release). slug limits plugins or themes to one item.
+type wpPlan struct {
+	core    string
+	plugins bool
+	themes  bool
+	slug    string
+}
+
+// wpUpdateLocked is the guarded update: full backup first, update, load the site with every plugin and theme, and
+// restore the backup when anything failed. The caller holds the site lock (lockSiteWP) and has validated domain and plan.
+func (l *Linux) wpUpdateLocked(ctx context.Context, domain string, plan wpPlan) (res sites.Result, err error) {
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	public := home + "/public"
 	if k, e := l.siteKind(ctx, home); e != nil || k != "wordpress" {
 		return res, fmt.Errorf("bu bir WordPress sitesi değil")
+	}
+	if err = l.guardSuspended(ctx, domain); err != nil {
+		return res, err
 	}
 	add := func(m string) { res.Steps = append(res.Steps, m) }
 	wp := func(skip bool, args ...string) (string, error) {
@@ -48,6 +75,11 @@ func (l *Linux) WPUpdate(domain, target, slug string) (res sites.Result, err err
 		}
 		return l.H.Run(ctx, "", "runuser", append(a, args...)...)
 	}
+
+	// maintenance mode from before the backup until the end (also after an automatic restore): writes that arrive in
+	// between would be erased by the restore
+	release, _ := l.holdMaintenance(ctx, domain, add)
+	defer release()
 
 	pre, err := l.backupLocked(ctx, domain, false)
 	if err != nil {
@@ -66,20 +98,24 @@ func (l *Linux) WPUpdate(domain, target, slug string) (res sites.Result, err err
 			add(msg + ": " + lastLine(out))
 		}
 	}
-	if target == "core" || target == "all" {
-		run("WordPress çekirdeği güncellendi", "core", "update")
+	if plan.core != "" {
+		if plan.core == "minor" {
+			run("WordPress çekirdeği güncellendi (yalnız küçük sürüm)", "core", "update", "--minor")
+		} else {
+			run("WordPress çekirdeği güncellendi", "core", "update")
+		}
 		run("veritabanı şeması güncellendi", "core", "update-db")
 	}
-	if target == "plugin" || target == "all" {
-		if slug != "" {
-			run("eklenti güncellendi ("+slug+")", "plugin", "update", slug)
+	if plan.plugins {
+		if plan.slug != "" {
+			run("eklenti güncellendi ("+plan.slug+")", "plugin", "update", plan.slug)
 		} else {
 			run("eklentiler güncellendi", "plugin", "update", "--all")
 		}
 	}
-	if target == "theme" || target == "all" {
-		if slug != "" {
-			run("tema güncellendi ("+slug+")", "theme", "update", slug)
+	if plan.themes {
+		if plan.slug != "" {
+			run("tema güncellendi ("+plan.slug+")", "theme", "update", plan.slug)
 		} else {
 			run("temalar güncellendi", "theme", "update", "--all")
 		}

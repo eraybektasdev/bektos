@@ -4,6 +4,7 @@ package sites
 
 import (
 	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -154,7 +155,7 @@ type WPInfo struct {
 	UploadsPHP     []string `json:"uploads_php,omitempty"`     // PHP files inside wp-content/uploads
 }
 
-var backupNameRe = regexp.MustCompile(`^[0-9]{14}\.tar\.gz$`)
+var backupNameRe = regexp.MustCompile(`^[0-9]{14}(-files|-db)?\.tar\.gz$`)
 
 // ValidBackupName reports whether n has the shape of an archive the agent creates.
 func ValidBackupName(n string) bool { return backupNameRe.MatchString(n) }
@@ -166,6 +167,7 @@ type BackupInfo struct {
 	CreatedAt time.Time `json:"created_at"`
 	Local     bool      `json:"local"`  // archive is on this server's disk
 	Remote    bool      `json:"remote"` // a copy exists in the configured remote storage
+	Scope     string    `json:"scope"`  // all | files | db (derived from the archive name)
 }
 
 // Provisioner creates and removes the on-server resources of a site.
@@ -179,26 +181,38 @@ type Provisioner interface {
 	Backups(domain string) ([]BackupInfo, error) // newest first
 	Restore(domain, name string) (Result, error)
 	DeleteBackup(domain, name string) error
-	Security(domain string, op SecurityOp) (SecurityResult, error) // request filter (WAF-lite), malware scan, quarantine
-	SFTP(domain string, op SFTPOp) (SFTPResult, error)             // per-site SFTP-only login (key and/or password)
-	Import(domain string, op ImportOp) (Result, error)             // WordPress: bring in a cPanel / generic site archive
-	Cache(domain string, op CacheOp) (CacheResult, error)          // WordPress: Redis object cache
-	Ext(op ExtOp) (ExtResult, error)                               // small features: limits, traffic, services
-	Protect(domain string, op ProtectOp) (ProtectResult, error)    // password-protected paths (Caddy basic_auth)
-	SSL() ([]CertInfo, error)                                      // certificates Caddy holds, read-only
-	SysUpdates(op UpdOp) (UpdResult, error)                        // OS security updates (apt)
-	Apps(op AppOp) (AppResult, error)                              // Docker app store: single-container apps behind Caddy
-	Mail(op MailOp) (MailResult, error)                            // Postfix, Dovecot, DKIM: domains, mailboxes, aliases
-	Firewall(op FirewallOp) (FirewallResult, error)                // nftables rules, blocked IPs, fail2ban
-	Usage() ([]SiteUsage, error)                                   // read-only: disk and process use per site
-	PHP(domain string, op PHPOp) (PHPResult, error)                // WordPress: PHP version and limits
-	Cron(domain string, op CronOp) (CronResult, error)             // scheduled commands run as the site user
-	Remote(op RemoteOp) (RemoteResult, error)                      // off-server (S3-compatible) backup copies
-	Push(src, dst, what string) (Result, error)                    // staging → live: code | db | all; backs up the target first, rolls back on failure
-	Clone(src, dst, backup string, staging bool) (Result, error)   // WordPress copy to a new domain (from live or a backup)
-	DB(domain, op string) (DBResult, error)                        // WordPress database overview and fixed maintenance actions
-	Files(domain string, op FileOp) (FileResult, error)            // file manager (WordPress web root)
-	WPUpdate(domain, target, slug string) (Result, error)          // core|plugin|theme|all; backs up first, rolls back on failure
+	BackupAdmin(domain string, op BackupOp) (BackupResult, error)   // scoped backup, browse an archive, single file/folder restore, retention
+	BackupOpen(domain, name string) (io.ReadCloser, int64, error)   // streams an archive for download (caller closes)
+	Security(domain string, op SecurityOp) (SecurityResult, error)  // request filter (WAF-lite), malware scan, quarantine
+	SFTP(domain string, op SFTPOp) (SFTPResult, error)              // per-site SFTP-only login (key and/or password)
+	Import(domain string, op ImportOp) (Result, error)              // WordPress: bring in a cPanel / generic site archive
+	Cache(domain string, op CacheOp) (CacheResult, error)           // WordPress: Redis object cache
+	Ext(op ExtOp) (ExtResult, error)                                // small features: limits, traffic, services
+	Protect(domain string, op ProtectOp) (ProtectResult, error)     // password-protected paths (Caddy basic_auth)
+	Redirects(domain string, op RedirectOp) (RedirectResult, error) // path redirects (301/302), custom error pages, maintenance mode (Caddy)
+	IPBlock(domain string, op IPBlockOp) (IPBlockResult, error)     // IP deny/allow lists and hotlink protection (Caddy matchers)
+	Hosts(domain string, op HostOp) (HostResult, error)             // subdomains, parked domains and addon domains of a site (own Caddy files)
+	SSL() ([]CertInfo, error)                                       // certificates Caddy holds, read-only
+	SysUpdates(op UpdOp) (UpdResult, error)                         // OS security updates (apt)
+	Apps(op AppOp) (AppResult, error)                               // Docker app store: single-container apps behind Caddy
+	Mail(op MailOp) (MailResult, error)                             // Postfix, Dovecot, DKIM: domains, mailboxes, aliases
+	Firewall(op FirewallOp) (FirewallResult, error)                 // nftables rules, blocked IPs, fail2ban
+	Usage() ([]SiteUsage, error)                                    // read-only: disk and process use per site
+	PHP(domain string, op PHPOp) (PHPResult, error)                 // WordPress: PHP version and limits
+	PHPInstall(op PHPInstallOp) (PHPInstallResult, error)           // server-wide: list, install and remove PHP versions (apt, fixed allow-list, background job)
+	Cron(domain string, op CronOp) (CronResult, error)              // scheduled commands run as the site user
+	Remote(op RemoteOp) (RemoteResult, error)                       // off-server (S3-compatible) backup copies
+	Push(src, dst, what string) (Result, error)                     // staging → live: code | db | all; backs up the target first, rolls back on failure
+	Clone(src, dst, backup string, staging bool) (Result, error)    // WordPress copy to a new domain (from live or a backup)
+	ExtraDB(domain string, op ExtraDBOp) (ExtraDBResult, error)     // additional MariaDB databases + users (WordPress sites)
+	DB(domain, op string) (DBResult, error)                         // WordPress database overview and fixed maintenance actions
+	DBTools(domain string, op DBToolOp) (DBToolResult, error)       // table maintenance, SQL import, privilege matrix, remote-access allowlist (WordPress sites)
+	DBDumpOpen(domain, db string) (io.ReadCloser, int64, error)     // streams a gzip SQL dump of one database (caller closes; closing removes the temporary file)
+	DBRemote(op DBRemoteOp) (DBRemoteStatus, error)                 // server-wide switch: does MariaDB listen beyond loopback (default off)
+	Files(domain string, op FileOp) (FileResult, error)             // file manager (WordPress web root)
+	WPUpdate(domain, target, slug string) (Result, error)           // core|plugin|theme|all; backs up first, rolls back on failure
+	WPKit(domain string, op WPKitOp) (WPKitResult, error)           // WordPress Toolkit: wordpress.org search/install, WordPress users, serialize-safe search-replace, policy updates
+	Move(domain string, op MoveOp) (MoveResult, error)              // primary-domain rename, import of a site archive that came from another server
 }
 
 // DryRun only describes what would be done.
@@ -239,6 +253,23 @@ func (DryRun) Restore(string, string) (Result, error) {
 	return Result{}, fmt.Errorf("dry-run modunda geri yükleme yapılamaz (-agent-socket verin)")
 }
 func (DryRun) DeleteBackup(string, string) error { return nil }
+
+// BackupAdmin: in dry-run only retention can be "set" (nothing on disk to protect); everything else needs the agent.
+func (DryRun) BackupAdmin(_ string, op BackupOp) (BackupResult, error) {
+	switch op.Op {
+	case "set_keep", "get_keep":
+		if op.Keep == 0 {
+			op.Keep = DefaultBackupKeep
+		}
+		return BackupResult{Keep: op.Keep}, nil
+	case "entries":
+		return BackupResult{}, nil
+	}
+	return BackupResult{}, fmt.Errorf("dry-run modunda bu yedek işlemi yapılamaz (-agent-socket verin)")
+}
+func (DryRun) BackupOpen(string, string) (io.ReadCloser, int64, error) {
+	return nil, 0, fmt.Errorf("dry-run modunda yedek indirilemez (-agent-socket verin)")
+}
 func (DryRun) WPUpdate(string, string, string) (Result, error) {
 	return Result{}, fmt.Errorf("dry-run modunda güncelleme yapılamaz (-agent-socket verin)")
 }

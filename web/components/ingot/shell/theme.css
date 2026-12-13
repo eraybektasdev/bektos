@@ -14,7 +14,7 @@
   --ig-ink: #111111;
   --ig-body: #2b2b2b;
   --ig-muted: #6b6b6b;
-  --ig-faint: #a3a3a3;
+  --ig-faint: #85858d;
   --ig-surface: #ffffff;
   --ig-main: #ffffff;
   --ig-line: #ebebeb;
@@ -26,12 +26,12 @@
   --ig-switch-off: #d9d9de;
   --ig-badge-bg: #fde7e1;
   --ig-badge-ink: #c2401f;
-  --ig-label: #a6a6a6;
+  --ig-label: #75757d;
   --ig-canvas: #f5f5f5;
   --ig-sidebar: #f5f5f5;
   --ig-accent: #fd4b23;
-  --ig-nav-ink: #8f8f8f;
-  --ig-nav-icon: #a6a6a6;
+  --ig-nav-ink: #66666e;
+  --ig-nav-icon: #8b8b93;
   --ig-nav-weight: 500;
   --ig-nav-active-bg: #ececed;
   --ig-nav-active-ink: #000000;

@@ -8,5 +8,7 @@ Sunucu sayfası → Adminer: bir alt alan adı verin (A kaydı sunucuya yönlenm
 - CreateAccount: site + müşteri girişi (+ paket) oluşturur.
 - TerminateAccount: siteyi ve müşteri girişini siler.
 - TestConnection: giriş ve yönetici rolünü doğrular.
-- Suspend/Unsuspend: bektOS'ta site askıya alma yok; modül bunu açıkça bildirir.
+- Suspend/Unsuspend: siteyi askıya alır / geri açar (`POST /sites/{id}/suspend|resume`, bkz. `askiya-alma.md`).
 Gerçek bir WHMCS kurulumunda denenmedi; modül PHP ile bektOS test sunucusuna karşı çağrılarak (oluştur → sil) doğrulandı.
+
+Veritabanları ekranı (Web → Veritabanları) yöneticiye Adminer durumunu gösterir: açıksa adres bağlantısı, kapalıysa Sunucu sayfasına yönlendiren bağlantı. Adres/parola burada yeniden üretilmez; müşteri ve izleyici bu bölümü görmez.

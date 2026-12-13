@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -63,7 +64,9 @@ func withoutImport(conf, imp string) string {
 }
 
 // maybeWAF adds the filter import to a freshly generated vhost when the filter is switched on.
+// Ayrıca www adı DNS'te kesin yoksa www yönlendirme bloğunu çıkarır (www.go); tüm yeni vhost yolları buradan geçer.
 func (l *Linux) maybeWAF(ctx context.Context, conf, domain string) string {
+	conf = l.maybeWWW(ctx, conf, domain)
 	if l.wafEnabled(ctx) {
 		return withImport(conf, domain, wafImport)
 	}
@@ -153,9 +156,42 @@ func (l *Linux) setWAF(ctx context.Context, enable bool, add func(string)) error
 }
 
 // Security runs the request filter switch, the malware scan and the quarantine.
+//
+// The scan only reads (grep, find, clamscan, wp-cli checksums) and can take hours on a large site, so it does NOT hold
+// the agent-wide l.mu: it has its own lock instead and a second scan is refused while one runs. The other operations
+// change vhosts or site files and keep l.mu.
+//
+// Over the agent socket a scan is a background job (scan_start / scan_status, scanjob.go): the panel's connection
+// lasts at most 15 minutes while a scan may run for up to scanJobLimit, and a dropped connection must not lose the
+// result. Op "scan" is the same scan run in the caller's goroutine; the job runner uses it, and the socket refuses it.
 func (l *Linux) Security(domain string, op sites.SecurityOp) (res sites.SecurityResult, err error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	switch op.Op {
+	case "scan_start":
+		return l.scanStart(domain)
+	case "scan_status":
+		return l.scanStatus(domain)
+	case "scan":
+		if !l.scanMu.TryLock() {
+			return res, errScanBusy
+		}
+		defer l.scanMu.Unlock()
+		ctx, cancel := context.WithTimeout(context.Background(), scanJobLimit)
+		defer cancel()
+		return l.scanRun(ctx, domain, func(string) {})
+	}
+	switch op.Op {
+	case "waf_status", "waf": // every vhost and the Caddy reload: shared resources
+		l.mu.Lock()
+		defer l.mu.Unlock()
+	case "quarantine", "core_repair": // one site's files; core_repair runs wp-cli (tenant code) for minutes: the site lock only
+		d, e := sites.ValidateDomain(domain)
+		if e != nil {
+			return res, e
+		}
+		defer l.lockSiteWP(d)()
+	default:
+		return res, fmt.Errorf("bilinmeyen işlem")
+	}
 	ctx := context.Background()
 	add := func(m string) { res.Steps = append(res.Steps, m) }
 	res.Findings, res.CoreModified, res.Clam = []sites.MalwareFinding{}, []string{}, "skipped"
@@ -170,45 +206,67 @@ func (l *Linux) Security(domain string, op sites.SecurityOp) (res sites.Security
 		return res, nil
 	case "waf":
 		return res, l.setWAF(ctx, op.Enabled, add)
-	case "scan", "quarantine", "core_repair":
-	default:
-		return res, fmt.Errorf("bilinmeyen işlem")
 	}
-	domain, err = sites.ValidateDomain(domain)
+	root, kind, err := l.scanTarget(ctx, domain)
 	if err != nil {
 		return res, err
 	}
-	home := sitesRoot + "/" + domain
-	kind, err := l.siteKind(ctx, home)
-	if err != nil {
-		return res, fmt.Errorf("bu site için tarama yok")
-	}
-	root := home
-	if kind == "wordpress" || kind == "static" {
-		root = home + "/public"
-	} else {
-		root = home + "/current"
-	}
+	domain, _ = sites.ValidateDomain(domain)
 	if op.Op == "quarantine" {
 		return res, l.quarantine(ctx, domain, root, op.Path, add)
 	}
-	if op.Op == "core_repair" {
-		if kind != "wordpress" {
-			return res, fmt.Errorf("çekirdek onarımı yalnızca WordPress siteleri için")
-		}
-		return res, l.repairWPCore(ctx, domain, root, &res, add)
+	if kind != "wordpress" {
+		return res, fmt.Errorf("çekirdek onarımı yalnızca WordPress siteleri için")
 	}
-	l.scanFiles(ctx, root, &res)
+	return res, l.repairWPCore(ctx, domain, root, &res, add)
+}
+
+var errScanBusy = fmt.Errorf("başka bir güvenlik taraması sürüyor; bitince yeniden deneyin")
+
+// scanTarget validates the domain and returns the web root to look at and the site kind.
+func (l *Linux) scanTarget(ctx context.Context, domain string) (root, kind string, err error) {
+	domain, err = sites.ValidateDomain(domain)
+	if err != nil {
+		return "", "", err
+	}
+	home := sitesRoot + "/" + domain
+	kind, err = l.siteKind(ctx, home)
+	if err != nil {
+		return "", "", fmt.Errorf("bu site için tarama yok")
+	}
+	if kind == "wordpress" || kind == "static" {
+		return home + "/public", kind, nil
+	}
+	return home + "/current", kind, nil
+}
+
+// scanRun is the whole read-only scan of one site. The caller holds scanMu and sets the time ceiling in ctx: when it
+// runs out, the commands still pending fail at once and the result is marked incomplete (never "clean"). step reports
+// the stage for the job status.
+func (l *Linux) scanRun(ctx context.Context, domain string, step func(string)) (res sites.SecurityResult, err error) {
+	res.Findings, res.CoreModified, res.Clam = []sites.MalwareFinding{}, []string{}, "skipped"
+	root, kind, err := l.scanTarget(ctx, domain)
+	if err != nil {
+		return res, err
+	}
+	domain, _ = sites.ValidateDomain(domain)
+	l.scanFiles(ctx, root, &res, step)
 	if kind == "wordpress" {
+		step("WordPress çekirdek sağlama toplamları")
 		l.scanWPCore(ctx, ident(domain), root, &res)
 	}
+	step("ClamAV")
 	l.scanClam(ctx, root, &res)
+	if ctx.Err() != nil { // the job ceiling ended the scan: whatever was not reached stays unknown
+		res.Incomplete = true
+	}
+	res.WAF = l.wafEnabled(context.WithoutCancel(ctx))
 	return res, nil
 }
 
 var grepLineRe = regexp.MustCompile(`^(.+?):([0-9]+):(.*)$`)
 
-func (l *Linux) scanFiles(ctx context.Context, root string, res *sites.SecurityResult) {
+func (l *Linux) scanFiles(ctx context.Context, root string, res *sites.SecurityResult, step func(string)) {
 	seen := map[string]bool{}
 	add := func(f sites.MalwareFinding) {
 		k := f.File + "|" + f.Rule
@@ -222,9 +280,14 @@ func (l *Linux) scanFiles(ctx context.Context, root string, res *sites.SecurityR
 		}
 		res.Findings = append(res.Findings, f)
 	}
-	for _, r := range malwareRules {
-		out, _ := l.H.Run(ctx, "", "grep", "-rInE", "-m", "3", "--include=*.php", "--include=*.phtml", "--include=*.php5", "--include=*.php7", "--include=*.inc",
+	gctx := longCtx(ctx) // büyük sitede tek grep 10 dakikayı aşabilir (komut başına 3 sa); işin tamamı scanJobLimit ile sınırlı, kesilirse sonuç "temiz" sayılmaz
+	for i, r := range malwareRules {
+		step(fmt.Sprintf("imza taraması %d/%d", i+1, len(malwareRules)))
+		out, gerr := l.H.Run(gctx, "", "grep", "-rInE", "-m", "3", "--include=*.php", "--include=*.phtml", "--include=*.php5", "--include=*.php7", "--include=*.inc",
 			"--exclude-dir=node_modules", "-e", r.pattern, "--", root)
+		if gerr != nil && exitCode(gerr) != 1 { // grep: 0 eşleşme, 1 eşleşme yok; 2/öldürüldü = tarama eksik
+			res.Incomplete = true
+		}
 		for _, line := range strings.Split(out, "\n") {
 			m := grepLineRe.FindStringSubmatch(line)
 			if m == nil || !strings.HasPrefix(m[1], root+"/") {
@@ -238,6 +301,7 @@ func (l *Linux) scanFiles(ctx context.Context, root string, res *sites.SecurityR
 			add(sites.MalwareFinding{File: strings.TrimPrefix(m[1], root+"/"), Line: n, Rule: r.name, Severity: r.sev, Snippet: snip})
 		}
 	}
+	step("yüklemelerde çalıştırılabilir dosya")
 	// executable code in upload folders is almost never legitimate
 	if out, e := l.H.Run(ctx, "", "find", root+"/wp-content/uploads", "-type", "f", "-iregex", `.*\.\(php[0-9]?\|phtml\|phar\)`); e == nil {
 		for _, f := range strings.Split(out, "\n") {
@@ -331,15 +395,29 @@ func (l *Linux) scanClam(ctx context.Context, root string, res *sites.SecurityRe
 	if _, e := l.H.Run(ctx, "", "test", "-x", "/usr/bin/clamscan"); e != nil {
 		return
 	}
-	out, _ := l.H.Run(ctx, "", "clamscan", "-r", "-i", "--no-summary", "--max-filesize=20M", root)
-	res.Clam = "clean"
+	out, err := l.H.Run(longCtx(ctx), "", "clamscan", "-r", "-i", "--no-summary", "--max-filesize=20M", root)
+	found := false
 	for _, line := range strings.Split(out, "\n") {
 		if i := strings.LastIndex(line, ": "); i > 0 && strings.HasSuffix(line, " FOUND") && strings.HasPrefix(line, root+"/") {
-			res.Clam = "found"
+			found = true
 			if len(res.Findings) < sites.MaxFindings {
 				res.Findings = append(res.Findings, sites.MalwareFinding{File: strings.TrimPrefix(line[:i], root+"/"), Rule: "clamav: " + strings.TrimSuffix(line[i+2:], " FOUND"), Severity: "critical"})
 			}
 		}
+	}
+	// clamscan çıkış kodu: 0 temiz, 1 virüs bulundu, 2 hata (imza veritabanı yok, G/Ç hatası...). Zaman aşımında
+	// süreç öldürülür ve çıktı yarımdır: bunların hiçbiri "temiz" sayılamaz.
+	failed := err != nil && exitCode(err) != 1
+	switch {
+	case found || (err != nil && exitCode(err) == 1):
+		res.Clam = "found"
+	case failed:
+		res.Clam = "error"
+	default:
+		res.Clam = "clean"
+	}
+	if failed {
+		res.Incomplete = true
 	}
 }
 
@@ -364,13 +442,25 @@ func (l *Linux) quarantine(ctx context.Context, domain, root, rel string, add fu
 	if _, e := l.H.Run(ctx, "", "install", "-d", "-m", "0700", "-o", "root", "-g", "root", quarRoot, quarRoot+"/"+domain, dir); e != nil {
 		return e
 	}
-	name := time.Now().UTC().Format("20060102150405") + "-" + strings.ReplaceAll(rel, "/", "__") + ".quar"
-	if _, e := l.H.Run(ctx, "", "mv", "--", abs, dir+"/"+name); e != nil {
-		return fmt.Errorf("taşınamadı: %s", shortErr(e))
+	suffix, e := randHex(3)
+	if e != nil {
+		return e
 	}
-	_, _ = l.H.Run(ctx, "", "chown", "root:root", dir+"/"+name) // mv keeps the site user's owner and ACLs
-	_, _ = l.H.Run(ctx, "", "setfacl", "-b", dir+"/"+name)
-	_, _ = l.H.Run(ctx, "", "chmod", "0600", dir+"/"+name)
+	name := time.Now().UTC().Format("20060102150405") + "-" + suffix + "-" + strings.ReplaceAll(rel, "/", "__") + ".quar"
+	if m, ok := l.H.(ownedFS); ok {
+		// The checks above are separate path lookups; the site user can swap a folder for a link between them and the
+		// move. The real host therefore re-opens the file through a no-link descriptor chain and copies it itself.
+		if e := m.MoveOut(filepath.Dir(root), abs, dir+"/"+name); e != nil {
+			return fmt.Errorf("taşınamadı: %s", shortErr(e))
+		}
+	} else {
+		if _, e := l.H.Run(ctx, "", "mv", "-n", "--", abs, dir+"/"+name); e != nil {
+			return fmt.Errorf("taşınamadı: %s", shortErr(e))
+		}
+		_, _ = l.H.Run(ctx, "", "chown", "-h", "root:root", dir+"/"+name) // mv keeps the site user's owner and ACLs
+		_, _ = l.H.Run(ctx, "", "setfacl", "-b", dir+"/"+name)
+		_, _ = l.H.Run(ctx, "", "chmod", "0600", dir+"/"+name)
+	}
 	add("dosya karantinaya alındı: " + dir + "/" + name)
 	return nil
 }

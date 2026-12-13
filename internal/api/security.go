@@ -54,7 +54,11 @@ func (s *Server) twoFASetup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "2FA zaten açık; önce kapatın")
 		return
 	}
-	secret := totp.NewSecret()
+	secret, err := totp.NewSecret()
+	if err != nil {
+		writeErr(w, 500, "rastgele değer üretilemedi")
+		return
+	}
 	if err := s.st.SetTOTPPending(u.ID, secret); err != nil {
 		writeErr(w, 500, "hata")
 		return
@@ -70,10 +74,12 @@ type codeReq struct {
 func (s *Server) twoFAEnable(w http.ResponseWriter, r *http.Request) {
 	u := userOf(r)
 	ip := s.clientIP(r)
-	if s.rateLimited(ip) {
+	att, ok := s.reserve(ip, rateUserKey(u.Username)) // denetim + kayıt tek kilitte (kod/parola tahmini)
+	if !ok {
 		writeErr(w, 429, "çok fazla deneme")
 		return
 	}
+	defer att.ok()
 	var b codeReq
 	if err := decode(r, &b); err != nil {
 		writeErr(w, 400, "geçersiz istek")
@@ -86,7 +92,7 @@ func (s *Server) twoFAEnable(w http.ResponseWriter, r *http.Request) {
 	}
 	step, ok := totp.Verify(secret, b.Code, time.Now().Unix(), 0)
 	if !ok {
-		s.recordFail(ip)
+		att.fail()
 		writeErr(w, 400, "kod hatalı: uygulamadaki 6 haneli kodu girin")
 		return
 	}
@@ -95,17 +101,19 @@ func (s *Server) twoFAEnable(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, "hata")
 		return
 	}
-	s.st.Audit(u.Username, "2fa.enable", "")
+	s.auditAs(r, u.Username, "2fa.enable", "")
 	writeJSON(w, 200, map[string]any{"recovery_codes": plain})
 }
 
 func (s *Server) twoFADisable(w http.ResponseWriter, r *http.Request) {
 	u := userOf(r)
 	ip := s.clientIP(r)
-	if s.rateLimited(ip) {
+	att, ok := s.reserve(ip, rateUserKey(u.Username)) // denetim + kayıt tek kilitte (kod/parola tahmini)
+	if !ok {
 		writeErr(w, 429, "çok fazla deneme")
 		return
 	}
+	defer att.ok()
 	var b codeReq
 	if err := decode(r, &b); err != nil {
 		writeErr(w, 400, "geçersiz istek")
@@ -116,12 +124,12 @@ func (s *Server) twoFADisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.passwordOK(u, b.Password) || !s.checkSecondFactor(u, b.Code) {
-		s.recordFail(ip)
+		att.fail()
 		writeErr(w, 401, "parola veya kod hatalı")
 		return
 	}
 	_ = s.st.DisableTOTP(u.ID)
-	s.st.Audit(u.Username, "2fa.disable", "")
+	s.auditAs(r, u.Username, "2fa.disable", "")
 	writeJSON(w, 200, map[string]string{"status": "disabled"})
 }
 
@@ -135,21 +143,23 @@ type pwReq struct {
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	u := userOf(r)
 	ip := s.clientIP(r)
-	if s.rateLimited(ip) {
+	att, ok := s.reserve(ip, rateUserKey(u.Username)) // denetim + kayıt tek kilitte (kod/parola tahmini)
+	if !ok {
 		writeErr(w, 429, "çok fazla deneme")
 		return
 	}
+	defer att.ok()
 	var b pwReq
 	if err := decode(r, &b); err != nil {
 		writeErr(w, 400, "geçersiz istek")
 		return
 	}
-	if len(b.New) < 10 {
-		writeErr(w, 400, "yeni parola en az 10 karakter olmalı")
+	if msg := passwordProblem(b.New); msg != "" {
+		writeErr(w, 400, "yeni "+msg)
 		return
 	}
 	if !s.passwordOK(u, b.Current) || (u.TOTPEnabled && !s.checkSecondFactor(u, b.Code)) {
-		s.recordFail(ip)
+		att.fail()
 		writeErr(w, 401, "mevcut parola veya kod hatalı")
 		return
 	}
@@ -163,10 +173,10 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.DeleteUserSessions(u.ID)
-	if err := s.startSession(w, u); err != nil {
+	if err := s.startSession(w, r, u); err != nil {
 		writeErr(w, 500, "oturum açılamadı")
 		return
 	}
-	s.st.Audit(u.Username, "password.change", ip)
+	s.auditAs(r, u.Username, "password.change", ip)
 	writeJSON(w, 200, map[string]string{"status": "ok"})
 }

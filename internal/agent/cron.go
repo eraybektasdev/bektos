@@ -25,14 +25,18 @@ func (l *Linux) Cron(domain string, op sites.CronOp) (res sites.CronResult, err 
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	kind, err := l.siteKind(ctx, home)
 	if err != nil || kind == "static" {
 		return res, fmt.Errorf("bu site için zamanlı görev yok")
+	}
+	if op.Op != "list" && op.Op != "log" {
+		if err = l.guardSuspended(ctx, domain); err != nil {
+			return res, err
+		}
 	}
 	dir := home
 	if kind == "wordpress" {
@@ -68,7 +72,7 @@ func (l *Linux) Cron(domain string, op sites.CronOp) (res sites.CronResult, err 
 	switch op.Op {
 	case "list":
 	case "log":
-		if out, e := l.H.Run(ctx, "", "tail", "-c", "20000", "--", logPath); e == nil {
+		if out, e := l.H.Run(ctx, "", "runuser", "-u", id, "--", "tail", "-c", "20000", "--", logPath); e == nil {
 			res.Log = out
 		}
 	case "add":
@@ -142,7 +146,7 @@ func (l *Linux) Cron(domain string, op sites.CronOp) (res sites.CronResult, err 
 	default:
 		return res, fmt.Errorf("bilinmeyen işlem")
 	}
-	l.cronTrimLog(ctx, logPath)
+	l.cronTrimLog(ctx, id, logPath)
 	res.Jobs, res.WPCron = jobs, wpOn()
 	if res.Jobs == nil {
 		res.Jobs = []sites.CronJob{}
@@ -162,10 +166,12 @@ func (l *Linux) cronLoad(ctx context.Context, stateFile string) []sites.CronJob 
 	return jobs
 }
 
-func (l *Linux) cronTrimLog(ctx context.Context, logPath string) {
-	if out, e := l.H.Run(ctx, "", "stat", "-c", "%s", logPath); e == nil {
+// cronTrimLog runs as the site user: cron.log lives in a directory that user controls, so a root-owned stat/truncate
+// could be pointed at any file through a symlink. As the site user the worst a link can reach is what that user owns.
+func (l *Linux) cronTrimLog(ctx context.Context, id, logPath string) {
+	if out, e := l.H.Run(ctx, "", "runuser", "-u", id, "--", "stat", "-c", "%s", logPath); e == nil {
 		if n, _ := strconv.ParseInt(strings.TrimSpace(out), 10, 64); n > cronLogMax {
-			_, _ = l.H.Run(ctx, "", "truncate", "-s", "0", logPath)
+			_, _ = l.H.Run(ctx, "", "runuser", "-u", id, "--", "truncate", "-s", "0", "--", logPath)
 		}
 	}
 }

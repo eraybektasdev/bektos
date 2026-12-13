@@ -49,11 +49,15 @@ func (l *Linux) extLimits(op sites.ExtOp) (res sites.ExtResult, err error) {
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
+	if op.Op == "limits.set" {
+		if err = l.guardSuspended(ctx, domain); err != nil {
+			return res, err
+		}
+	}
 	kind, e := l.siteKind(ctx, home)
 	if e != nil || kind == "static" {
 		return res, fmt.Errorf("bu site için sınır ayarlanamaz")
@@ -100,6 +104,24 @@ func (l *Linux) extLimits(op sites.ExtOp) (res sites.ExtResult, err error) {
 				return res, fmt.Errorf("veritabanı sınırı ayarlanamadı: %s", shortErr(e))
 			}
 			steps = append(steps, fmt.Sprintf("veritabanı bağlantı sınırı %d", want.DBConnections))
+			// extra users must not be a way around the limit
+			if extra, e := l.listExtraDBs(ctx, id); e == nil {
+				for _, d := range extra {
+					q := fmt.Sprintf("ALTER USER '%s'@'localhost' WITH MAX_USER_CONNECTIONS %d;\n", d.User, want.DBConnections)
+					if _, e := l.H.Run(ctx, q, "mysql"); e != nil {
+						return res, fmt.Errorf("ek veritabanı kullanıcısının sınırı ayarlanamadı: %s", shortErr(e))
+					}
+				}
+			}
+			// so must not the accounts allowed from a remote address
+			if rem, e := l.remoteAccounts(ctx, id); e == nil {
+				for _, a := range rem {
+					q := fmt.Sprintf("ALTER USER '%s'@'%s' WITH MAX_USER_CONNECTIONS %d;\n", a.user, a.host, want.DBConnections)
+					if _, e := l.H.Run(ctx, q, "mysql"); e != nil {
+						return res, fmt.Errorf("uzak erişim hesabının sınırı ayarlanamadı: %s", shortErr(e))
+					}
+				}
+			}
 		}
 		out.MaxChildren = parseMaxChildren(conf)
 		q := fmt.Sprintf("SELECT max_user_connections FROM mysql.user WHERE User='%s' AND Host='localhost';\n", id)

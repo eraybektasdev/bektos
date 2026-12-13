@@ -49,12 +49,12 @@ func (s *Server) wpExt(w http.ResponseWriter, r *http.Request, op sites.ExtOp, a
 	op.Domain = site.Domain
 	res, err := s.prov.Ext(op)
 	if err != nil {
-		s.st.Audit(userOf(r).Username, audit+".failed", site.Domain)
+		s.audit(r, audit+".failed", site.Domain)
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if audit != "" {
-		s.st.Audit(userOf(r).Username, audit, site.Domain+" "+op.Str["name"]+op.Str["action"]+" "+op.Str["slug"])
+		s.audit(r, audit, site.Domain+" "+op.Str["name"]+op.Str["action"]+" "+op.Str["slug"])
 	}
 	out := map[string]any{"steps": res.Steps}
 	if len(res.Data) > 0 {
@@ -130,7 +130,7 @@ func (s *Server) domainsExt(op string) http.HandlerFunc {
 			return
 		}
 		if op != "domains.list" {
-			s.st.Audit(userOf(r).Username, op, site.Domain+" "+eop.Str["alias"])
+			s.audit(r, op, site.Domain+" "+eop.Str["alias"])
 		}
 		list := []map[string]string{}
 		_ = json.Unmarshal(res.Data, &list)

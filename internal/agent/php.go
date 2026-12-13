@@ -118,13 +118,15 @@ func (l *Linux) PHP(domain string, op sites.PHPOp) (res sites.PHPResult, err err
 	if err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	if k, e := l.siteKind(ctx, home); e != nil || k != "wordpress" {
 		return res, fmt.Errorf("PHP ayarları yalnızca WordPress siteleri için")
+	}
+	if err = l.guardSuspended(ctx, domain); err != nil {
+		return res, err
 	}
 	cur := l.poolVersion(ctx, id)
 	if cur == "" {

@@ -11,8 +11,11 @@ type RemoteConfig struct {
 	Prefix     string `json:"prefix"`
 	AccessKey  string `json:"access_key"`
 	SecretKey  string `json:"secret_key"`           // blank on an existing config = keep the stored one
-	Passphrase string `json:"passphrase,omitempty"` // blank = upload unencrypted
-	Keep       int    `json:"keep"`
+	Passphrase string `json:"passphrase,omitempty"` // blank on an existing config = keep the stored one (turn encryption off with ClearPassphrase)
+	// ClearPassphrase switches encryption off: new copies are uploaded unencrypted, and the encrypted copies already in
+	// the depot can no longer be opened without the passphrase.
+	ClearPassphrase bool `json:"clear_passphrase,omitempty"`
+	Keep            int  `json:"keep"`
 }
 
 type RemoteStatus struct {
@@ -102,4 +105,47 @@ func (DryRun) Protect(string, ProtectOp) (ProtectResult, error) {
 	return ProtectResult{Rules: []ProtectRule{}}, nil
 }
 
-func (DryRun) Ext(op ExtOp) (ExtResult, error) { return ExtResult{Data: []byte("null")}, nil }
+// Redirects: in dry-run there is no vhost to edit; reading shows an empty configuration.
+func (DryRun) Redirects(_ string, op RedirectOp) (RedirectResult, error) {
+	if op.Op == "get" {
+		d, _ := NormMaintenance(Maintenance{})
+		return RedirectResult{Config: RedirectConfig{Rules: []RedirectRule{}, Pages: []ErrorPage{}, Maintenance: d}}, nil
+	}
+	return RedirectResult{}, fmt.Errorf("dry-run modunda yönlendirme yapılamaz (-agent-socket verin)")
+}
+
+// IPBlock: in dry-run there is no vhost to edit; reading shows an empty configuration.
+func (DryRun) IPBlock(_ string, op IPBlockOp) (IPBlockResult, error) {
+	if op.Op == "get" {
+		c := EmptyIPBlock()
+		c.Hotlink.Extensions = append([]string(nil), DefaultHotlinkExtensions...)
+		return IPBlockResult{Config: c}, nil
+	}
+	return IPBlockResult{}, fmt.Errorf("dry-run modunda IP engeli yapılamaz (-agent-socket verin)")
+}
+
+// Hosts: in dry-run there is no vhost to write; reading shows an empty list.
+func (DryRun) Hosts(_ string, op HostOp) (HostResult, error) {
+	if op.Op == "list" {
+		return HostResult{Hosts: []HostEntry{}, Info: HostInfo{SiteKind: "static", Docroots: true, Dirs: []string{}}}, nil
+	}
+	return HostResult{}, fmt.Errorf("dry-run modunda alan adı eklenemez (-agent-socket verin)")
+}
+
+// WPKit: dry-run has no WordPress to ask; reading shows empty lists, changes are refused.
+func (DryRun) WPKit(_ string, op WPKitOp) (WPKitResult, error) {
+	switch op.Op {
+	case "users":
+		return WPKitResult{Users: []WPUser{}, Roles: []string{}}, nil
+	case "search":
+		return WPKitResult{Items: []WPFound{}}, nil
+	}
+	return WPKitResult{}, fmt.Errorf("dry-run modunda WordPress araçları çalışmaz (-agent-socket verin)")
+}
+
+func (DryRun) Ext(op ExtOp) (ExtResult, error) {
+	if op.Op == "catalog.install" {
+		return ExtResult{}, fmt.Errorf("dry-run modunda uygulama kurulamaz (-agent-socket verin)")
+	}
+	return ExtResult{Data: []byte("null")}, nil
+}

@@ -20,7 +20,7 @@ go run ./cmd/bektoswp lookup -feed feed.json plugin contact-form-7 5.3.1
 ```
 
 ## Topluluk kaydı ekleme
-`internal/bektoswp/advisories/BWP-2026-0001.json`:
+`internal/bektoswp/advisories/BWP-<yıl>-<sıra>.json` (örnek biçim: `internal/bektoswp/advisories/example.json`):
 
 ```json
 {

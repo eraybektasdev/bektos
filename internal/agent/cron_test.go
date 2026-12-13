@@ -19,6 +19,10 @@ func (c *cronHost) Run(ctx context.Context, stdin, name string, args ...string) 
 		}
 		return "", errNo
 	}
+	if name == "runuser" && len(args) > 3 && args[3] == "stat" { // the log size is read as the site user
+		c.bkHost.rec(name + " " + strings.Join(args, " "))
+		return c.bkHost.statOut, nil
+	}
 	return c.bkHost.Run(ctx, stdin, name, args...)
 }
 
@@ -153,8 +157,30 @@ func TestCronLogTrim(t *testing.T) {
 	l, h := newCron(true)
 	h.statOut = "2000000"
 	l.Cron("ornek.com", sites.CronOp{Op: "list"})
-	if idx(h.fakeHost, "truncate -s 0 /srv/sites/ornek.com/cron.log") < 0 {
-		t.Fatalf("büyük günlük kısaltılmalı: %v", h.cmds)
+	u := ident("ornek.com")
+	if idx(h.fakeHost, "runuser -u "+u+" -- truncate -s 0 -- /srv/sites/ornek.com/cron.log") < 0 {
+		t.Fatalf("büyük günlük site kullanıcısıyla kısaltılmalı: %v", h.cmds)
+	}
+	for _, c := range h.cmds {
+		if strings.HasPrefix(c, "truncate ") || strings.HasPrefix(c, "stat ") || strings.HasPrefix(c, "tail ") {
+			t.Fatalf("log işlemi root olarak yapılmamalı: %q", c)
+		}
+	}
+}
+
+// cron.log sits in a directory the site user controls: reading it as root would follow a planted symlink.
+func TestCronLogReadAsSiteUser(t *testing.T) {
+	l, h := newCron(true)
+	if _, err := l.Cron("ornek.com", sites.CronOp{Op: "log"}); err != nil {
+		t.Fatal(err)
+	}
+	if idx(h.fakeHost, "runuser -u "+ident("ornek.com")+" -- tail -c 20000 -- /srv/sites/ornek.com/cron.log") < 0 {
+		t.Fatalf("log site kullanıcısıyla okunmalı: %v", h.cmds)
+	}
+	for _, c := range h.cmds {
+		if strings.HasPrefix(c, "tail ") {
+			t.Fatalf("root tail: %q", c)
+		}
 	}
 }
 

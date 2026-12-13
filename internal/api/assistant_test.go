@@ -1,13 +1,16 @@
 package api
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/bektos/bektos/internal/mcp"
 	"github.com/bektos/bektos/internal/store"
 )
 
@@ -74,5 +77,58 @@ func TestAssistantAdminOnlyAndNoToken(t *testing.T) {
 	}
 	if r := do(t, h, "POST", "/api/v1/assistant/chat", `{"messages":[{"role":"user","content":"x"}]}`, vc); r.Code != 403 {
 		t.Fatal("izleyici sohbet edememeli:", r.Code)
+	}
+}
+
+// A tool call into the panel must end with the assistant's deadline: before, the request had no context and the
+// in-process transport ignored it, so a slow agent operation (a scan) kept assistantMu and the temporary token for
+// as long as the agent's own 15 minute client timeout.
+func TestInprocToolCallEndsWithContext(t *testing.T) {
+	release := make(chan struct{})
+	defer close(release)
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-time.After(30 * time.Second):
+		}
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	srv := &mcp.Server{BaseURL: "http://panel.internal", Token: "x", Ctx: ctx, Client: &http.Client{Transport: inproc{h}}}
+	t0 := time.Now()
+	done := make(chan error, 1)
+	go func() { _, err := srv.Call("list_sites", nil); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("zaman aşımı hata vermeli")
+		}
+		if time.Since(t0) > 5*time.Second {
+			t.Fatalf("araç çağrısı süre sınırından sonra %v bekledi", time.Since(t0))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("araç çağrısı asistanın süre sınırında bitmedi")
+	}
+}
+
+// A panicking panel handler used to be swallowed by a bare recover: the tool got the (empty) 200 the recorder held and
+// the assistant could report "no data" as if the call had worked. The transport now answers with an explicit 500 error.
+func TestInprocHandlerPanicIsAnErrorResponse(t *testing.T) {
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"partial":`)) // a half-written body must not leak either
+		panic("boom: secret internal detail")
+	})
+	req := httptest.NewRequest("GET", "http://panel.internal/api/sites", nil)
+	res, err := inproc{h}.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 500 {
+		t.Fatalf("çöken işleyici 500 vermeli, geldi %d (%q)", res.StatusCode, b)
+	}
+	if !strings.Contains(string(b), `"error"`) || strings.Contains(string(b), "secret internal detail") || strings.Contains(string(b), "partial") {
+		t.Fatalf("yanıt açık bir hata olmalı, panik metni ve yarım gövde sızmamalı: %q", b)
 	}
 }

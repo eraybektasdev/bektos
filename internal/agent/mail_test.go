@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -11,8 +13,20 @@ import (
 
 type mailHost struct {
 	*fakeHost
-	noCert  bool
-	dovecot string
+	noCert    bool
+	noF2b     bool // fail2ban is not installed
+	dovecot   string
+	noWrapper bool           // the sendmail wrapper is not installed
+	phpVers   string         // output of `ls /etc/php` (installed PHP versions)
+	writes    map[string]int // WriteFile calls per path
+}
+
+func (m *mailHost) WriteFile(p string, d []byte, mode os.FileMode) error {
+	if m.writes == nil {
+		m.writes = map[string]int{}
+	}
+	m.writes[p]++
+	return m.fakeHost.WriteFile(p, d, mode)
 }
 
 func (m *mailHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
@@ -21,11 +35,20 @@ func (m *mailHost) Run(ctx context.Context, stdin, name string, args ...string) 
 	case "cat":
 		m.fakeHost.cmds = append(m.fakeHost.cmds, c)
 		if v, ok := m.files[args[len(args)-1]]; ok {
-			return v, nil
+			return strings.TrimSpace(v), nil // the real OSHost.Run trims its output: a file read back never ends in a newline
 		}
 		return "", errNo
+	case "ls":
+		m.fakeHost.cmds = append(m.fakeHost.cmds, c)
+		return m.phpVers, nil
 	case "test":
 		m.fakeHost.cmds = append(m.fakeHost.cmds, c)
+		if m.noF2b && args[1] == "/usr/bin/fail2ban-client" {
+			return "", errNo
+		}
+		if m.noWrapper && args[1] == sendmailWrapper {
+			return "", errNo
+		}
 		if args[0] == "-f" {
 			if _, ok := m.files[args[1]]; !ok {
 				return "", errNo
@@ -105,7 +128,10 @@ func TestMailSetupAndBoxes(t *testing.T) {
 	}
 	users := h.files["/etc/dovecot/bektos-users"]
 	line := strings.TrimSpace(users)
-	hash := strings.TrimPrefix(line, "ali@ornek.com:{BLF-CRYPT}")
+	hash, rest, _ := strings.Cut(strings.TrimPrefix(line, "ali@ornek.com:{BLF-CRYPT}"), ":")
+	if rest != ":::::" {
+		t.Fatalf("kotasız kutu da userdb alanlarını taşımalı (yoksa Dovecot \"missing userdb info\" ile girişi reddeder): %q", line)
+	}
 	if hash == line || bcrypt.CompareHashAndPassword([]byte(hash), []byte("uzun-bir-parola-123")) != nil {
 		t.Fatalf("parola bcrypt olarak yazılmalı: %q", line)
 	}
@@ -180,5 +206,121 @@ func TestMailRefusesDovecot24(t *testing.T) {
 	h.dovecot = "2.4.1"
 	if _, err := l.Mail(sites.MailOp{Op: "setup", Hostname: "mail.ornek.com"}); err == nil || !strings.Contains(err.Error(), "2.3") {
 		t.Fatalf("%v", err)
+	}
+}
+
+func TestMailSenderMap(t *testing.T) {
+	m := mailSenderMap([]mDom{
+		{Name: "a.com", Boxes: []mBox{{Local: "info"}, {Local: "ali"}}, Aliases: []mAlias{{"sales", "ali@a.com"}, {"ext", "x@dis.com"}, {"*", "info@a.com"}}},
+		{Name: "b.com", Boxes: []mBox{{Local: "ceo"}}, Aliases: []mAlias{{"ali", "info@a.com"}}},
+	})
+	want := "@a.com info@a.com\nali@a.com ali@a.com\nali@b.com info@a.com\nceo@b.com ceo@b.com\ninfo@a.com info@a.com\nsales@a.com ali@a.com\n"
+	if m != want {
+		t.Fatalf("gönderici haritası:\n%s\nbeklenen:\n%s", m, want)
+	}
+	if strings.Contains(m, "ext@a.com") {
+		t.Fatal("dış adrese giden takma adın sahibi olmamalı")
+	}
+	// a mailbox of one domain must never own an address of another domain it has no alias for
+	if strings.Contains(m, "ceo@b.com ali@a.com") || strings.Contains(m, "ceo@b.com info@a.com") {
+		t.Fatal("kutu başka alan adının adresine sahip olamaz")
+	}
+}
+
+func TestMailSubmissionRestrictsSenderAndRateLimits(t *testing.T) {
+	l, h := newMail()
+	if _, err := l.Mail(sites.MailOp{Op: "setup", Hostname: "mail.ornek.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Mail(sites.MailOp{Op: "domain_add", Domain: "ornek.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Mail(sites.MailOp{Op: "box_add", Domain: "ornek.com", Local: "ali", Password: "uzun-bir-parola-123"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.files[pfSenderMap], "ali@ornek.com ali@ornek.com\n") || !h.has("postmap "+pfSenderMap) {
+		t.Fatalf("gönderici haritası yazılıp derlenmeli: %q", h.files[pfSenderMap])
+	}
+	for _, w := range []string{
+		"submission/inet/smtpd_sender_login_maps=hash:" + pfSenderMap,
+		"submission/inet/smtpd_sender_restrictions=reject_sender_login_mismatch,permit_sasl_authenticated",
+		"smtpd_client_message_rate_limit=100", "smtpd_client_recipient_rate_limit=300",
+		"smtpd_client_event_limit_exceptions=", // mynetworks (local PHP) must not be exempt
+	} {
+		if !h.has(w) {
+			t.Errorf("postconf %q eksik: %v", w, h.cmds)
+		}
+	}
+	// the map must exist before postfix is told to use it
+	mapAt, useAt := -1, -1
+	for i, c := range h.cmds {
+		if strings.HasPrefix(c, "postmap "+pfSenderMap) && mapAt < 0 {
+			mapAt = i
+		}
+		if strings.Contains(c, "smtpd_sender_login_maps") && useAt < 0 {
+			useAt = i
+		}
+	}
+	if mapAt < 0 || useAt < mapAt {
+		t.Fatalf("harita kullanılmadan önce derlenmeli (postmap %d, postconf %d)", mapAt, useAt)
+	}
+	// a failing policy step must surface, not be swallowed (an unrestricted submission port is the unsafe state)
+	h.failOn = "postconf -P"
+	if _, err := l.Mail(sites.MailOp{Op: "box_add", Domain: "ornek.com", Local: "veli", Password: "uzun-bir-parola-123"}); err == nil {
+		t.Fatal("sınırlar uygulanamazsa hata dönmeli")
+	}
+}
+
+func TestMailBruteforceJail(t *testing.T) {
+	l, h := newMail()
+	res, err := l.Mail(sites.MailOp{Op: "setup", Hostname: "mail.ornek.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jail, filter := h.files[f2bMailJail], h.files[f2bMailFilter]
+	if !strings.Contains(jail, "[bektos-mail-auth]") || !strings.Contains(jail, "backend = systemd") || !strings.Contains(jail, "postfix/submission/smtpd") || !h.has("fail2ban-client reload") {
+		t.Fatalf("jail: %q %v", jail, res.Steps)
+	}
+	// with rsyslog's mail.log present the jail reads the file instead of the journal
+	h.files[mailLogFile] = "x"
+	if j := mailJail(true); !strings.Contains(j, "logpath = "+mailLogFile) || strings.Contains(j, "journalmatch") {
+		t.Fatalf("dosya jail'i: %q", j)
+	}
+	// the filter regexes must catch real Dovecot / Postfix failure lines (fail2ban's <HOST> as an IP group)
+	var regs []*regexp.Regexp
+	for _, ln := range strings.Split(filter, "\n") {
+		ln = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ln), "failregex ="))
+		if strings.Contains(ln, "<HOST>") {
+			regs = append(regs, regexp.MustCompile(strings.ReplaceAll(ln, "<HOST>", `(?P<host>[0-9a-f.:]+)`)))
+		}
+	}
+	if len(regs) != 2 {
+		t.Fatalf("iki failregex beklenir: %q", filter)
+	}
+	hit := func(line string) string {
+		for _, r := range regs {
+			if m := r.FindStringSubmatch(line); m != nil {
+				return m[1]
+			}
+		}
+		return ""
+	}
+	for line, ip := range map[string]string{
+		"Dec 10 12:00:00 mail dovecot: imap-login: Info: Disconnected (auth failed, 1 attempts in 2 secs): user=<info@a.com>, method=PLAIN, rip=203.0.113.9, lip=10.0.0.1, TLS, session=<x>": "203.0.113.9",
+		"dovecot: imap-login: Aborted login (auth failed, 1 attempts in 4 secs): user=<a@b.c>, method=PLAIN, rip=198.51.100.7, lip=10.0.0.1":                                                 "198.51.100.7",
+		"postfix/submission/smtpd[12]: warning: unknown[192.0.2.5]: SASL LOGIN authentication failed: UGFzc3dvcmQ6":                                                                          "192.0.2.5",
+		"postfix/submission/smtpd[12]: warning: host.example[2001:db8::1]: SASL PLAIN authentication failed: ":                                                                               "2001:db8::1",
+		"dovecot: imap-login: Login: user=<a@b.c>, method=PLAIN, rip=203.0.113.9":                                                                                                            "",
+	} {
+		if got := hit(line); got != ip {
+			t.Errorf("%q: %q, beklenen %q", line, got, ip)
+		}
+	}
+	// without fail2ban the setup still succeeds but says the protection is off
+	l2, h2 := newMail()
+	h2.noF2b = true
+	res2, err := l2.Mail(sites.MailOp{Op: "setup", Hostname: "mail.ornek.com"})
+	if err != nil || !strings.Contains(strings.Join(res2.Steps, "|"), "fail2ban kurulu değil") || h2.files[f2bMailJail] != "" {
+		t.Fatalf("%v %v", err, res2.Steps)
 	}
 }

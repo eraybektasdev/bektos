@@ -7,3 +7,10 @@ internal/ui/dist/*
 !internal/ui/dist/.gitkeep
 *.out
 .DS_Store
+.env
+.env.*
+*.log
+.idea/
+.vscode/
+.claude/settings.local.json
+dist/

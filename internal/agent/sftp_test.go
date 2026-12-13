@@ -159,3 +159,123 @@ func TestSFTPRefusals(t *testing.T) {
 		t.Fatal("geçersiz alan adı")
 	}
 }
+
+// A link made over SFTP is served by Caddy with Caddy's rights (other sites' files, its TLS keys), so the main
+// login must refuse link requests. sftp-server takes -P once: the flag has to carry the whole list.
+func TestSFTPMainLoginDeniesLinks(t *testing.T) {
+	blk := sftpBlock("w0abc")
+	want := "\tForceCommand internal-sftp -P symlink,hardlink\n"
+	if !strings.Contains(blk, want) || strings.Count(blk, "-P") != 1 {
+		t.Fatalf("ana giriş bağ oluşturmayı yasaklamıyor:\n%s", blk)
+	}
+	l, h := newSFTP()
+	if _, err := l.SFTP("ornek.com", sites.SFTPOp{Op: "enable"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.files[sftpConf], want) {
+		t.Fatalf("üretilen sshd ayarında yok:\n%s", h.files[sftpConf])
+	}
+}
+
+// An upgrade must not leave an older agent's drop-in (links allowed) in place until each site is touched: the
+// periodic sweep rewrites a differing drop-in through the validated apply path and leaves a current one alone.
+func TestSFTPReconcileLegacyDropIns(t *testing.T) {
+	l, h := sxLinux()
+	id := ident("ornek.com")
+	if _, err := sxCall(t, l, sxAdd("deploy", "public", nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	h.files[sftpState+"/ornek.com"] = id + "\n"
+	legacyMain := "# bektOS tarafından üretilir; elle değiştirmeyin.\nMatch User " + id + "\n\tForceCommand internal-sftp\n\tPasswordAuthentication yes\n"
+	h.files[sftpConf] = legacyMain
+	h.files[sftpxConf] = strings.ReplaceAll(h.files[sftpxConf], " -P "+sftpNoLinks, "")
+	if strings.Contains(h.files[sftpxConf], "-P") {
+		t.Fatal("test kurulumu: eski ek hesap ayarı hazırlanamadı")
+	}
+	if _, err := l.Ext(sites.ExtOp{Op: "sftpx.sweep"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.files[sftpConf], "internal-sftp -P "+sftpNoLinks+"\n") {
+		t.Fatalf("ana giriş ayarı güncellenmedi:\n%s", h.files[sftpConf])
+	}
+	if !strings.Contains(h.files[sftpxConf], "internal-sftp -d /files -P "+sftpNoLinks+"\n") {
+		t.Fatalf("ek hesap ayarı güncellenmedi:\n%s", h.files[sftpxConf])
+	}
+	if !h.has("sshd -t") {
+		t.Fatal("yeni ayar sshd -t ile doğrulanmadı")
+	}
+	// up to date: a second sweep changes nothing and does not touch sshd
+	h.cmds = nil
+	if _, err := l.Ext(sites.ExtOp{Op: "sftpx.sweep"}); err != nil {
+		t.Fatal(err)
+	}
+	if h.has("sshd -t") || h.has("reload") {
+		t.Fatalf("güncel ayar yeniden uygulandı: %v", h.cmds)
+	}
+	// a drop-in the new code would not write (no site has SFTP on) is removed
+	delete(h.files, sftpState+"/ornek.com")
+	h.files[sftpConf] = legacyMain
+	if _, err := l.Ext(sites.ExtOp{Op: "sftpx.sweep"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.files[sftpConf]; ok {
+		t.Fatal("işaretsiz eski ana giriş ayarı kaldırılmadı")
+	}
+}
+
+// sxTrimHost behaves like the real OSHost.Run: the output of a command is strings.TrimSpace'd. The plain sxHost hands
+// `cat` output back untouched, which hid that the generated drop-ins (they end in "\n") never compared equal to what
+// was read back, so every sweep rewrote them and reloaded sshd.
+type sxTrimHost struct{ *sxHost }
+
+func (h sxTrimHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
+	out, err := h.sxHost.Run(ctx, stdin, name, args...)
+	return strings.TrimSpace(out), err
+}
+
+func TestSFTPReconcileIsQuietWithTrimmedRun(t *testing.T) {
+	h := newSX()
+	l := &Linux{H: sxTrimHost{h}}
+	if _, err := sxCall(t, l, sxAdd("deploy", "public", nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	h.files[sftpState+"/ornek.com"] = ident("ornek.com") + "\n"
+	if _, err := l.Ext(sites.ExtOp{Op: "sftpx.sweep"}); err != nil { // writes the main drop-in the first time
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(h.files[sftpConf], "\n") || !strings.HasSuffix(h.files[sftpxConf], "\n") {
+		t.Fatal("test kurulumu: üretilen ayarlar yeni satırla bitmiyor")
+	}
+	h.cmds = nil
+	for i := 0; i < 3; i++ {
+		if _, err := l.Ext(sites.ExtOp{Op: "sftpx.sweep"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h.has("sshd -t") || h.has("reload") {
+		t.Fatalf("güncel ayar her taramada yeniden uygulandı: %v", h.cmds)
+	}
+	// a drop-in that really differs is still rewritten
+	h.files[sftpConf] = strings.Replace(h.files[sftpConf], " -P "+sftpNoLinks, "", 1)
+	if _, err := l.Ext(sites.ExtOp{Op: "sftpx.sweep"}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.files[sftpConf], " -P "+sftpNoLinks) || !h.has("sshd -t") {
+		t.Fatalf("eski ayar yenilenmedi: %s", h.files[sftpConf])
+	}
+}
+
+func TestSFTPRollbackKeepsTrailingNewline(t *testing.T) {
+	h := newSX()
+	l := &Linux{H: sxTrimHost{h}}
+	h.files[sftpState+"/ornek.com"] = ident("ornek.com") + "\n"
+	old := "# eski\nMatch User x\n\tForceCommand internal-sftp\n"
+	h.files[sftpConf] = old
+	h.sshdFails = true
+	if err := l.sftpApply(context.Background()); err == nil {
+		t.Fatal("geçersiz sshd ayarı hata vermedi")
+	}
+	if h.files[sftpConf] != old {
+		t.Fatalf("geri alınan ayar değişti: %q", h.files[sftpConf])
+	}
+}

@@ -2,7 +2,7 @@
 # Konteyner içinde. Paketler, müşteriye atama (limitler gerçekten uygulanır) ve "müşteri olarak gir".
 set -u
 cd /tmp
-B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; H='Content-Type: application/json'
+if systemctl cat bektos | grep -q secure-cookies; then B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; else B=http://localhost:8443; CO=''; fi; H='Content-Type: application/json'
 curl $CO -s -c cj -H "$H" -d '{"username":"admin","password":"correct-horse-battery"}' $B/api/v1/login >/dev/null
 api() { curl $CO -s -b cj -c cj -H "$H" -H 'X-Requested-With: x' "$@"; }
 J() { python3 -c "import sys,json;d=json.load(sys.stdin);print($1)"; }

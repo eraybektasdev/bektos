@@ -1,0 +1,43 @@
+name: Hata bildirimi
+description: Beklenmeyen davranış veya hata bildirin
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Güvenlik açığı için bu formu kullanmayın; bkz. SECURITY.md.
+  - type: textarea
+    id: ne-oldu
+    attributes:
+      label: Ne oldu?
+      description: Gördüğünüz hatayı açıklayın.
+    validations:
+      required: true
+  - type: textarea
+    id: adimlar
+    attributes:
+      label: Tekrar adımları
+      placeholder: "1. ...\n2. ...\n3. ..."
+    validations:
+      required: true
+  - type: textarea
+    id: beklenen
+    attributes:
+      label: Beklenen davranış
+    validations:
+      required: true
+  - type: input
+    id: surum
+    attributes:
+      label: bektOS sürümü / commit
+  - type: input
+    id: ortam
+    attributes:
+      label: Sunucu ortamı
+      description: İşletim sistemi ve sürümü, gerçek sunucu mu konteyner mi.
+  - type: textarea
+    id: kayit
+    attributes:
+      label: Günlük / ekran görüntüsü
+      description: Parola, token ve gizli bilgileri silin.
+      render: shell

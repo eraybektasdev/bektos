@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Güvenlik açığı bildirimi (özel)
+    url: https://github.com/eraybektasdev/bektos/security/advisories/new
+    about: Güvenlik açıklarını herkese açık issue olarak açmayın. Özel bildirim sayfasını kullanın; ayrıntılar SECURITY.md dosyasında.

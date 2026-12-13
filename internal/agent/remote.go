@@ -10,7 +10,10 @@ import (
 	"github.com/bektos/bektos/internal/sites"
 )
 
-const remoteConf = "/etc/bektos/remote.json" // root-only; the panel can set it but never read it back
+// remoteConf is root-only; the panel can set it but never read it back (a variable so tests can point it elsewhere).
+var remoteConf = "/etc/bektos/remote.json"
+
+const remoteQuickLimit = 10 * time.Minute
 
 func (l *Linux) remoteFor(cfg remote.Config) *remote.Remote {
 	var st remote.ObjectStore = s3.New(cfg.S3())
@@ -30,7 +33,9 @@ func statusOf(c remote.Config, ok bool) *sites.RemoteStatus {
 
 // Remote handles off-server backup configuration and transfers.
 func (l *Linux) Remote(op sites.RemoteOp) (res sites.RemoteResult, err error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Hour)
+	// set, test, list, delete: a stalled depot must not hang them for hours. The upload has no fixed ceiling: it is cut
+	// only when it stops moving (uploadIdle); the panel normally starts it as a background job (backupjob.go).
+	ctx, cancel := context.WithTimeout(context.Background(), remoteQuickLimit)
 	defer cancel()
 	cfg, ok, err := remote.Load(remoteConf)
 	if err != nil {
@@ -47,6 +52,16 @@ func (l *Linux) Remote(op sites.RemoteOp) (res sites.RemoteResult, err error) {
 			AccessKey: op.Config.AccessKey, SecretKey: op.Config.SecretKey, Passphrase: op.Config.Passphrase, Keep: op.Config.Keep}
 		if n.SecretKey == "" && ok {
 			n.SecretKey = cfg.SecretKey
+		}
+		// The panel never gets the passphrase back, so a form that leaves it blank means "unchanged", not "off": taking
+		// blank literally silently turned encryption off on the next unrelated save (new copies uploaded in the clear,
+		// the old .enc copies no longer openable). Turning it off needs its own explicit flag.
+		if op.Config.ClearPassphrase {
+			if op.Config.Passphrase != "" {
+				return res, fmt.Errorf("şifreleme parolası girilip aynı anda şifreleme kapatılamaz")
+			}
+		} else if n.Passphrase == "" && ok {
+			n.Passphrase = cfg.Passphrase
 		}
 		if err := n.Validate(); err != nil {
 			return res, err
@@ -77,7 +92,7 @@ func (l *Linux) Remote(op sites.RemoteOp) (res sites.RemoteResult, err error) {
 	}
 	switch op.Op {
 	case "upload":
-		return res, r.Upload(ctx, domain, op.Name)
+		return res, l.uploadIdle(domain, op.Name)
 	case "delete":
 		return res, r.Delete(ctx, domain, op.Name)
 	case "list":
@@ -86,7 +101,7 @@ func (l *Linux) Remote(op sites.RemoteOp) (res sites.RemoteResult, err error) {
 			return res, err
 		}
 		for _, e := range ents {
-			bi := sites.BackupInfo{Name: e.Name, Size: e.Size, Remote: true}
+			bi := sites.BackupInfo{Name: e.Name, Size: e.Size, Remote: true, Scope: sites.BackupScopeOf(e.Name)}
 			if t, e := time.Parse("20060102150405", e.Name[:14]); e == nil {
 				bi.CreatedAt = t
 			}

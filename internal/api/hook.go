@@ -33,12 +33,16 @@ func (s *Server) hookEnable(w http.ResponseWriter, r *http.Request) {
 	if site == nil {
 		return
 	}
+	if site.Status == "suspended" {
+		writeErr(w, 400, "site askıda; önce geri açın")
+		return
+	}
 	sec := newToken()
 	if err := s.st.SetSetting(hookKey(site.ID), sec); err != nil {
 		writeErr(w, 500, "kaydedilemedi")
 		return
 	}
-	s.st.Audit(userOf(r).Username, "hook.enable", site.Domain)
+	s.audit(r, "hook.enable", site.Domain)
 	writeJSON(w, 200, map[string]any{"enabled": true, "secret": sec, "path": "/api/v1/hooks/deploy/" + strconv.FormatInt(site.ID, 10), "branch": site.Branch})
 }
 
@@ -48,7 +52,7 @@ func (s *Server) hookDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.st.DeleteSetting(hookKey(site.ID))
-	s.st.Audit(userOf(r).Username, "hook.disable", site.Domain)
+	s.audit(r, "hook.disable", site.Domain)
 	writeJSON(w, 200, map[string]any{"enabled": false})
 }
 
@@ -72,6 +76,10 @@ func (s *Server) hookDeploy(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "bulunamadı") // same answer for unknown site, disabled hook and bad secret
 		return
 	}
+	if site.Status == "suspended" {
+		writeErr(w, 404, "bulunamadı") // askıdaki siteye dağıtım yapılmaz; sır doğru olsa da aynı yanıt
+		return
+	}
 	var p struct {
 		Ref string `json:"ref"`
 	}
@@ -81,14 +89,15 @@ func (s *Server) hookDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := sites.Request{Domain: site.Domain, Kind: site.Kind, Port: site.Port, RepoURL: site.RepoURL, Branch: site.Branch}
+	hookIP := s.clientIP(r)
 	go func() {
 		s.createMu.Lock()
 		defer s.createMu.Unlock()
 		if _, err := s.prov.Deploy(req); err != nil {
-			s.st.Audit("webhook", "site.deploy.failed", site.Domain)
+			s.st.AuditIP("webhook", "site.deploy.failed", site.Domain, hookIP)
 			return
 		}
-		s.st.Audit("webhook", "site.deploy", site.Domain)
+		s.st.AuditIP("webhook", "site.deploy", site.Domain, hookIP)
 	}()
 	writeJSON(w, 202, map[string]string{"status": "deploying"})
 }

@@ -26,18 +26,24 @@ type accessEntry struct {
 		Method   string `json:"method"`
 		URI      string `json:"uri"`
 		RemoteIP string `json:"remote_ip"`
+		Headers  struct {
+			UA []string `json:"User-Agent"`
+		} `json:"headers"`
 	} `json:"request"`
 }
 
 // formatAccess keeps the newest `max` lines for one host as "time status method uri ip size", newest first.
 func formatAccess(log, host string, max int) []string {
-	var out []string
+	out := []string{}
 	sc := bufio.NewScanner(strings.NewReader(log))
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
 		var a accessEntry
 		if json.Unmarshal(sc.Bytes(), &a) != nil || a.Request.Host != host || a.TS == 0 {
 			continue
+		}
+		if len(a.Request.Headers.UA) > 0 && strings.HasPrefix(a.Request.Headers.UA[0], "bektOS-uptime") {
+			continue // the panel's own once-a-minute probe is not a visitor request
 		}
 		uri := a.Request.URI
 		if len(uri) > 160 {
@@ -64,7 +70,7 @@ func (l *Linux) extSiteLogs(op sites.ExtOp) (sites.ExtResult, error) {
 	ctx := context.Background()
 	res := siteLogs{Access: []string{}}
 	if res.AccessEnabled = l.logEnabled(ctx); res.AccessEnabled {
-		if out, e := l.H.Run(ctx, "", "tail", "-n", trafficLines, accessLogPath); e == nil {
+		if out, e := l.readAccessLog(ctx); e == nil {
 			res.Access = formatAccess(out, domain, 200)
 		}
 	}
@@ -75,4 +81,17 @@ func (l *Linux) extSiteLogs(op sites.ExtOp) (sites.ExtResult, error) {
 		}
 	}
 	return jsonResult(res)
+}
+
+// readAccessLog returns the newest trafficLines lines of the Caddy access log. Host.Run keeps only the first 1 MiB and
+// the last 4 KiB of its output, and the log is allowed to grow to 20 MiB, so the output is streamed line by line.
+// Over-long lines are cut (cut -c) so one bloated request cannot make the whole read fail.
+func (l *Linux) readAccessLog(ctx context.Context) (string, error) {
+	var b strings.Builder
+	err := runLines(ctx, l.H, "sh", []string{"-c", `tail -n "$1" -- "$2" | cut -c1-262144`, "sh", trafficLines, accessLogPath}, func(line string) error {
+		b.WriteString(line)
+		b.WriteByte('\n')
+		return nil
+	})
+	return b.String(), err
 }

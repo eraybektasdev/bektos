@@ -27,10 +27,22 @@ func (l *Linux) Ext(op sites.ExtOp) (sites.ExtResult, error) {
 		return l.extSiteLogs(op)
 	case "traffic":
 		return l.extTraffic(op)
+	case "traffic.collect":
+		return l.extTrafficCollect(op)
 	case "adminer.status", "adminer.enable", "adminer.disable":
 		return l.extAdminer(op)
+	case "suspend.status", "suspend.on", "suspend.off":
+		return l.extSuspend(op)
+	case "catalog.env", "catalog.install":
+		return l.extCatalog(op)
+	case "ssl.retry":
+		return l.extSSLRetry(op)
 	case "services":
 		return l.extServices()
+	case "links.sweep":
+		return l.extLinkSweep(op)
+	case "sftpx.list", "sftpx.add", "sftpx.update", "sftpx.password", "sftpx.key", "sftpx.keyclear", "sftpx.delete", "sftpx.sweep":
+		return l.extSFTPX(op)
 	}
 	return sites.ExtResult{}, fmt.Errorf("bilinmeyen işlem")
 }

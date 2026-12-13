@@ -2,7 +2,7 @@
 # Konteyner içinde. Statik site: kur, dosya yönet, yedekle, geri yükle, günlükler, sil.
 set -u
 cd /tmp
-B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; H='Content-Type: application/json'
+if systemctl cat bektos | grep -q secure-cookies; then B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; else B=http://localhost:8443; CO=''; fi; H='Content-Type: application/json'
 curl $CO -s -c cj -H "$H" -d '{"username":"admin","password":"correct-horse-battery"}' $B/api/v1/login >/dev/null
 api() { curl $CO -s -m 590 -b cj -c cj -H "$H" -H 'X-Requested-With: x' "$@"; }
 J() { python3 -c "import sys,json;d=json.load(sys.stdin);print($1)"; }
@@ -25,4 +25,4 @@ echo "geri geldi mi: $(curl -sk --resolve st.localhost:443:127.0.0.1 https://st.
 echo "=== zararlı yazılım taraması"; api -X POST -d '{}' $S/malware-scan | J "d.get('error') or ('bulgu', len(d['findings']))"
 echo "=== sınırlar (statik için yok)"; api $S/limits | J "d.get('error')"
 echo "=== günlükler"; api $S/logs/site | J "(d['access_enabled'], len(d['access']))"
-echo "=== sil"; api -X DELETE $S | J d; ls /srv/sites | tr '\n' ' '; echo; id $(echo st) 2>&1 | head -1 >/dev/null
+echo "=== sil"; api -X DELETE "$S?confirm_domain=st.localhost" | J d; ls /srv/sites | tr '\n' ' '; echo; id $(echo st) 2>&1 | head -1 >/dev/null

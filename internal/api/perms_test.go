@@ -12,11 +12,11 @@ import (
 
 func TestResourceOfMapsRoutes(t *testing.T) {
 	cases := map[string]string{
-		"/api/v1/sites": "sites", "/api/v1/sites/3": "sites", "/api/v1/sites/3/deploy": "sites", "/api/v1/sites/3/cron/log": "sites",
-		"/api/v1/sites/3/files/content": "files", "/api/v1/sites/3/db/clean": "database", "/api/v1/sites/3/backups/x/restore": "backups",
+		"/api/v1/sites": "sites", "/api/v1/sites/3": "sites", "/api/v1/sites/3/deploy": "sites", "/api/v1/sites/3/cron/log": "sites", "/api/v1/sites/3/hosts": "sites",
+		"/api/v1/sites/3/files/content": "files", "/api/v1/sites/3/db/clean": "database", "/api/v1/sites/3/db/extra": "database", "/api/v1/sites/3/db/extra/shop/password": "database", "/api/v1/sites/3/backups/x/restore": "backups",
 		"/api/v1/sites/3/scan": "security", "/api/v1/sites/3/quarantine": "security", "/api/v1/vuln/update": "security", "/api/v1/security/waf": "security",
 		"/api/v1/remote": "backups", "/api/v1/firewall/jail": "firewall", "/api/v1/mail/boxes": "mail", "/api/v1/dns/zones": "dns", "/api/v1/apps/x/stop": "apps",
-		"/api/v1/system/metrics": "server", "/api/v1/updates/apply": "server", "/api/v1/ssl": "server", "/api/v1/audit": "server", "/api/v1/traffic": "server", "/api/v1/services": "server",
+		"/api/v1/system/metrics": "server", "/api/v1/updates/apply": "server", "/api/v1/ssl": "server", "/api/v1/audit": "server", "/api/v1/traffic": "server", "/api/v1/uptime": "server", "/api/v1/sites/3/uptime": "sites", "/api/v1/traffic/sites": "server", "/api/v1/sites/3/traffic": "sites", "/api/v1/services": "server", "/api/v1/notifications": "server", "/api/v1/notify/prefs": "server",
 		"/api/v1/me": "open", "/api/v1/health": "open",
 		"/api/v1/users": "", "/api/v1/tokens": "", "/api/v1/assistant/chat": "", "/api/v1/vuln/key": "", "/api/v1/password": "", "/api/v1/2fa/setup": "",
 	}
@@ -84,5 +84,43 @@ func TestCustomTokenEnforced(t *testing.T) {
 	}
 	if l := do(t, h, "GET", "/api/v1/tokens", "", ck); !strings.Contains(l.Body.String(), `"sites":"read"`) {
 		t.Fatal("izinler listede görünmeli:", l.Body)
+	}
+}
+
+func TestSitePathID(t *testing.T) {
+	for p, want := range map[string]int64{"/api/v1/sites/3/files": 3, "/api/v1/sites/02/files": 2, "/api/v1/sites/1/../2/files": 2} {
+		if id, ok := sitePathID(p); !ok || id != want {
+			t.Errorf("%s: %d %v", p, id, ok)
+		}
+	}
+	for _, p := range []string{"/api/v1/sites", "/api/v1/sites/abc", "/api/v1/system"} {
+		if _, ok := sitePathID(p); ok {
+			t.Errorf("%s site yolu sayılmamalı", p)
+		}
+	}
+}
+
+func TestSiteScopeAllows(t *testing.T) {
+	ok := []string{"GET /api/v1/sites", "GET /api/v1/sites/1/files", "POST /api/v1/sites/1/backups", "GET /api/v1/sites/1/db", "GET /api/v1/sites/1/traffic",
+		"GET /api/v1/me", "GET /api/v1/health", "GET /api/v1/openapi.json"}
+	no := []string{"GET /api/v1/sites/2/files", "GET /api/v1/sites/2/backups", "GET /api/v1/sites/2/cron", "POST /api/v1/sites/2/scan",
+		"GET /api/v1/sites/2/wp", "POST /api/v1/sites", "DELETE /api/v1/sites/1", "DELETE /api/v1/sites/01", "POST /api/v1/sites/1/clone",
+		"POST /api/v1/sites/1/push", "POST /api/v1/sites/1/suspend", "GET /api/v1/system", "GET /api/v1/system/usage", "GET /api/v1/traffic", "GET /api/v1/traffic/sites",
+		"GET /api/v1/ssl", "GET /api/v1/audit", "GET /api/v1/notifications", "GET /api/v1/firewall", "GET /api/v1/mail", "GET /api/v1/dns/zones", "GET /api/v1/security",
+		"GET /api/v1/vuln", "GET /api/v1/remote", "GET /api/v1/updates", "POST /api/v1/import", "GET /api/v1/sites/1/../2/files"}
+	for _, c := range ok {
+		m, p, _ := strings.Cut(c, " ")
+		if !siteScopeAllows([]int64{1}, httptest.NewRequest(m, p, nil)) {
+			t.Errorf("izinli olmalı: %s", c)
+		}
+	}
+	for _, c := range no {
+		m, p, _ := strings.Cut(c, " ")
+		if siteScopeAllows([]int64{1}, httptest.NewRequest(m, p, nil)) {
+			t.Errorf("reddedilmeli: %s", c)
+		}
+	}
+	if siteScopeAllows(nil, httptest.NewRequest("GET", "/api/v1/sites/1/files", nil)) {
+		t.Error("boş liste hiçbir siteye erişim vermemeli")
 	}
 }

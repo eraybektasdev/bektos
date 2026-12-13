@@ -164,15 +164,15 @@ func TestFilesReadWriteDeleteRename(t *testing.T) {
 	if _, err := l.Files("ornek.com", sites.FileOp{Op: "write", Path: "/big", Data: make([]byte, sites.MaxFileBytes+1)}); err == nil {
 		t.Error("oversize write allowed")
 	}
-	if _, err := l.Files("ornek.com", sites.FileOp{Op: "chmod", Path: "/a"}); err == nil {
+	if _, err := l.Files("ornek.com", sites.FileOp{Op: "chown", Path: "/a"}); err == nil {
 		t.Error("unknown op allowed")
 	}
 }
 
-func TestFilesOnlyWordPress(t *testing.T) {
-	h := &fsHost{bkHost: &bkHost{fakeHost: newFake(), app: true}, links: map[string]string{}, missing: map[string]bool{}, exists: map[string]bool{}}
+func TestFilesRefusesUnknownSiteKind(t *testing.T) {
+	h := &fsHost{bkHost: &bkHost{fakeHost: newFake()}, links: map[string]string{}, missing: map[string]bool{}, exists: map[string]bool{}}
 	if _, err := (&Linux{H: h}).Files("ornek.com", sites.FileOp{Op: "list", Path: "/"}); err == nil {
-		t.Fatal("app site allowed")
+		t.Fatal("a folder that is no known site kind was allowed")
 	}
 	if _, err := (&Linux{H: newFS()}).Files("../x", sites.FileOp{Op: "list", Path: "/"}); err == nil {
 		t.Fatal("bad domain allowed")

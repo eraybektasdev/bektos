@@ -1,6 +1,8 @@
 package agent
 
 import (
+	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -108,5 +110,100 @@ func TestDeployPrunesOldReleases(t *testing.T) {
 	}
 	if !h.has("rm -rf -- /srv/sites/app.ornek.com/releases/20200101000000") || h.has("rm -rf -- /srv/sites/app.ornek.com/releases/20200103000000") {
 		t.Errorf("eski sürümler hatalı temizlendi: %v", h.cmds)
+	}
+}
+
+// envHost answers `cat .env` as the site user with the app's current environment and records every write in command
+// order, so a test can tell whether the old file was back in place before the old release was restarted.
+type envHost struct {
+	*fakeHost
+	old string
+}
+
+func (h *envHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
+	if name == "runuser" && strings.Contains(strings.Join(args, " "), "cat -- /srv/sites/app.ornek.com/.env") {
+		h.cmds = append(h.cmds, name+" "+strings.Join(args, " "))
+		h.stdins = append(h.stdins, stdin)
+		return strings.TrimSpace(h.old), nil
+	}
+	return h.fakeHost.Run(ctx, stdin, name, args...)
+}
+
+func (h *envHost) WriteFile(p string, d []byte, m os.FileMode) error {
+	if strings.HasSuffix(p, "/.env") {
+		h.cmds = append(h.cmds, "WRITE "+p+" "+string(d))
+		h.stdins = append(h.stdins, "")
+	}
+	return h.fakeHost.WriteFile(p, d, m)
+}
+
+func newEnvHost(old string) *envHost {
+	h := &envHost{fakeHost: newFake(), old: old}
+	h.prevLink = "/srv/sites/app.ornek.com/releases/20200101000000"
+	return h
+}
+
+const oldEnvFile = "DATABASE_URL=\"postgres://good\"\nPORT=20001\n"
+
+// A deploy that sends new variables and does not come up must leave the previous release running with its OLD .env:
+// the unit reads that file, so the rollback restart has to see it restored.
+func TestDeployRestoresEnvBeforeRollbackRestart(t *testing.T) {
+	h := newEnvHost(oldEnvFile)
+	h.unhealthy = true
+	r := nodeReq()
+	r.Env = map[string]string{"DATABASE_URL": "postgres://broken"}
+	if _, err := (&Linux{H: h}).Deploy(r); err == nil || !strings.Contains(err.Error(), "önceki sürüme dönüldü") {
+		t.Fatalf("geri dönüş hatası bekleniyordu: %v", err)
+	}
+	var writes []int
+	lastRestart := -1
+	for i, c := range h.cmds {
+		if strings.HasPrefix(c, "WRITE ") {
+			writes = append(writes, i)
+		}
+		if strings.HasPrefix(c, "systemctl restart") {
+			lastRestart = i
+		}
+	}
+	if len(writes) != 2 || !strings.Contains(h.cmds[writes[0]], "postgres://broken") || h.cmds[writes[1]] != "WRITE /srv/sites/app.ornek.com/.env "+oldEnvFile {
+		t.Fatalf("yeni ortam yazılıp eskisi geri konmalı: %q", h.cmds)
+	}
+	if lastRestart < 0 || writes[1] > lastRestart {
+		t.Fatalf("eski .env, önceki sürüm yeniden başlatılmadan ÖNCE geri konmalı (yazma=%d restart=%d)", writes[1], lastRestart)
+	}
+	if got := h.files["/srv/sites/app.ornek.com/.env"]; got != oldEnvFile {
+		t.Fatalf("son .env: %q", got)
+	}
+}
+
+// A build failure must not touch .env at all (it used to be overwritten before the build and never put back).
+func TestDeployBuildFailureLeavesEnvAlone(t *testing.T) {
+	h := newEnvHost(oldEnvFile)
+	h.failOn = "run build"
+	r := nodeReq()
+	r.Env = map[string]string{"DATABASE_URL": "postgres://broken"}
+	if _, err := (&Linux{H: h}).Deploy(r); err == nil {
+		t.Fatal("hata bekleniyordu")
+	}
+	for _, c := range h.cmds {
+		if strings.HasPrefix(c, "WRITE ") && strings.Contains(c, "broken") {
+			t.Fatalf("derleme başarısızken .env yeniden yazılmamalı: %s", c)
+		}
+	}
+	if _, ok := h.files["/srv/sites/app.ornek.com/.env"]; ok && h.files["/srv/sites/app.ornek.com/.env"] != oldEnvFile {
+		t.Fatalf(".env değişti: %q", h.files["/srv/sites/app.ornek.com/.env"])
+	}
+}
+
+// A healthy deploy keeps the new variables.
+func TestDeployKeepsNewEnvOnSuccess(t *testing.T) {
+	h := newEnvHost(oldEnvFile)
+	r := nodeReq()
+	r.Env = map[string]string{"DATABASE_URL": "postgres://new"}
+	if _, err := (&Linux{H: h}).Deploy(r); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.files["/srv/sites/app.ornek.com/.env"]; !strings.Contains(got, "postgres://new") || strings.Contains(got, "good") {
+		t.Fatalf(".env: %q", got)
 	}
 }

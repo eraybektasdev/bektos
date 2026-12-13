@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 
@@ -21,10 +22,22 @@ const (
 
 // Linux provisions sites on Debian/Ubuntu using Caddy, PHP-FPM, MariaDB and wp-cli.
 type Linux struct {
-	H  Host
-	mu sync.Mutex // one provisioning at a time keeps reloads and rollbacks simple
+	H   Host
+	mu  sync.Mutex   // shared resources (caddy reload, nftables, apt, docker...); site operations take sl first (sitelock.go)
+	sl  siteLocks    // per-site locks: tenant-code (wp-cli) work holds only its own site's lock
+	svc sync.RWMutex // services shared by all sites (MariaDB, PHP-FPM): restarts write, wp-cli work reads (sitelock.go)
+	// scanMu: one malware scan at a time; the (read-only, long) scan does not hold mu (security.go).
+	scanMu sync.Mutex
+	scanj  scanJobs // background malware scans (scanjob.go)
+	phpj   phpJobs  // background PHP install/remove (phpinstall.go)
+	bkj    bkJobs   // background backup / restore / remote copy (backupjob.go)
+	// linkMu: one served-tree link sweep at a time (linkaudit.go); linkNext: the site the next sweep starts with
+	linkMu   sync.Mutex
+	linkNext int
 	// NewStore overrides the S3 client (tests).
 	NewStore func(remote.Config) remote.ObjectStore
+	// LookupHost: www adının DNS'te var olup olmadığını sorar (www.go); nil ise www bloğu hep yazılır (testler).
+	LookupHost func(ctx context.Context, host string) ([]string, error)
 }
 
 // ident derives deterministic, shell-safe names (user, db, pool) from a domain.
@@ -33,15 +46,25 @@ func ident(domain string) string {
 	return "w" + hex.EncodeToString(h[:])[:11] // 12 chars: valid unix user, db name and db user
 }
 
-func randHex(n int) string {
+// randSource is the random source of randHex and randPassword (tests replace it). It reads rand.Reader directly:
+// since Go 1.24 rand.Read would crash the whole process on a failing source, whereas a failing rand.Reader.Read is an
+// ordinary error here.
+var randSource io.Reader = rand.Reader
+
+// randHex returns n random bytes as hex. A failing system random source is an error, never a panic: the callers are
+// agent handlers and background jobs that hold locks and have half-done work to undo.
+func randHex(n int) (string, error) {
 	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
+	if _, err := io.ReadFull(randSource, b); err != nil {
+		return "", fmt.Errorf("rastgele değer üretilemedi: %w", err)
 	}
-	return hex.EncodeToString(b)
+	return hex.EncodeToString(b), nil
 }
 
 func (l *Linux) Provision(req sites.Request) (sites.Result, error) {
+	if d, e := sites.ValidateDomain(req.Domain); e == nil && l.hostEntryExists(context.Background(), d) {
+		return sites.Result{}, fmt.Errorf("%s zaten bir sitenin alt alan adı / park / ek alan adı olarak kullanılıyor; önce oradan kaldırın", d)
+	}
 	switch req.Kind {
 	case "wordpress":
 		return l.provisionWP(req)
@@ -64,16 +87,23 @@ func (l *Linux) provisionWP(req sites.Request) (res sites.Result, err error) {
 	if err := sites.ValidateWPOptions(req); err != nil {
 		return res, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSite(domain)()
 
 	ctx := context.Background()
 	id := ident(domain)
 	home := sitesRoot + "/" + domain
 	public := home + "/public"
 	sock := "/run/php/" + id + ".sock"
-	dbPass := randHex(16)
-	adminPass, adminUser, generated := randHex(10), "admin", true
+	dbPass, err := randHex(16)
+	if err != nil {
+		return res, err
+	}
+	adminPass, adminUser, generated := "", "admin", true
+	if req.AdminPassword == "" {
+		if adminPass, err = randHex(10); err != nil {
+			return res, err
+		}
+	}
 	if req.AdminPassword != "" {
 		adminPass, generated = req.AdminPassword, false
 	}
@@ -190,10 +220,7 @@ func (l *Linux) provisionWP(req sites.Request) (res sites.Result, err error) {
 			return e
 		}
 		cfg := wpConfig(id, dbPass, salts)
-		if e := l.H.WriteFile(public+"/wp-config.php", []byte(cfg), 0o640); e != nil {
-			return e
-		}
-		if e := run("", "chown", id+":"+id, public+"/wp-config.php"); e != nil {
+		if e := l.writeOwned(ctx, home, public+"/wp-config.php", []byte(cfg), 0o640, id); e != nil {
 			return e
 		}
 		// the inherited default ACL would let the web server read DB credentials; remove it
@@ -224,6 +251,7 @@ func (l *Linux) provisionWP(req sites.Request) (res sites.Result, err error) {
 		return
 	}
 
+	l.recordSiteKind(ctx, domain, "wordpress")
 	res.Credentials = map[string]string{
 		"login_url": "https://" + domain + "/wp-admin/",
 		"username":  adminUser,
@@ -241,9 +269,12 @@ func (l *Linux) Deprovision(domain string) error {
 	if err != nil {
 		return err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	ctx := context.Background()
+	defer l.lockSite(domain)()
+	return l.deprovisionLocked(context.Background(), domain)
+}
+
+// deprovisionLocked removes a site's on-server resources; the caller holds the agent lock and has validated domain.
+func (l *Linux) deprovisionLocked(ctx context.Context, domain string) error {
 	id := ident(domain)
 	var first error
 	keep := func(e error) {
@@ -251,23 +282,44 @@ func (l *Linux) Deprovision(domain string) error {
 			first = e
 		}
 	}
+	l.sftpPurgeSite(ctx, domain) // additional SFTP accounts share the site's uid: they go before the site user
 	unit := unitName(id)
 	_, _ = l.H.Run(ctx, "", "systemctl", "disable", "--now", unit)
 	keep(l.H.Remove("/etc/systemd/system/" + unit))
 	_, _ = l.H.Run(ctx, "", "systemctl", "daemon-reload")
 	keep(l.H.Remove(caddyDir + "/" + domain + ".caddy"))
+	l.forgetSiteKind(domain)
 	l.removeRedirects(ctx, domain)
+	l.removeHosts(ctx, domain)                                  // alt alan adı / park / ek alan adı vhost'ları
+	_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", pageDir(domain)) // özel hata sayfaları
 	keep(l.H.Remove(cronDir + "/bektos-" + id))
 	keep(l.H.Remove(cronState + "/" + domain + ".json"))
+	l.cleanupSuspended(domain)
 	_, _ = l.H.Run(ctx, "", "systemctl", "reload", "caddy")
 	if ver := l.poolVersion(ctx, id); ver != "" { // the pool may have moved to another PHP version
 		keep(l.H.Remove("/etc/php/" + ver + "/fpm/pool.d/" + id + ".conf"))
 		_ = l.reloadPHP(ctx, ver)
 	}
+	keep(l.dropExtraDBs(ctx, id))
 	keep(l.dropDB(ctx, id))
 	_, _ = l.H.Run(ctx, "", "pkill", "-u", id)
-	keep(ignoreMissingUser(l.H.Run(ctx, "", "userdel", "--remove", id)))
+	keep(ignoreMissingUser(l.userdel(ctx, id)))
 	return first
+}
+
+// userdel removes the account and its home. pkill only sends the signal, so a process that is still shutting down
+// (a Node app, a lingering SFTP session) makes userdel refuse; retry a few times, with SIGKILL after the first.
+func (l *Linux) userdel(ctx context.Context, id string) (string, error) {
+	var out string
+	var err error
+	for i := 0; i < 5; i++ {
+		if out, err = l.H.Run(ctx, "", "userdel", "--remove", id); err == nil || !strings.Contains(err.Error(), "currently used by process") {
+			return out, err
+		}
+		_, _ = l.H.Run(ctx, "", "pkill", "-KILL", "-u", id)
+		_, _ = l.H.Run(ctx, "", "sleep", "1")
+	}
+	return out, err
 }
 
 func ignoreMissingUser(_ string, err error) error {
@@ -278,6 +330,7 @@ func ignoreMissingUser(_ string, err error) error {
 }
 
 func (l *Linux) dropDB(ctx context.Context, id string) error {
+	l.dropRemoteUsers(ctx, id)
 	_, err := l.H.Run(ctx, fmt.Sprintf("DROP DATABASE IF EXISTS `%[1]s`;\nDROP USER IF EXISTS '%[1]s'@'localhost';\n", id), "mysql")
 	return err
 }

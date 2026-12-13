@@ -1,0 +1,71 @@
+name: Release
+# v* etiketi itilince: arayüz + linux/amd64 ve linux/arm64 statik ikililer, tarball, SHA256SUMS, GitHub Sürümü.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Arayüz derle ve göm
+        run: |
+          (cd web && npm ci)
+          bash test/build-ui.sh
+      - name: Testler
+        run: go vet ./... && go test ./...
+      - name: Paketle
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for arch in amd64 arm64; do
+            name="bektos-${VERSION}-linux-${arch}"
+            d="dist/$name"; mkdir -p "$d/bin"
+            for c in paneld panel-agent bektos-mcp bektoswp; do
+              CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o "$d/bin/$c" "./cmd/$c"
+            done
+            cp -R install "$d/install"
+            rm -f "$d/install/scripts_test.go"
+            cp README.md LICENSE "$d/" 2>/dev/null || true
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+            rm -rf "$d"
+          done
+          cp install/get.sh dist/get.sh
+          (cd dist && sha256sum bektos-*.tar.gz get.sh > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - name: Sürüm notları (CHANGELOG)
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          v="${VERSION#v}"
+          awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {p=1; next} /^## \[/ {p=0} p' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then awk '/^## \[Unreleased\]/ {p=1; next} /^## \[/ {p=0} p' CHANGELOG.md > notes.md; fi
+          {
+            echo
+            echo "**Doğrulama notu:** linux/arm64 paketi DENEYSELDİR; gerçek sunucuda denenmedi. Doğrulama durumu: docs/STATUS.md."
+            echo "Kurulum: tarball'ı indirip SHA256SUMS ile doğrulayın, sonra \`sudo bash install/install.sh ./bin\`."
+          } >> notes.md
+      - name: GitHub Sürümü oluştur
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          flags=""
+          case "$VERSION" in *-*) flags="--prerelease" ;; esac
+          gh release create "$VERSION" dist/bektos-*.tar.gz dist/SHA256SUMS dist/get.sh \
+            --title "bektOS $VERSION" --notes-file notes.md $flags

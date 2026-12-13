@@ -15,6 +15,15 @@ var wpOptNumRe = regexp.MustCompile(`^[01]$`)
 // media added on the live site since the clone must survive, and core updates have their own flow.
 var pushDirs = []string{"themes", "plugins", "mu-plugins"}
 
+// forceRemove deletes trees as site user id. A tree with a read-only folder (mode 0555, common in vendor code) cannot be
+// emptied by rm -rf: entries of a folder need its write bit. The owner gives itself back rwX first (the chmod error is
+// ignored: a missing path is normal), then removes; the rm must succeed. chmod -R never follows links met inside.
+func (l *Linux) forceRemove(ctx context.Context, id string, paths ...string) error {
+	_, _ = l.H.Run(ctx, "", "runuser", append([]string{"-u", id, "--", "chmod", "-R", "u+rwX", "--"}, paths...)...)
+	_, err := l.H.Run(ctx, "", "runuser", append([]string{"-u", id, "--", "rm", "-rf", "--"}, paths...)...)
+	return err
+}
+
 // Push publishes a staging site onto its live site.
 //
 //	what = "code": replace wp-content/themes, plugins and mu-plugins with staging's
@@ -40,8 +49,7 @@ func (l *Linux) Push(src, dst, what string) (res sites.Result, err error) {
 	if !doCode && !doDB {
 		return res, fmt.Errorf("geçersiz seçim (code, db veya all)")
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
+	defer l.lockSites(src, dst)()
 	ctx := context.Background()
 	sid, did := ident(src), ident(dst)
 	shome, dhome := sitesRoot+"/"+src, sitesRoot+"/"+dst
@@ -51,16 +59,21 @@ func (l *Linux) Push(src, dst, what string) (res sites.Result, err error) {
 			return res, fmt.Errorf("her iki site de WordPress olmalı")
 		}
 	}
-	prefix := func(pub string) string {
-		if out, e := l.H.Run(ctx, "", "cat", "--", pub+"/wp-config.php"); e == nil {
+	for _, d := range []string{src, dst} {
+		if err = l.guardSuspended(ctx, d); err != nil {
+			return res, err
+		}
+	}
+	prefix := func(id, pub string) string {
+		if out, e := l.readAsSite(ctx, id, pub+"/wp-config.php"); e == nil {
 			if m := tablePrefixRe.FindStringSubmatch(out); m != nil {
 				return m[1]
 			}
 		}
 		return "wp_"
 	}
-	if doDB && prefix(spub) != prefix(dpub) {
-		return res, fmt.Errorf("tablo önekleri farklı (%s ≠ %s): veritabanı aktarılamaz", prefix(spub), prefix(dpub))
+	if doDB && prefix(sid, spub) != prefix(did, dpub) {
+		return res, fmt.Errorf("tablo önekleri farklı (%s ≠ %s): veritabanı aktarılamaz", prefix(sid, spub), prefix(did, dpub))
 	}
 	wp := func(skip bool, args ...string) (string, error) {
 		a := []string{"-u", did, "--", "wp", "--path=" + dpub}
@@ -71,6 +84,22 @@ func (l *Linux) Push(src, dst, what string) (res sites.Result, err error) {
 	}
 	run := func(stdin, n string, args ...string) error { _, e := l.H.Run(ctx, stdin, n, args...); return e }
 	add := func(m string) { res.Steps = append(res.Steps, m) }
+
+	// A staging themes/plugins/mu-plugins that is itself a link would be packed as a link member, and extracting it with
+	// --strip-components=1 drops that member: the live folder would be replaced by an EMPTY one (and the old one deleted).
+	// Refuse before anything changes (no backup, no maintenance mode) and say how to fix it.
+	if doCode {
+		for _, d := range pushDirs {
+			if e := run("", "runuser", "-u", sid, "--", "test", "-L", spub+"/wp-content/"+d); e == nil {
+				return res, fmt.Errorf("staging sitesinde wp-content/%s sembolik bağlantı: aktarım bağlantıyı izlemez ve canlıdaki klasörü boşaltırdı, bu yüzden hiçbir şey değiştirilmedi. Bağlantıyı gerçek bir klasörle değiştirip yeniden deneyin", d)
+			}
+		}
+	}
+
+	// the live site is in maintenance mode from before its backup until the end (also after an automatic restore): writes
+	// arriving in between would be erased by the restore
+	release, _ := l.holdMaintenance(ctx, dst, add)
+	defer release()
 
 	pre, err := l.backupLocked(ctx, dst, false)
 	if err != nil {
@@ -84,41 +113,54 @@ func (l *Linux) Push(src, dst, what string) (res sites.Result, err error) {
 
 	func() {
 		if doCode {
+			// wp-content of both sites is controlled by the site users (they can make it, or anything below it, a link).
+			// So nothing here runs as root: the copy is read as the staging user and written as the live user, and every
+			// rm/setfacl/mv runs as the live user too. Whatever a link points at, the kernel only lets that user reach
+			// their own files, so neither a victim site nor a system file can be reached through it.
+			asSrc := func(args ...string) error { return run("", "runuser", append([]string{"-u", sid, "--"}, args...)...) }
+			asDst := func(args ...string) error { return run("", "runuser", append([]string{"-u", did, "--"}, args...)...) }
+			rmTree := func(paths ...string) error { return l.forceRemove(ctx, did, paths...) }
 			for _, d := range pushDirs {
 				from, to := spub+"/wp-content/"+d, dpub+"/wp-content/"+d
-				if _, e := l.H.Run(ctx, "", "test", "-d", from); e != nil {
+				if e := asSrc("test", "-d", from); e != nil {
 					continue
 				}
-				if e := run("", "rm", "-rf", "--", to+".bektos-new", to+".bektos-old"); e != nil {
+				if e := rmTree(to+".bektos-new", to+".bektos-old"); e != nil {
 					failed = e
 					return
 				}
-				if e := run("", "cp", "-a", from, to+".bektos-new"); e != nil {
+				if e := asDst("mkdir", "--", to+".bektos-new"); e != nil {
+					failed = fmt.Errorf("%s kopyalanamadı: %w", d, e)
+					return
+				}
+				if e := run("", "bash", "-c", `set -o pipefail; runuser -u "$1" -- tar -C "$2" -cf - -- "$3" | runuser -u "$4" -- tar -C "$5" -xpf - --strip-components=1`,
+					"push-copy", sid, spub+"/wp-content", d, did, to+".bektos-new"); e != nil {
 					failed = fmt.Errorf("%s kopyalanamadı: %w", d, e)
 					return
 				}
 				for _, c := range [][]string{
-					{"chown", "-R", did + ":" + did, to + ".bektos-new"},
 					{"setfacl", "-R", "-b", to + ".bektos-new"},
 					{"setfacl", "-R", "-m", "u:" + webUser + ":rX", to + ".bektos-new"},
 					{"setfacl", "-R", "-d", "-m", "u:" + webUser + ":rX", to + ".bektos-new"},
 				} {
-					if e := run("", c[0], c[1:]...); e != nil {
+					if e := asDst(c...); e != nil {
 						failed = e
 						return
 					}
 				}
-				if _, e := l.H.Run(ctx, "", "test", "-d", to); e == nil { // may be absent (e.g. no mu-plugins yet)
-					if e := run("", "mv", "--", to, to+".bektos-old"); e != nil {
+				if e := asDst("test", "-d", to); e == nil { // may be absent (e.g. no mu-plugins yet)
+					if e := asDst("mv", "--", to, to+".bektos-old"); e != nil {
 						failed = e
 						return
 					}
 				}
-				if e := run("", "mv", "--", to+".bektos-new", to); e != nil {
+				if e := asDst("mv", "--", to+".bektos-new", to); e != nil {
 					failed = e
 					return
 				}
-				_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", to+".bektos-old")
+				if e := rmTree(to + ".bektos-old"); e != nil { // the new code is live; a leftover only costs disk, the next push cleans it
+					add("eski " + d + " klasörü tümüyle silinemedi (" + shortErr(e) + "); sonraki aktarımda temizlenir")
+				}
 				add("kod aktarıldı: wp-content/" + d)
 			}
 		}
@@ -136,7 +178,9 @@ func (l *Linux) Push(src, dst, what string) (res sites.Result, err error) {
 				failed = fmt.Errorf("staging veritabanı dökümü alınamadı: %w", e)
 				return
 			}
-			if e := run("SOURCE "+stage+"/db.sql;\n", "mysql", did); e != nil {
+			// the staging tenant controls table names, which mysqldump echoes into "--" comment lines: a newline there
+			// would turn the rest into client commands / SQL. Never root's client or root's login (see loadDump).
+			if e := l.restoreMainDB(ctx, did, dhome, stage+"/db.sql"); e != nil {
 				failed = fmt.Errorf("veritabanı aktarılamadı: %w", e)
 				return
 			}

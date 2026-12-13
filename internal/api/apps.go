@@ -10,13 +10,16 @@ func (s *Server) appsDo(w http.ResponseWriter, r *http.Request, op sites.AppOp, 
 	res, err := s.prov.Apps(op)
 	if err != nil {
 		if audit != "" {
-			s.st.Audit(userOf(r).Username, audit+".failed", op.App+" "+op.ID+" "+op.Domain)
+			s.audit(r, audit+".failed", op.App+" "+op.ID+" "+op.Domain)
 		}
 		writeErr(w, 400, err.Error())
 		return
 	}
 	if audit != "" {
-		s.st.Audit(userOf(r).Username, audit, op.App+" "+op.ID+" "+op.Domain)
+		s.audit(r, audit, op.App+" "+op.ID+" "+op.Domain)
+	}
+	if res.GatePass != "" {
+		w.Header().Set("Cache-Control", "no-store") // the one-time gate password must not sit in a cache
 	}
 	writeJSON(w, 200, res)
 }

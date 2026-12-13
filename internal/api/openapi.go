@@ -76,8 +76,8 @@ func openAPI(patterns []string) map[string]any {
 			"title":   "bektOS API",
 			"version": "1",
 			"description": "bektOS hosting paneli API'si. Giriş: tarayıcı oturumu (çerez) ya da `Authorization: Bearer bk_…` token'ı (Ayarlar → API token'ları). " +
-				"Salt okunur token yalnızca GET (ve tarama) yapar. Parola, anahtar ya da komut içeren ve tehlikeli işlemler (güvenlik duvarı, e-posta, DNS, kullanıcılar, cron, SFTP, karantina…) " +
-				"yalnızca tarayıcı oturumuyla yapılır; token ile çağrılırsa 403 döner. Değiştiren isteklerde `X-Requested-With: x` başlığı gerekir. Yanıtlar JSON, hatalar {\"error\": \"…\"}.",
+				"Salt okunur token yalnızca GET (ve tarama) yapar. Parola, anahtar ya da komut içeren ve tehlikeli işlemler (güvenlik duvarı, e-posta, DNS, kullanıcılar, cron, SFTP, ek veritabanı, karantina…) " +
+				"yalnızca tarayıcı oturumuyla yapılır; token ile çağrılırsa 403 döner. Token'a son kullanma tarihi ve IP kısıtı verilebilir: süre dolunca 401, izinli IP dışında 403 döner. Değiştiren isteklerde `X-Requested-With: x` başlığı gerekir. Yanıtlar JSON, hatalar {\"error\": \"…\"}.",
 		},
 		"servers": []map[string]string{{"url": "/"}},
 		"components": map[string]any{"securitySchemes": map[string]any{
@@ -100,7 +100,7 @@ Bir yapay zekâ ajanı panele iki yoldan bağlanabilir:
 - MCP sunucusu: bektos-mcp ikilisi aynı API'yi MCP araçları olarak sunar (site oluştur, dağıt, yedekle, tarama, kaynak kullanımı, PHP, cron, güvenlik duvarı durumu…).
 
 Kurallar:
-- Parola, anahtar ya da komut içeren ve tehlikeli işlemler (güvenlik duvarı, e-posta, DNS, kullanıcılar, cron, SFTP, karantina, token yönetimi) yalnızca insanın tarayıcı oturumuyla yapılabilir; token ile 403 döner. Bunları kullanıcıdan isteyin.
+- Parola, anahtar ya da komut içeren ve tehlikeli işlemler (güvenlik duvarı, e-posta, DNS, kullanıcılar, cron, SFTP, ek veritabanı, karantina, token yönetimi) yalnızca insanın tarayıcı oturumuyla yapılabilir; token ile 403 döner. Bunları kullanıcıdan isteyin.
 - Siteleri oluştururken "dry_run": true ile önizleme yapabilirsiniz.
 - Yıkıcı işlemlerden (silme, geri yükleme) önce kullanıcıdan onay alın.
 - Tüm eylemler denetim günlüğüne yazılır.
