@@ -1,4 +1,3 @@
-"use client";
 import { useState } from "react";
 import { PageHeader, Icons as I } from "../components/ingot/shell/kit";
 
