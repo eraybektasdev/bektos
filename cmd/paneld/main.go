@@ -43,6 +43,19 @@ func main() {
 		log.Fatal(err)
 	}
 	defer st.Close()
+	// panel sırlarını (Cloudflare/asistan anahtarları, webhook, 2FA tohumları) SQLite'ta şifreli tut; anahtar -db yanındaki secrets.key
+	secKey, err := store.LoadSecretKey(filepath.Join(filepath.Dir(*db), "secrets.key"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := st.SetSecretKey(secKey); err != nil {
+		log.Fatal(err)
+	}
+	if n, err := st.MigrateSecrets(); err != nil {
+		log.Fatal(err)
+	} else if n > 0 {
+		log.Printf("%d düz metin sır şifrelendi", n)
+	}
 
 	var prov sites.Provisioner = sites.DryRun{}
 	if *agentSock != "" {

@@ -278,7 +278,8 @@ func (OSHost) WriteFile(path string, data []byte, mode os.FileMode) error {
 	if err != nil {
 		return err
 	}
-	if err := writeAndChmod(f, data, mode, -1, -1); err != nil {
+	mode, uid, gid := tightenConf(path, mode)
+	if err := writeAndChmod(f, data, mode, uid, gid); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}

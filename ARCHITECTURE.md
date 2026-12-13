@@ -62,7 +62,7 @@ Eşzamanlılık: ajan site başına kilit (`lockSite`) ve genel kilit (`l.mu`) k
 ### Ele geçirilmiş `paneld` ne yapabilir
 `paneld` ele geçirilirse saldırgan ajan soketine yazabilir; yani ajanın sunduğu TÜM tiplenmiş işlemleri çağırabilir (site oluşturma/silme, yedek geri yükleme, dosya işlemleri, DB araçları, güvenlik duvarı, posta, SFTP hesabı vb.) ve SQLite dosyasındaki her şeyi okur/yazar (kullanıcılar, token özetleri, ayarlar). Yani sınır "paneld'in yapamayacağı bir şey" değil, "paneld'in keyfi komut ve keyfi dosya yazamaması"dır: ajan işlemlerinin kendi doğrulamalarına bağlıdır. Bu doğrulamaların tamamının kusursuz olduğu kanıtlanmış değildir; ajan işlemlerinin her biri ayrı bir saldırı yüzeyidir ve `docs/denetim-2026-12-09.md` bunların bir kısmının denetim bulgularını içerir.
 
-Ek olarak: panel ayarları (Cloudflare token'ı, asistan anahtarı, bildirim adresleri, site için dağıtım kancası sırrı gibi anahtarlar) SQLite `settings` tablosundadır; kodda bunlar için ayrıca bir şifreleme katmanı bulunmadı (`internal/crypt` yalnız yedek arşivlerini şifreler). Veritabanını okuyan bunları da okur.
+Ek olarak: panel ayarları (Cloudflare token'ı, asistan anahtarı, bildirim adresleri, site için dağıtım kancası sırrı gibi anahtarlar) SQLite `settings` tablosundadır; bu değerler AES-256-GCM ile şifreli saklanır (`internal/store/secrets.go`, anahtar `secrets.key`); anahtar da paneld kullanıcısına ait olduğundan ele geçirilmiş paneld bunları yine okuyabilir.
 
 ### Ele geçirilmiş site kullanıcısı (örn. zafiyetli WordPress eklentisi) ne yapabilir
 Site kodu `wXXXXXXXXXXX` kullanıcısıyla ve o siteye ait PHP-FPM havuzunda çalışır. Amaçlanan sınır:
@@ -151,7 +151,7 @@ Komut: `go vet ./... && go test ./...` (`make test`); arayüz: `bash test/build-
 ## 10. Bilinen sınırlamalar (mimari düzeyinde)
 
 - Ajan soketinde ek kimlik doğrulama yok; sınır dosya izni ve ajan işlemlerinin doğrulamalarıdır.
-- Panel ayarlarındaki sırlar SQLite'ta ayrıca şifrelenmez.
+- Panel ayarlarındaki sırlar SQLite'ta AES-256-GCM ile şifrelidir, ama anahtar (`secrets.key`) aynı kullanıcıya aittir: yalnız veritabanı dosyası sızarsa korur, ele geçirilmiş paneld'e karşı değil (bkz. `docs/panel-security.md`).
 - Çok kiracılı yalıtım Unix kullanıcısı + `open_basedir` + ayrı havuz/DB kullanıcısı düzeyindedir; konteyner/VM düzeyinde yalıtım değildir.
 - WHMCS modülü askıya alma/geri açmayı desteklemiyor.
 - Ajan yeniden başlayınca bellekteki iş kayıtları kaybolur.

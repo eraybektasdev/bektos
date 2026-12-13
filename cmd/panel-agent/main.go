@@ -21,6 +21,9 @@ func main() {
 	if os.Geteuid() != 0 {
 		log.Fatal("panel-agent root olarak çalışmalıdır")
 	}
+	if n := agent.TightenConfigModes(); n > 0 {
+		log.Printf("%d Caddy/PHP-FPM yapılandırma dosyasının izni daraltıldı (0640)", n)
+	}
 	log.Printf("panel-agent %s üzerinde dinliyor", *sock)
 	log.Fatal(agent.Serve(*sock, *group, &agent.Linux{H: agent.OSHost{}, LookupHost: net.DefaultResolver.LookupHost}))
 }

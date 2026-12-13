@@ -8,6 +8,12 @@ Güncel durum ve doğrulama bilgisi için `docs/STATUS.md`.
 ### Eklendi
 - Sürüm altyapısı: `v*` etiketinde GitHub Actions ile linux/amd64 ve linux/arm64 paketleri, `SHA256SUMS` ve GitHub Sürümü (`.github/workflows/release.yml`); `install/get.sh` tek satırlık kurucu (SHA-256 doğrulamalı); `make release-tarball`, `make version`. Bu hat henüz gerçek bir etiketle denenmedi; depo özel olduğu için tek satırlık kurulum sürümler herkese açılana kadar çalışmaz. arm64 deneyseldir.
 
+### Güvenlik
+- Caddy yönetim API'si `127.0.0.1:2019` yerine yalnız `caddy` kullanıcısına açık unix sokette (`/run/caddy/admin.sock`, 0600); `install.sh` eski kurulumları da taşır.
+- Panel sırları (Cloudflare/asistan/Wordfence anahtarları, webhook, dağıtım kancası sırrı, 2FA tohumları) SQLite'ta AES-256-GCM ile şifreli; anahtar `/var/lib/bektos/secrets.key`. Eski düz metin değerler açılışta otomatik şifrelenir.
+- Caddy site yapılandırmaları `0640 root:caddy` (dizin 0750), PHP-FPM havuzları `0640 root:root`: site kullanıcıları (SFTP ana girişi, cron, ele geçirilmiş PHP) başka sitelerin yapılandırmasını ve panel sırlarını okuyamaz. panel-agent açılışta mevcut dosyaları aynı kurala çeker.
+- `www.` vhost bloğu, `www` kesin NXDOMAIN ise yazılmıyor (Caddy'nin olmayan ad için sertifika denemesi kalktı).
+
 ### Değişti
 - Yedek, geri yükleme, tekil geri yükleme ve uzak kopya ajanda arka plan işi oldu (iş kimliği, `GET /sites/{id}/backups/job`, 202 + yoklama): panel bağlantısı kopsa da sonuç okunuyor, ajan yeniden başlarsa iş "yarıda kaldı" görünüyor. Yedek süresi artık ajan kilidi alındıktan sonra başlıyor; uzak yükleme sabit tavan yerine hareketsizlikle kesiliyor; S3 bağlantısında bir yöndeki ilerleme diğer yönün bekleme süresini yeniliyor (yavaş yükleme ortadan kesilmiyor); geri yüklemede arşivi okuyan yavaş adımlar ajan kilidi dışında (`docs/backup.md`).
 - E-posta: PHP `mail()`/`sendmail` ile yerel gönderim artık site (kullanıcı) başına saatte 300 alıcıyla sınırlı ve syslog'a yazılıyor; webmail girişleri gerçek istemci adresiyle günlüğe yazılıp `bektos-webmail-auth` fail2ban jail'ine bağlandı; e-posta değişikliklerinde Dovecot artık gereksiz yere yeniden başlatılmıyor (`docs/mail.md`, `docs/webmail.md`). `From:` başlığı/DKIM kimlik bağı açık.

@@ -94,6 +94,28 @@ if ! grep -Eqs '^[[:space:]]*import[[:space:]]+/etc/caddy/sites/\*\.caddy' /etc/
 import /etc/caddy/sites/*.caddy
 CADDY
 fi
+# Caddy yönetim API'si varsayılan olarak 127.0.0.1:2019'da KİMLİKSİZ dinler (sunucudaki her yerel süreç yapılandırmayı,
+# sırlar dahil, okuyup değiştirebilir). Yalnız caddy kullanıcısına (ve root'a) açık bir unix sokete taşınır; panel Caddy'yi
+# yalnız `systemctl reload caddy` ile yeniden yükler, o da `caddy reload` ile bu adresi Caddyfile'dan okur.
+mkdir -p /etc/systemd/system/caddy.service.d
+printf '[Service]\nRuntimeDirectory=caddy\nRuntimeDirectoryMode=0750\n' > /etc/systemd/system/caddy.service.d/bektos-admin.conf
+CADDY_ADMIN_CHANGED=0
+if ! grep -Eqs '^[[:space:]]*admin[[:space:]]' /etc/caddy/Caddyfile; then
+  cp -p /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bektos-bak-$(date +%Y%m%d-%H%M%S)"
+  if grep -Eqs '^\{[[:space:]]*$' /etc/caddy/Caddyfile; then
+    sed -i '0,/^{[[:space:]]*$/s||{\n\tadmin unix//run/caddy/admin.sock\|0600|' /etc/caddy/Caddyfile
+  else
+    printf '{\n\tadmin unix//run/caddy/admin.sock|0600\n}\n' | cat - /etc/caddy/Caddyfile > /etc/caddy/Caddyfile.tmp && mv /etc/caddy/Caddyfile.tmp /etc/caddy/Caddyfile
+  fi
+  CADDY_ADMIN_CHANGED=1
+fi
+systemctl daemon-reload
+# Kiracı site yapılandırmaları (basic_auth özetleri, tüm alan adları) ve PHP-FPM havuzları yalnız root/caddy okusun;
+# panel-agent açılışta ve her yazımda aynısını uygular, bu yalnız ilk kurulum ve eski dosyalar için.
+if getent group caddy >/dev/null; then
+  chown root:caddy /etc/caddy/sites && chmod 0750 /etc/caddy/sites
+  find /etc/caddy/sites -maxdepth 1 -name '*.caddy' -exec chown root:caddy {} + -exec chmod 0640 {} + 2>/dev/null || true
+fi
 id bektos >/dev/null 2>&1 || useradd --system --home /var/lib/bektos --shell /usr/sbin/nologin bektos
 install -d -o bektos -g bektos -m 0750 /var/lib/bektos
 # rastgele sır üretir (onaltılık, 48 karakter); dosya yalnız bektos kullanıcısına açık (0600)
@@ -126,7 +148,7 @@ fi
 systemctl enable --now caddy mariadb $(systemctl list-unit-files --no-legend "php*-fpm.service" | awk "{print \$1}")
 # fail2ban paketi Ubuntu 22.04'te servisi kendiliğinden etkinleştirmiyor; panelin wp-login/posta jail'leri onsuz yüklenemez.
 systemctl enable --now fail2ban
-systemctl reload caddy || systemctl restart caddy
+if [ "$CADDY_ADMIN_CHANGED" = 1 ] || [ ! -S /run/caddy/admin.sock ]; then systemctl restart caddy; else systemctl reload caddy || systemctl restart caddy; fi
 
 install -m 0755 "$BINDIR/paneld" /usr/local/bin/paneld
 install -m 0755 "$BINDIR/panel-agent" /usr/local/bin/panel-agent

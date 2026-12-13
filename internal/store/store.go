@@ -3,6 +3,7 @@ package store
 
 import (
 	"context"
+	"crypto/cipher"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ type Store struct {
 	db     *sql.DB
 	rdb    *sql.DB
 	auditN atomic.Int64 // inserts since the last audit pruning
+	gcm    cipher.AEAD  // nil: sırlar düz metin (bkz. secrets.go)
 }
 
 type User struct {
@@ -411,11 +413,19 @@ func (s *Store) DeleteSession(tokenHash string) error {
 // TOTPState returns the secret (pending or active), whether it is enabled and the last used step.
 func (s *Store) TOTPState(userID int64) (secret string, enabled bool, last int64, err error) {
 	err = s.db.QueryRow(`SELECT totp_secret,totp_enabled,totp_last FROM users WHERE id=?`, userID).Scan(&secret, &enabled, &last)
+	if err == nil {
+		secret, err = s.open(secret)
+	}
 	return
 }
 
 func (s *Store) SetTOTPPending(userID int64, secret string) error {
-	_, err := s.db.Exec(`UPDATE users SET totp_secret=?, totp_enabled=0, totp_last=0, recovery='' WHERE id=? AND totp_enabled=0`, secret, userID)
+	enc, err := s.seal(secret)
+	if err != nil {
+		return err
+	}
+	secret = enc
+	_, err = s.db.Exec(`UPDATE users SET totp_secret=?, totp_enabled=0, totp_last=0, recovery='' WHERE id=? AND totp_enabled=0`, secret, userID)
 	return err
 }
 
@@ -720,10 +730,22 @@ func (s *Store) GetSetting(key string) (string, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
-	return v, err
+	if err != nil {
+		return v, err
+	}
+	if secretSetting(key) {
+		return s.open(v)
+	}
+	return v, nil
 }
 
 func (s *Store) SetSetting(key, value string) error {
+	if secretSetting(key) {
+		var err error
+		if value, err = s.seal(value); err != nil {
+			return err
+		}
+	}
 	_, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
 	return err
 }

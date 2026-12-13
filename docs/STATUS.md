@@ -56,5 +56,9 @@ Tarih: UpCloud turları 2026-12-12/13; o turdan sonra değişen kod sonradan yen
 - `www.` vhost bloğu, www kesin NXDOMAIN ise yazılmıyor (`internal/agent/www.go`; yalnız birim testli, gerçek sunucuda denenmedi). DNS sonradan eklenirse vhost yeniden üretilene kadar www yönlenmez; her yazımda en çok 3 sn DNS beklenir.
 - Ayrıntılı sınır listeleri: `docs/history/` ve ilgili `docs/<özellik>.md`.
 
+## Sertleştirme turu (2026-12-13, gerçek VPS: UpCloud Ubuntu 22.04)
+- **Gerçek sunucuda denendi:** Caddy yönetim API'si unix sokette (reload çalışıyor, 2019 kapalı, site kullanıcısı sokete erişemiyor); panel sırlarının şifrelenmesi ve eski düz metin değerin göçü; Caddy/PHP-FPM yapılandırma izinleri 0640 (site kullanıcısı okuyamıyor, Caddy/FPM yeniden yükleniyor, site oluşturma/silme çalışıyor); sonrasında tam e2e paketi (`hosts` hariç, o bilinen ortam sorunu) 0 FAIL.
+- Yalnız Ubuntu 22.04'te denendi; Debian 12 / Ubuntu 24.04'te yeniden denenmedi. `install.sh`'i yeniden çalıştırmak eski kurulumları taşır.
+
 ## Denenmediği açıkça bilinenler
 Giden e-posta teslimi (SPF/DKIM/PTR), Cloudflare DNS (gerçek hesap), Docker uygulama mağazası, ek PHP sürümü kurulumu (gerçek `apt`), arm64, Debian 12/Ubuntu 22.04/24.04 dışındaki dağıtımlar, `get.sh` tek satırlık kurulum (sürüm dosyaları yok), gerçek GitHub/GitLab webhook'u, TOCTOU yarış zamanlaması, bazı arayüz ekranlarının gerçek veriyle elle denenmesi (yedek yöneticisi, bayi, ek SFTP hesapları, PHP kurulum).

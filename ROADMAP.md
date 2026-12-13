@@ -19,6 +19,7 @@ Güncel doğrulama durumu: `docs/STATUS.md`. Bu dosya sıradaki işleri ve açı
 - paneld açılışında askı durumu eşitlemesi; kısıtlı token'ın MCP'de yasak araçları gizlemesi; ek veritabanlarının klon/push ile taşınması; silmeden önce otomatik yedek.
 - Ülke/ASN IP engeli, dış nokta uptime yoklaması, bayiye paket atama/impersonation: yapılmadı.
 - Statik/uygulama sitelerinde taşıma sırasında yazma engellenmiyor; bakım modu WordPress'in 10 dakika kuralıyla sınırlı.
-- `www.` vhost'u DNS yokken tekrar eden doğrulama denemesi.
+- `www.` vhost'u: NXDOMAIN ise artık yazılmıyor (yalnız birim testli, gerçek sunucuda DNS'li/DNS'siz senaryo denenmedi); DNS sonradan eklenirse vhost yeniden üretilene kadar `www` yönlenmez.
+- Sertleştirme turu sonrası kalanlar (2026-12-13): ana SFTP girişi hâlâ chroot'suz (yalnız yapılandırma dosyaları ve sırlar okunamaz hale geldi; `/proc` komut satırları, paylaşımlı `/tmp` ve alan adı varlığı açık: `docs/sftp-hardening-plan.md`); cron site kullanıcısıyla serbest kabuk komutu çalıştırır (systemd sandbox gerekir); Caddy `/var/lib/caddy` altındaki TLS özel anahtarlarını sembolik bağ üzerinden sunabilecek yetkidedir (bağ taraması 5 dakikada bir, kök çözüm ayrı Caddy süreci/yalıtım); secrets.key aynı kullanıcıya ait olduğundan ele geçirilmiş paneld sırları yine okur; uzak yedek kimlik bilgileri bu şifrelemenin kapsamı dışında.
 - Eksik e2e: arayüz ekranlarının gerçek render duman testi (jsdom/Playwright kurulu değil).
 - Tarihsel "KAPATILMADI" listeleri: `docs/history/audit-2026-12.md`.
