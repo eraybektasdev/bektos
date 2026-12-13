@@ -8,8 +8,9 @@ Proje henüz alfa aşamasındadır; yalnızca `main` dalının son hali destekle
 ## Açık bildirme
 Güvenlik açığını **herkese açık issue olarak açmayın.** Bunun yerine:
 
-- GitHub'da **Security → Report a vulnerability** (özel güvenlik bildirimi) kullanın, ya da
-- `368484227+eraybektasdev@users.noreply.github.com` adresine yazın.
+- GitHub'da **Security → Report a vulnerability** (özel güvenlik bildirimi) kullanın: <https://github.com/eraybektasdev/bektos/security/advisories/new>.
+
+Herkese açık bir iletişim e-postası yayımlamıyoruz; bildirimler yalnızca bu özel kanaldan alınır.
 
 Bildirimde şunlar yardımcı olur: etkilenen bileşen (paneld, panel-agent, arayüz, kurulum betiği), tekrar adımları, etki, varsa önerilen düzeltme.
 
