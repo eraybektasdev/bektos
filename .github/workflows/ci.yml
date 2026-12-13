@@ -27,3 +27,18 @@ jobs:
         run: go vet ./...
       - name: Go testleri
         run: go test ./...
+      - name: gofmt (biçimlenmemiş dosya varsa başarısız)
+        run: |
+          out=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$out" ]; then echo "gofmt gerekli:"; echo "$out"; exit 1; fi
+      - name: Go bağımlılık/stdlib açıkları (govulncheck)
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: npm bağımlılık açıkları (üretim, yüksek ve üstü)
+        run: cd web && npm audit --omit=dev --audit-level=high
+
+  shellcheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck (yalnız hata düzeyi; kurulum betikleri root çalışır)
+        run: shellcheck -S error install/*.sh test/*.sh

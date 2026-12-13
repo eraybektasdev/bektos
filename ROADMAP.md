@@ -8,6 +8,8 @@ Güncel doğrulama durumu: `docs/STATUS.md`. Bu dosya sıradaki işleri ve açı
 3. Sürüm süreci: ilk herkese açık sürüm (`.github/workflows/release.yml`), depo herkese açılınca `install/get.sh` tek satırlık kurulumunu gerçek sürümle dene.
 4. Yan dallar `feat/g3-izleme` ve `feat/g3-kurulum` (alternatif uygulamalar): karşılaştırma raporuna göre birleştirme kararı (ionCube gibi parçalar alınabilir).
 5. Dokümantasyon: belge adlarının tutarlılığı (P2, henüz yapılmadı).
+6. Arayüz: ilk kullanım kontrol listesi ve aranabilir "Tüm araçlar" sayfası.
+7. Test: `e2e-hosts` (panel alan adı varsayımı) ve `e2e-sftp2` (betik sırası) ortam bağımlılıklarını gider.
 
 ## Açık teknik boşluklar
 - **Caddy sembolik bağı izler** (kök çözüm yok): `/srv/sites` için `nosymfollow` ya da ayrıcalıksız ikinci Caddy süreci düşünüldü, gerçek sunucuda denenmeden uygulanmadı. Ayrıntılı plan, saldırı yüzeyi tablosu ve doğrulama adımları: [docs/sftp-hardening-plan.md](docs/sftp-hardening-plan.md).

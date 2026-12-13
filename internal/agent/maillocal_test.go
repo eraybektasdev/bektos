@@ -196,14 +196,14 @@ func TestSendmailWrapperCountsWhatPostfixDelivers(t *testing.T) {
 		return strings.Join(a, ", ")
 	}
 	cases := map[string]string{
-		"Resent-To":                             "To: a@x.com\r\nResent-To: " + many(10) + "\r\nSubject: s\r\n\r\nx\r\n",
-		"Resent-Bcc":                            "To: a@x.com\nresent-bcc: " + many(10) + "\nSubject: s\n\nx\n",
-		"Bcc ile iki nokta arası boşluk":        "To: a@x.com\nBcc : " + many(10) + "\nSubject: s\n\nx\n",
-		"To ile iki nokta arası sekme":          "To\t: " + many(10) + "\nSubject: s\n\nx\n",
-		"Cc büyük harf, boşluklu":               "To: a@x.com\nCC  : " + many(10) + "\n\nx\n",
-		"Apparently-To":                         "To: a@x.com\nApparently-To: " + many(10) + "\n\nx\n",
-		"yalnız boşluk satırı başlığı bitirmez": "To: a@x.com\n \nBcc: " + many(10) + "\nSubject: s\n\nx\n",
-		"CRLF, yalnız boşluk satırı başlığı bitirmez":    "To: a@x.com\r\nSubject: s\r\n \r\nBcc: " + many(10) + "\r\n\r\nx\r\n",
+		"Resent-To":                                   "To: a@x.com\r\nResent-To: " + many(10) + "\r\nSubject: s\r\n\r\nx\r\n",
+		"Resent-Bcc":                                  "To: a@x.com\nresent-bcc: " + many(10) + "\nSubject: s\n\nx\n",
+		"Bcc ile iki nokta arası boşluk":              "To: a@x.com\nBcc : " + many(10) + "\nSubject: s\n\nx\n",
+		"To ile iki nokta arası sekme":                "To\t: " + many(10) + "\nSubject: s\n\nx\n",
+		"Cc büyük harf, boşluklu":                     "To: a@x.com\nCC  : " + many(10) + "\n\nx\n",
+		"Apparently-To":                               "To: a@x.com\nApparently-To: " + many(10) + "\n\nx\n",
+		"yalnız boşluk satırı başlığı bitirmez":       "To: a@x.com\n \nBcc: " + many(10) + "\nSubject: s\n\nx\n",
+		"CRLF, yalnız boşluk satırı başlığı bitirmez": "To: a@x.com\r\nSubject: s\r\n \r\nBcc: " + many(10) + "\r\n\r\nx\r\n",
 	}
 	for name, msg := range cases {
 		e := newWrapperEnv(t, 5, 3600)

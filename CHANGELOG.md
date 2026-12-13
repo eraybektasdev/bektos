@@ -5,6 +5,10 @@ Güncel durum ve doğrulama bilgisi için `docs/STATUS.md`.
 
 ## [Unreleased]
 
+### Güvenlik
+- Go 1.27.5'e geçildi (govulncheck: `net/http`, `http2`, `encoding/json` standart kütüphane açıkları); `postcss` >= 8.5.35 zorlandı (npm audit, yüksek).
+- CI artık `gofmt`, `govulncheck`, `npm audit` ve `shellcheck` çalıştırıyor.
+
 ### Eklendi
 - Sürüm altyapısı: `v*` etiketinde GitHub Actions ile linux/amd64 ve linux/arm64 paketleri, `SHA256SUMS` ve GitHub Sürümü (`.github/workflows/release.yml`); `install/get.sh` tek satırlık kurucu (SHA-256 doğrulamalı); `make release-tarball`, `make version`. Bu hat henüz gerçek bir etiketle denenmedi; depo özel olduğu için tek satırlık kurulum sürümler herkese açılana kadar çalışmaz. arm64 deneyseldir.
 

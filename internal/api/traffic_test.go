@@ -300,7 +300,9 @@ func TestTrafficDeleteDuringCollect(t *testing.T) {
 	go func() { srv.collectTraffic(time.Now(), 0); close(collected) }()
 	<-prov.entered // alan adı listesi alındı, ajan çağrısı sürüyor
 	deleted := make(chan int)
-	go func() { deleted <- do(t, h, "DELETE", fmt.Sprintf("/api/v1/sites/%d?confirm_domain=%s", gone.ID, gone.Domain), "", ck).Code }()
+	go func() {
+		deleted <- do(t, h, "DELETE", fmt.Sprintf("/api/v1/sites/%d?confirm_domain=%s", gone.ID, gone.Domain), "", ck).Code
+	}()
 	time.Sleep(100 * time.Millisecond) // eski kodda silme bu arada biterdi
 	close(prov.release)
 	<-collected

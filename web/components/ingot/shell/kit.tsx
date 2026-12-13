@@ -153,7 +153,7 @@ export function AppShell({ brand, brandLogo, layout, rail, nav, footer = [], pag
                   <p className="ig-sb-label ig-hide-c">{g}</p>
                   {primary.map((n) => <NavBtn key={n.id} n={n} />)}
                   {!!extra.length && <>
-                    {!collapsed && <button className="ig-nav ig-nav-more" aria-expanded={expanded} aria-controls={groupId} onClick={() => setExpandedGroups((v) => ({ ...v, [g]: !expanded }))}>
+                    {!collapsed && <button className="ig-nav ig-nav-more" title={extra.map((n) => n.label).join(" · ")} aria-expanded={expanded} aria-controls={groupId} onClick={() => setExpandedGroups((v) => ({ ...v, [g]: !expanded }))}>
                       <I.LayoutGrid size={15} /><span className="ig-nav-label">{primary.length ? "Diğer araçlar" : "Tüm araçlar"}</span><span className="ig-nav-extra-count">{extra.length}</span><I.ChevronDown size={13} style={{ transform: expanded ? "rotate(180deg)" : undefined }} />
                     </button>}
                     <div id={groupId} className="ig-sb-extra" hidden={!expanded && !collapsed}>{extra.map((n) => <NavBtn key={n.id} n={n} />)}</div>
