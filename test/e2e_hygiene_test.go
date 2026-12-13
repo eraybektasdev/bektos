@@ -43,11 +43,8 @@ func TestEveryOutHasAScript(t *testing.T) {
 			t.Errorf("%s: betiği yok (yetim çıktı kanıt sayılmaz; betiği ekleyin ya da dosyayı silin)", o)
 		}
 	}
-	for o := range knownOrphanOut {
-		if _, err := os.Stat(o); err != nil {
-			t.Errorf("knownOrphanOut'ta artık var olmayan dosya: %s (listeden çıkarın)", o)
-		}
-	}
+	// *.out dosyaları .gitignore'dadır: temiz bir checkout'ta (CI) hiç yoktur, bu yüzden knownOrphanOut'taki
+	// girdilerin diskte bulunması beklenmez.
 }
 
 func TestE2ERunnerExists(t *testing.T) {
