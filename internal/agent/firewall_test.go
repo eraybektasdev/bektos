@@ -102,7 +102,7 @@ func strict(ports ...int) *sites.FirewallConfig {
 }
 
 func TestRenderRuleset(t *testing.T) {
-	r := renderRuleset(sites.FirewallConfig{DefaultDeny: true, Blocked: []string{"203.0.113.7", "198.51.100.0/24", "2001:db8::/32"}}, []int{22, 80, 443, 8443})
+	r := renderRuleset(sites.FirewallConfig{DefaultDeny: true, Blocked: []string{"203.0.113.7", "198.51.100.0/24", "2001:db8::/32"}}, []int{22, 80, 443, 8443}, nil)
 	for _, want := range []string{"add table inet bektos\ndelete table inet bektos", "elements = { 203.0.113.7, 198.51.100.0/24 }", "elements = { 2001:db8::/32 }",
 		"ip saddr @blocked4 drop", "ct state established,related accept", "iif lo accept", "tcp dport { 22, 80, 443, 8443 } accept", "udp dport 443 accept", "\t\tdrop\n"} {
 		if !strings.Contains(r, want) {
@@ -113,7 +113,7 @@ func TestRenderRuleset(t *testing.T) {
 		t.Fatal("kurulu bağlantılar port kurallarından önce kabul edilmeli")
 	}
 	// blocklist only: policy stays accept, no port rules, no final drop
-	r = renderRuleset(sites.FirewallConfig{Blocked: []string{"203.0.113.7"}}, []int{22})
+	r = renderRuleset(sites.FirewallConfig{Blocked: []string{"203.0.113.7"}}, []int{22}, nil)
 	if strings.Contains(r, "dport") || strings.Contains(r, "\t\tdrop\n") || !strings.Contains(r, "policy accept") {
 		t.Fatalf("yalnızca engelleme listesi modu:\n%s", r)
 	}
@@ -344,5 +344,67 @@ func TestMaybeLogForNewVhosts(t *testing.T) {
 	h.files[logSnippet] = "x"
 	if !strings.Contains(l.maybeLog(context.Background(), c, "yeni.com"), logImport) {
 		t.Fatal("koruma açıkken yeni site günlüğü içermeli")
+	}
+}
+
+func TestEgressMeasurementNeverDrops(t *testing.T) {
+	r := renderRuleset(sites.FirewallConfig{EgressLog: true}, []int{22}, []int{1001, 1007})
+	for _, want := range []string{"set site_uids {\n\t\ttype uid\n\t\telements = { 1001, 1007 }", "counter egr_private {", "chain output {", "policy accept",
+		"meta skuid @site_uids jump egress_measure", "bektos-egress lo: ", "bektos-egress private: ", "bektos-egress smtp: ", "oif lo tcp dport { 3306, 6379 }"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("eksik %q:\n%s", want, r)
+		}
+	}
+	// the measurement must never carry a verdict other than accept
+	meas := r[strings.Index(r, "chain egress_measure"):]
+	for _, bad := range []string{"drop", "reject", "queue", "dnat", "snat", "redirect"} {
+		if strings.Contains(meas, bad) {
+			t.Errorf("ölçüm kipinde %q olmamalı:\n%s", bad, meas)
+		}
+	}
+	if strings.Index(r, "set site_uids") > strings.Index(r, "chain egress_measure") || strings.Index(r, "chain egress_measure") > strings.Index(r, "chain output") {
+		t.Fatal("küme ve sayaçlar zincirlerden, alt zincir da çağıranından önce tanımlanmalı")
+	}
+	// off by default: the ruleset is exactly what it was before the feature
+	if off := renderRuleset(sites.FirewallConfig{Blocked: []string{"203.0.113.7"}}, []int{22}, []int{1001}); strings.Contains(off, "egress") || strings.Contains(off, "site_uids") || strings.Contains(off, "chain output") {
+		t.Fatalf("kapalıyken çıkış kuralı olmamalı:\n%s", off)
+	}
+	// empty uid set renders without an elements line (nft rejects `elements = {  }`)
+	if e := renderRuleset(sites.FirewallConfig{EgressLog: true}, nil, nil); strings.Contains(e, "elements = {  }") || !strings.Contains(e, "set site_uids") {
+		t.Fatalf("boş küme:\n%s", e)
+	}
+}
+
+func TestEgressApplyKeepsTableAndSyncsUIDs(t *testing.T) {
+	l, h := newFW()
+	h.fakeHost.files[fwState] = `{"egress_log":true,"ports":[],"blocked":[]}`
+	h.loaded = true
+	l.EgressSync()
+	var script string
+	for i, c := range h.fakeHost.cmds {
+		if strings.HasPrefix(c, "nft -f -") {
+			script = h.fakeHost.stdins[i]
+		}
+	}
+	if !strings.HasPrefix(script, "flush set inet bektos site_uids\n") {
+		t.Fatalf("küme önce boşaltılmalı: %q", script)
+	}
+	// off: nothing is touched
+	l2, h2 := newFW()
+	h2.loaded = true
+	l2.EgressSync()
+	for _, c := range h2.fakeHost.cmds {
+		if strings.HasPrefix(c, "nft -f -") {
+			t.Fatalf("ölçüm kapalıyken nft çağrılmamalı: %s", c)
+		}
+	}
+	// applying only the measurement flag loads a table (it is not "nothing to enforce")
+	l3, h3 := newFW()
+	res, err := l3.Firewall(sites.FirewallOp{Op: "apply", Config: &sites.FirewallConfig{EgressLog: true}, PanelPort: 8443})
+	if err != nil || !h3.loaded {
+		t.Fatalf("tablo yüklenmeli: %v %+v", err, res)
+	}
+	if res.Pending {
+		t.Fatal("ölçüm kipi onay beklememeli (hiçbir şeyi düşürmez)")
 	}
 }

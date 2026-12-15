@@ -2994,5 +2994,15 @@
  "Açıkken oturum sunucunun diğer dosyalarını (yapılandırma, geçici klasörler, süreç listesi) görmez ve sitenizin klasöründe başlar. Mutlak yollu sembolik bağlar (Node.js sitelerindeki ": "When on, the session cannot see the server's other files (configuration, temporary folders, process list) and starts in your site's folder. Symbolic links with absolute paths (such as ",
  "Kilitleniyor…": "Locking…",
  "Kilit kaldırılıyor…": "Removing lock…",
- "gibi) bu görünümde kırık görünür. Sonraki bağlantıdan itibaren geçerlidir.": "on Node.js sites) look broken in this view. Applies from the next connection."
+ "gibi) bu görünümde kırık görünür. Sonraki bağlantıdan itibaren geçerlidir.": "on Node.js sites) look broken in this view. Applies from the next connection.",
+ "Çıkış ölçümü": "Outbound traffic measurement",
+ "Site kullanıcılarının sunucudan dışarı çıkan trafiğini yalnızca sayar ve günlüğe yazar; hiçbir şeyi engellemez. Başka sitelerin yerel portlarına, özel ağlara ve e-posta portlarına giden bağlantıları gösterir. Yeni bir site en geç bir dakika içinde ölçülmeye başlar.": "Only counts and logs the traffic site users send out of the server; it blocks nothing. Shows connections to other sites' local ports, private networks and mail ports. A new site is measured within a minute at the latest.",
+ "Çıkış ölçümü ayarlanıyor…": "Updating outbound measurement…",
+ "Yerel başka port (diğer siteler, panel)": "Other local port (other sites, panel)",
+ "Yerel veritabanı ve Redis": "Local database and Redis",
+ "Yerel DNS": "Local DNS",
+ "Özel ağlar ve meta veri adresi": "Private networks and metadata address",
+ "E-posta portları (25/465/587)": "Mail ports (25/465/587)",
+ "Paket sayıları kurallar yeniden uygulanınca sıfırlanır. Hangi kullanıcının hangi porta bağlandığını görmek için sunucuda kernel günlüğüne bakın: bektos-egress öneki.": "Packet counts reset when the rules are re-applied. To see which user connected to which port, check the kernel log on the server: bektos-egress prefix.",
+ "Tamam.": "Done."
 }

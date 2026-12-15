@@ -6,6 +6,7 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ### Eklendi
 
+- Güvenlik duvarı sayfasında "Çıkış ölçümü": site kullanıcılarının sunucudan dışarı çıkan trafiğini (başka sitelerin yerel portları, özel ağlar ve meta veri adresi, e-posta portları) yalnızca sayar ve kernel günlüğüne yazar; hiçbir şeyi engellemez. Varsayılan kapalı. Plan: [docs/egress-plan.md](docs/egress-plan.md).
 - Zamanlı görevler artık systemd sandbox'ı içinde çalışır: site klasörü dışına yazma yok, her görevin kendi `/tmp`'si var, başka süreçler görünmez, yeni yetki kazanılamaz, bellek 1 GB, görev sayısı 512 ve süre 1 saatle sınırlı. Komut cron satırına girmez, kök sahipli bir betikte tutulur. Önceki çalışması süren görev atlanır ve sistem günlüğüne yazılır. Mevcut görevler ajan açılırken otomatik yeni biçime çevrilir. Ubuntu 24.04'te `test/e2e-cron-sandbox.sh` ile denendi.
 - Ana SFTP girişi için site başına isteğe bağlı "Yalnızca site klasörünü göster" kilidi. Oturum `/srv/sites` içine kilitlenir ve sitenin kendi klasöründe başlar. Varsayılan kapalıdır. Ubuntu 24.04'te gerçek sunucuda `test/e2e-sftp.sh` ile denendi. Kilit açıkken yedekten geri yükleme, klon ve silme akışları da `test/e2e-sftp-chroot-flows.sh` ile denendi.
 
