@@ -365,7 +365,8 @@ func (l *Linux) moveRename(ctx context.Context, old string, op sites.MoveOp) (re
 				if e := l.H.WriteFile(cronState+"/"+nw+".json", b, 0o600); e != nil {
 					return fail(e)
 				}
-				if e := l.H.WriteFile(cronDir+"/bektos-"+newID, []byte(cronFile(newID, dir, newHome+"/cron.log", jobs)), 0o644); e != nil {
+				if e := l.cronInstall(ctx, newID, newHome, dir, jobs); e != nil {
+					l.cronUninstall(ctx, newID)
 					_ = l.H.Remove(cronState + "/" + nw + ".json")
 					return fail(e)
 				}

@@ -292,7 +292,7 @@ func (l *Linux) deprovisionLocked(ctx context.Context, domain string) error {
 	l.removeRedirects(ctx, domain)
 	l.removeHosts(ctx, domain)                                  // alt alan adı / park / ek alan adı vhost'ları
 	_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", pageDir(domain)) // özel hata sayfaları
-	keep(l.H.Remove(cronDir + "/bektos-" + id))
+	l.cronUninstall(ctx, id)
 	keep(l.H.Remove(cronState + "/" + domain + ".json"))
 	l.cleanupSuspended(domain)
 	_, _ = l.H.Run(ctx, "", "systemctl", "reload", "caddy")

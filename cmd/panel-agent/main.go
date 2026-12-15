@@ -24,6 +24,10 @@ func main() {
 	if n := agent.TightenConfigModes(); n > 0 {
 		log.Printf("%d Caddy/PHP-FPM yapılandırma dosyasının izni daraltıldı (0640)", n)
 	}
+	lin := &agent.Linux{H: agent.OSHost{}, LookupHost: net.DefaultResolver.LookupHost}
+	if n := lin.CronReconcile(); n > 0 {
+		log.Printf("%d sitenin zamanlı görevleri sınırlı (systemd-run) biçime çevrildi", n)
+	}
 	log.Printf("panel-agent %s üzerinde dinliyor", *sock)
-	log.Fatal(agent.Serve(*sock, *group, &agent.Linux{H: agent.OSHost{}, LookupHost: net.DefaultResolver.LookupHost}))
+	log.Fatal(agent.Serve(*sock, *group, lin))
 }

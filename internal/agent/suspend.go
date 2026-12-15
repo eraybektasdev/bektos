@@ -335,11 +335,11 @@ func (l *Linux) suspendOff(ctx context.Context, domain, home string, st suspendS
 			if st.Kind == "wordpress" {
 				dir = home + "/public"
 			}
-			cronPath := cronDir + "/bektos-" + id
-			if e := l.H.WriteFile(cronPath, []byte(cronFile(id, dir, home+"/cron.log", jobs)), 0o644); e != nil {
+			if e := l.cronInstall(ctx, id, home, dir, jobs); e != nil {
+				l.cronUninstall(ctx, id)
 				return fail(e)
 			}
-			undo = append(undo, func() { _ = l.H.Remove(cronPath) })
+			undo = append(undo, func() { l.cronUninstall(ctx, id) })
 			step("zamanlı görevler geri getirildi")
 		}
 	}
