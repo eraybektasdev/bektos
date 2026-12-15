@@ -84,6 +84,8 @@ En sağlam yalıtım ama FPM ve Node için büyük mimari değişiklik. Önerilm
 
 Ölçüm kipi uygulandı ve Ubuntu 24.04'te `test/e2e-egress-measure.sh` ile denendi (0 başarısız): [firewall.md](firewall.md). Bu, 4. soruyu cevapladı: **UpCloud meta veri hizmeti site kullanıcısından erişilebilir** (`/metadata/v1/` açıldı; içinde `public_keys`, `network/`, `storage/` var; kullanıcı verisi alanı bakılmadı). Düşüren filtre ve gerçek iş yükünde (WordPress + Redis + Node + cron) ölçüm henüz yapılmadı; 1-3. sorular açık.
 
+Meta veri engeli de uygulandı (ayrı anahtar, `169.254.0.0/16` + `fd00:ec2::254`, yalnızca site uid'leri, `reject`): [firewall.md](firewall.md). Özel ağ aralıkları bilerek **engellenmedi**: meşru özel ağ veritabanı/Redis bağlantılarını bozabilir; önce gerçek iş yükünde ölçülmeli. Yerel port (kiracılar arası) filtresi de henüz yok.
+
 ## 5. Uygulama sırası ve doğrulama (öneri)
 
 1. **Ölçüm kipi önce.** `site_uids` kümesi + `output` zincirinde yalnızca `counter log prefix "bektos-egress "` kuralları (düşürme yok). Gerçek sunucuda WordPress, Redis, Node ve cron ile bir gün çalıştırıp neyin eşleştiğine bakılır. Bu, açık soruların çoğunu **ölçerek** kapatır.

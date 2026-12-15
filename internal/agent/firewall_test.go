@@ -408,3 +408,54 @@ func TestEgressApplyKeepsTableAndSyncsUIDs(t *testing.T) {
 		t.Fatal("ölçüm kipi onay beklememeli (hiçbir şeyi düşürmez)")
 	}
 }
+
+func TestEgressBlockMetaRules(t *testing.T) {
+	// block only: reject rules for site users, no measurement chain, nothing else touched
+	r := renderRuleset(sites.FirewallConfig{EgressBlockMeta: true}, []int{22}, []int{1001})
+	for _, want := range []string{"set site_uids", "elements = { 1001 }", "chain output {", "policy accept",
+		"meta skuid @site_uids ip daddr 169.254.0.0/16 counter name egr_meta_blocked reject", "ip6 daddr fd00:ec2::254"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("eksik %q:\n%s", want, r)
+		}
+	}
+	if strings.Contains(r, "egress_measure") || strings.Contains(r, "bektos-egress") {
+		t.Fatalf("yalnızca engel açıkken ölçüm zinciri olmamalı:\n%s", r)
+	}
+	out := r[strings.Index(r, "chain output"):]
+	if strings.Contains(out, "drop") || strings.Count(out, "reject") != 2 {
+		t.Fatalf("yalnızca iki reject kuralı beklenir:\n%s", out)
+	}
+	// every blocking rule is limited to site users: root, Caddy and the panel must never match
+	for _, ln := range strings.Split(out, "\n") {
+		if strings.Contains(ln, "reject") && !strings.Contains(ln, "meta skuid @site_uids") {
+			t.Fatalf("reject kuralı site kullanıcılarıyla sınırlı değil: %s", ln)
+		}
+	}
+	// both on: the block comes BEFORE the measurement jump, and the sub-chain is defined before the output chain
+	b := renderRuleset(sites.FirewallConfig{EgressLog: true, EgressBlockMeta: true}, nil, nil)
+	if !(strings.Index(b, "reject") < strings.Index(b, "jump egress_measure") && strings.Index(b, "chain egress_measure") < strings.Index(b, "chain output")) {
+		t.Fatalf("sıra yanlış:\n%s", b)
+	}
+	// off: nothing
+	if o := renderRuleset(sites.FirewallConfig{Blocked: []string{"203.0.113.7"}}, nil, nil); strings.Contains(o, "reject") || strings.Contains(o, "site_uids") {
+		t.Fatalf("kapalıyken kural olmamalı:\n%s", o)
+	}
+	// the flag alone keeps the table loaded and needs no confirmation (admin access is unaffected)
+	l, h := newFW()
+	res, err := l.Firewall(sites.FirewallOp{Op: "apply", Config: &sites.FirewallConfig{EgressBlockMeta: true}, PanelPort: 8443})
+	if err != nil || !h.loaded || res.Pending {
+		t.Fatalf("tablo yüklenmeli, onay istememeli: %v %+v", err, res)
+	}
+	// and the uid set is kept fresh for it
+	l2, h2 := newFW()
+	h2.fakeHost.files[fwState] = `{"egress_block_meta":true,"ports":[],"blocked":[]}`
+	h2.loaded = true
+	l2.EgressSync()
+	found := false
+	for _, c := range h2.fakeHost.cmds {
+		found = found || strings.HasPrefix(c, "nft -f -")
+	}
+	if !found {
+		t.Fatal("yalnızca engel açıkken de uid kümesi yenilenmeli")
+	}
+}

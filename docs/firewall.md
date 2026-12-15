@@ -18,6 +18,9 @@ Kuruluysa jail listesi, elle ban/unban görünür. **WordPress giriş koruması:
 ## Çıkış ölçümü
 Site kullanıcılarının (PHP, Node, cron) sunucudan **dışarı** çıkan trafiğini yalnızca sayar ve günlüğe yazar; hiçbir şeyi engellemez, onay süresi istemez. Varsayılan kapalı. Sayılanlar: başka yerel porta bağlantı (diğer siteler, panel), yerel veritabanı/Redis, yerel DNS, özel ağlar ve meta veri adresi (`169.254.169.254`), e-posta portları (25/465/587). Sayaçlar sayfada görünür; hangi kullanıcının hangi porta bağlandığı kernel günlüğünde: `journalctl -k | grep bektos-egress` (saniyede en fazla 10 satır). Yeni bir site en geç bir dakika içinde ölçülür. Amaç, [docs/egress-plan.md](egress-plan.md)'deki düşüren filtreyi açmadan önce meşru trafiği görmektir. Gerçek sunucuda ilk denemede UpCloud meta veri hizmetine site kullanıcısının erişebildiği görüldü.
 
+### Meta veri adresini engelle
+Ayrı bir anahtar (varsayılan kapalı). Açıkken yalnızca **site kullanıcılarının** `169.254.0.0/16` (bulut sağlayıcısının sunucu bilgisi hizmeti, ör. `169.254.169.254`) ve `fd00:ec2::254` adreslerine bağlantıları reddedilir (hızlı hata, zaman aşımı beklenmez). Root, Caddy, panel ve yönetici etkilenmez; onay süresi istemez. Ölçüm kipiyle birlikte de kullanılabilir. Sitelerin bu adrese gitmesi gerekmez; ancak bazı sağlayıcı ajanlarına dayanan özel bir uygulamanız varsa önce ölçüm kipiyle bakın. Özel ağ aralıkları (10/8, 172.16/12, 192.168/16) **engellenmez**: sitelerin özel ağdaki bir veritabanına bağlanması meşrudur; önce ölçülmelidir.
+
 ## Güvenlik ve sınırlar
 - Değişiklikler yalnızca tarayıcı oturumuyla yapılır; API token'ı (AI ajan) durumu okuyabilir (`get_firewall_status`) ama değiştiremez.
 - Bulut sağlayıcınızın kendi güvenlik duvarı ayrıdır ve bundan önce çalışır.
