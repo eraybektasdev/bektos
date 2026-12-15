@@ -6,7 +6,8 @@
 
 - **Temiz sunucu** — `install.sh` Ubuntu 22.04, Ubuntu 24.04 ve Debian 12 üzerinde denendi.
 - **Mevcut kurulum** — Ubuntu 24.04’te `get.sh` ile v0.1.0 arşivinin SHA-256 özeti doğrulandı. Kurulum başarıyla tamamlandı, servisler çalıştı ve mevcut site HTTP 200 döndürdü.
-- **Doğrulanmayanlar** — Temiz bir VPS’te `get.sh` ile ilk kurulum ve arm64 üzerinde çalıştırma. arm64 paketi deneyseldir.
+- **Temiz kurulum** — Yeni açılmış Ubuntu 24.04 (amd64) sunucuda `get.sh` ile ilk kurulum denendi (2026-12-15). SHA-256 doğrulandı, `bektos`, `bektos-agent`, Caddy, MariaDB, PHP-FPM ve fail2ban çalıştı, Caddy yönetim soketi 0600 oldu. Gerçek alan adıyla oluşturulan siteye Let’s Encrypt sertifikası alındı ve HTTPS 200 döndü. İlk kullanım kontrol listesinin okuduğu DNS, SSL ve yedek verileri bu sitede API üzerinden doğrulandı; arayüzde görünüşü yalnızca yerel dry-run panelde denendi.
+- **Doğrulanmayanlar** — arm64 üzerinde çalıştırma (UpCloud’da ARM planı bulunmadığı için denenemedi). arm64 paketi deneyseldir.
 
 ## Bilinen sınırlamalar
 

@@ -49,7 +49,7 @@ Paneli kendi alan adınızdan HTTPS ile açmak için [panel ayarlarına](docs/pa
 
 ### Hızlı kurulum
 
-`get.sh` son sürümün işlemcinize uygun paketini indirir ve SHA-256 özetini doğrular. Bu yöntem Ubuntu 24.04’te mevcut bir kurulum üzerinde denendi. Temiz sunucuda ilk kurulum için yukarıdaki sürüm adımlarını kullanın.
+`get.sh` son sürümün işlemcinize uygun paketini indirir ve SHA-256 özetini doğrular. Bu yöntem Ubuntu 24.04’te (amd64) hem temiz sunucuda ilk kurulum hem de mevcut kurulumun üstüne yükseltme olarak denendi. arm64 paketi henüz bir sunucuda denenmedi.
 
 ```bash
 curl -fsSL https://github.com/eraybektasdev/bektos/releases/latest/download/get.sh | sudo bash
