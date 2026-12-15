@@ -15,15 +15,15 @@ import (
 // nftables table gets an `output` chain that looks ONLY at packets sent by site users (uid set `site_uids`; a positive match) and, for
 // the three groups a later filter would drop, counts and logs them. Nothing is dropped or rejected: the chain's
 // policy is accept and no rule has a verdict other than accept. Log lines carry the prefix "bektos-egress" and go to
-// the kernel log (journalctl -k | grep bektos-egress).
+// the kernel log (journalctl -k | grep bektos-egress), with the sending uid (`flags skuid`: UID=...).
 const egressChain = "\tchain egress_measure {\n" +
 	"\t\tct state established,related accept\n" +
 	"\t\toif lo tcp dport { 3306, 6379 } counter name egr_lo_db accept\n" +
 	"\t\toif lo meta l4proto { tcp, udp } th dport 53 counter name egr_lo_dns accept\n" +
-	"\t\toif lo counter name egr_lo_other limit rate 10/second burst 20 packets log prefix \"bektos-egress lo: \" accept\n" +
-	"\t\tip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } counter name egr_private limit rate 10/second burst 20 packets log prefix \"bektos-egress private: \" accept\n" +
-	"\t\tip6 daddr { fc00::/7, fe80::/10 } counter name egr_private limit rate 10/second burst 20 packets log prefix \"bektos-egress private: \" accept\n" +
-	"\t\ttcp dport { 25, 465, 587 } counter name egr_smtp limit rate 10/second burst 20 packets log prefix \"bektos-egress smtp: \" accept\n" +
+	"\t\toif lo counter name egr_lo_other limit rate 10/second burst 20 packets log prefix \"bektos-egress lo: \" flags skuid accept\n" +
+	"\t\tip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } counter name egr_private limit rate 10/second burst 20 packets log prefix \"bektos-egress private: \" flags skuid accept\n" +
+	"\t\tip6 daddr { fc00::/7, fe80::/10 } counter name egr_private limit rate 10/second burst 20 packets log prefix \"bektos-egress private: \" flags skuid accept\n" +
+	"\t\ttcp dport { 25, 465, 587 } counter name egr_smtp limit rate 10/second burst 20 packets log prefix \"bektos-egress smtp: \" flags skuid accept\n" +
 	"\t}\n"
 
 // egressMetaRules rejects (not silently drops: apps fail fast instead of hanging) site users' packets to the metadata

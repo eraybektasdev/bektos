@@ -355,6 +355,9 @@ func TestEgressMeasurementNeverDrops(t *testing.T) {
 			t.Errorf("eksik %q:\n%s", want, r)
 		}
 	}
+	if strings.Count(r, "flags skuid") != 4 {
+		t.Errorf("her günlük kuralı gönderen uid'i de yazmalı (flags skuid):\n%s", r)
+	}
 	// the measurement must never carry a verdict other than accept
 	meas := r[strings.Index(r, "chain egress_measure"):]
 	for _, bad := range []string{"drop", "reject", "queue", "dnat", "snat", "redirect"} {
