@@ -403,12 +403,12 @@ export type Column<T> = { key: string; label: string; render: (row: T) => ReactN
  * Data table with everything wired: optional status tabs (counts included), search, a sortable column, pagination,
  * a row menu and row click. Keep pageSize at 5 for a small table on an overview.
  */
-export function DataTable<T extends { id: string }>({ title, rows, columns, tabs, searchText, pageSize = 15, actions, onRowClick, empty = "Henüz bir şey yok.", toolbar, onView, loading = false }: {
+export function DataTable<T extends { id: string }>({ title, rows, columns, tabs, searchText, initialSearch = "", pageSize = 15, actions, onRowClick, empty = "Henüz bir şey yok.", toolbar, onView, loading = false }: {
   title?: string; rows: T[]; columns: Column<T>[]; tabs?: { label: string; value: (row: T) => string; options: string[] }; searchText?: (row: T) => string;
-  pageSize?: number; actions?: (row: T) => RowAction[]; onRowClick?: (row: T) => void; empty?: string; toolbar?: ReactNode; onView?: (page: T[], filtered: T[]) => void; loading?: boolean;
+  initialSearch?: string; pageSize?: number; actions?: (row: T) => RowAction[]; onRowClick?: (row: T) => void; empty?: string; toolbar?: ReactNode; onView?: (page: T[], filtered: T[]) => void; loading?: boolean;
 }) {
   const [tab, setTab] = useState("Tümü");
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialSearch);
   const sortable = columns.find((c) => c.sort);
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [asc, setAsc] = useState(true);

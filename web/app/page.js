@@ -73,12 +73,14 @@ function Dashboard({ user, onLogout }) {
   const [pageRaw, setPageRaw] = useState(start.page || (isScoped(user.role) ? "sites" : "home"));
   const [siteId, setSiteId] = useState(start.siteId);
   const [sub, setSub] = useState(start.sub); // site sekmesi ya da ayarlar sekmesi
-  const setPage = useCallback((p) => { setPageRaw(p); setSub(""); }, []);
+  const [sslFilter, setSslFilter] = useState("");
+  const setPage = useCallback((p) => { setPageRaw(p); setSub(""); setSslFilter(""); }, []);
   const page = safePage(pageRaw, user.role); // bilinmeyen/yetkisiz sayfa kimliği home/sites'a düşer
   const [sites, setSites] = useState([]); const [vs, setVs] = useState(null); const [tokens, setTokens] = useState([]); const [rm, setRm] = useState(null); const [me, setMe] = useState(user);
   const [err, setErr] = useState(""); const [okMsg, setOkMsg] = useState(""); const [busyMsg, setBusyMsg] = useState("");
   const [res, setRes] = useState(null); // {title, steps, creds}
   const [sitesLoaded, setSitesLoaded] = useState(false);
+  const [sitesFailed, setSitesFailed] = useState(false);
   const [bkRev, setBkRev] = useState(0); const bumpBk = () => setBkRev((n) => n + 1); // site sayfasındaki yedek listesini yenilet
   const [bk, setBk] = useState(null); const [cl, setCl] = useState(null); const [pu, setPu] = useState(null); const [dbi, setDbi] = useState(null); const [logs, setLogs] = useState(null); const [report, setReport] = useState(null);
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
@@ -107,11 +109,25 @@ function Dashboard({ user, onLogout }) {
   }, [page, pageRaw, siteId, sub]);
   // Adres -> durum: geri/ileri düğmesi ya da elle değiştirilen adres.
   useEffect(() => {
-    const on = () => { const r = parseHash(location.hash); if (!r.page) return; setPageRaw(r.page); setSiteId(r.siteId); setSub(r.sub); };
+    const on = () => { const r = parseHash(location.hash); if (!r.page) return; setPageRaw(r.page); setSslFilter(""); setSiteId(r.siteId); setSub(r.sub); };
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
-  const load = useCallback(() => api("/sites").then((r) => { setSites(r); setSitesLoaded(true); }).catch((x) => { setErr(x.message); setSitesLoaded(true); }), []);
+  const sitesRequest = useRef(0);
+  const load = useCallback(async () => {
+    const id = ++sitesRequest.current;
+    try {
+      const list = await api("/sites");
+      if (id !== sitesRequest.current) return;
+      setSites(list || []);
+      setSitesFailed(false);
+    } catch (e) {
+      if (id !== sitesRequest.current) return;
+      setErr(e.message);
+      setSitesFailed(true);
+    }
+    setSitesLoaded(true);
+  }, []);
   const loadVuln = useCallback(() => api("/vuln").then(setVs).catch(() => {}), []);
   const loadTokens = useCallback(() => api("/tokens").then(setTokens).catch(() => {}), []);
   const rmLoad = useCallback(() => api("/remote").then(setRm).catch(() => {}), []);
@@ -236,13 +252,22 @@ function Dashboard({ user, onLogout }) {
   const asClear = async () => (await confirmDialog("Asistan ayarları ve API anahtarı silinsin mi?", { danger: true })) && run("Siliniyor…", async () => { await api("/assistant", "DELETE"); setAs({ configured: false }); setChat([]); });
   const asSend = () => { const q = chatIn.trim(); if (!q) return; const next = [...chat, { role: "user", content: q }]; setChat(next); setChatIn("");
     run("Asistan düşünüyor… (sunucuyu inceliyor olabilir)", async () => { try { const r = await api("/assistant/chat", "POST", { messages: next.map(({ role, content }) => ({ role, content })) }); setChat([...next, { role: "assistant", content: r.reply || "(boş yanıt)", tools: r.tools }]); } catch (e) { setChat([...next, { role: "assistant", content: "Hata: " + e.message, tools: [] }]); } }); };
-  // home overview + audit log
-  const [hm, setHm] = useState(null);
-  const loadHome = useCallback(async () => { const g = (p) => api(p).catch(() => null); const [ssl, upd, audit] = await Promise.all([g("/ssl"), g("/updates"), g("/audit")]); setHm({ ssl, upd, audit }); }, []);
-  useEffect(() => { if (page === "home") loadHome(); }, [page, loadHome]);
-  // server: OS security updates + certificates
-  const [su, setSu] = useState(null); const [ssl, setSsl] = useState(null);
-  useEffect(() => { if (page === "server") { api("/updates").then(setSu).catch(() => {}); api("/ssl").then(setSsl).catch(() => {}); } }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [su, setSu] = useState(null);
+  const [ssl, setSsl] = useState(null);
+  const [svc, setSvc] = useState(null);
+  const summaryRequest = useRef(0);
+  const loadSummary = useCallback(() => {
+    const id = ++summaryRequest.current;
+    const read = async (path, save) => {
+      save(undefined);
+      const result = await api(path).catch(() => null);
+      if (id === summaryRequest.current) save(result);
+    };
+    return Promise.all([read("/ssl", setSsl), read("/updates", setSu), read("/services", setSvc)]);
+  }, []);
+  useEffect(() => {
+    if (page === "home" || page === "server") loadSummary();
+  }, [page, loadSummary]);
   const suCall = (label, path) => run(label, async () => { const r = await api(path, "POST", {}); setSu(r); setOkMsg((r.steps || []).join(" · ")); });
   // Adminer
   const [ad, setAd] = useState(null); const [adHost, setAdHost] = useState(""); const [adCred, setAdCred] = useState(null);
@@ -253,8 +278,8 @@ function Dashboard({ user, onLogout }) {
   const [lm, setLm] = useState(null); const [lmF, setLmF] = useState({});
   const lmOpen = (site) => run("Limitler okunuyor…", async () => { const r = await api("/sites/" + site.id + "/limits"); setLm({ site, ...r }); setLmF({}); });
   const lmSave = () => run("Kaydediliyor…", async () => { const body = {}; for (const k of Object.keys(lmF)) if (lmF[k] !== "") body[k] = Number(lmF[k]); await api("/sites/" + lm.site.id + "/limits", "PUT", body); setOkMsg("Limitler uygulandı."); setLm(null); });
-  const [tf, setTf] = useState(null); const [svc, setSvc] = useState(null);
-  useEffect(() => { if (page === "home" || page === "server") { api("/traffic").then(setTf).catch(() => setTf(null)); api("/services").then(setSvc).catch(() => setSvc(null)); } }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [tf, setTf] = useState(null);
+  useEffect(() => { if (page === "server") api("/traffic").then(setTf).catch(() => setTf(null)); }, [page]);
   // password-protected paths
   const [pr, setPr] = useState(null); const [prF, setPrF] = useState({ path: "/", user: "", password: "" });
   const prOpen = (site) => run("Korumalı yollar okunuyor…", async () => setPr({ site, ...(await api("/sites/" + site.id + "/protect")) }));
@@ -309,7 +334,7 @@ function Dashboard({ user, onLogout }) {
   const wpLoginSet = (on) => run("Giriş koruması ayarlanıyor…", async () => { const r = await api("/firewall/wplogin", "POST", { enabled: on }); fwSync(r, true); setOkMsg(r.steps.join(" · ")); });
 
   // monitoring
-  const loadMon = useCallback((h) => api("/system/metrics?hours=" + h).then(setMon).catch(() => {}), []);
+  const loadMon = useCallback((h) => api("/system/metrics?hours=" + h).then(setMon).catch(() => setMon(null)), []);
   useEffect(() => { if (isScoped(user.role)) return; loadMon(monH); const t = setInterval(() => loadMon(monH), 60000); return () => clearInterval(t); }, [loadMon, monH, user.role]);
   const loadUsage = (fresh) => run("Site kullanımı ölçülüyor…", async () => setUsage(await api("/system/usage" + (fresh ? "?fresh=1" : ""))));
   useEffect(() => { if (page === "monitor" && !usage) loadUsage(false); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -419,7 +444,7 @@ function Dashboard({ user, onLogout }) {
       notifications={nfNotices} notifyFeed={isScoped(me.role) ? undefined : { unread: nf.unread, onRead: (id) => nfRead([id]), onReadAll: () => nfRead(null), onViewAll: () => setPage("notifications") }}
       onSignOut={async () => { await api("/logout", "POST", {}); onLogout(); }}
       commands={[
-        ...(me.role !== "client" ? [{ id: "new", label: "Yeni site ekle", icon: I.Plus, run: () => setPage("newsite") }] : []),
+        ...(me.role === "admin" || me.role === "reseller" ? [{ id: "new", label: "Yeni site ekle", icon: I.Plus, run: () => setPage("newsite") }] : []),
         ...sites.map((x) => ({ id: "site-" + x.id, label: x.domain, icon: I.Server, run: () => { setSiteId(Number(x.id)); setPage("site"); } })),
       ]}>
       {(mon?.alerts || []).map((a) => <div key={a.kind} className="bk-banner" data-tone={a.level === "crit" ? "neg" : "warn"}><span className="bk-banner-content"><I.Shield size={18} />{a.message}</span><button className="ig-ghost" onClick={() => setPage("monitor")}>İzleme</button></div>)}
@@ -558,9 +583,12 @@ function Dashboard({ user, onLogout }) {
         </Card>}
       </>}
 
-      {page === "home" && <Overview me={me} sites={sites} sitesLoaded={sitesLoaded} mon={mon} hours={monH} onHours={setMonH} hm={hm} services={svc}
-        onNavigate={setPage} onSite={(id) => { setSiteId(Number(id)); setPage("site"); }} onImport={() => { setPage("sites"); imOpen(); }}
-        refreshing={!!busyMsg} onRefresh={() => run("Yenileniyor…", async () => { await Promise.all([load(), loadMon(monH), loadHome(), api("/services").then(setSvc).catch(() => setSvc(null))]); })} />}
+      {page === "home" && <Overview me={me} sites={sites} sitesLoaded={sitesLoaded} sitesFailed={sitesFailed}
+        mon={mon} certs={ssl} updates={su} services={svc} onNavigate={setPage} onFiles={siteH.files}
+        onSite={(id, tab = "") => { setSiteId(Number(id)); setPage("site"); setSub(tab); }}
+        onSSL={(domain) => { setPage("domains_ssl"); setSslFilter(domain); }}
+        onImport={() => { setPage("sites"); imOpen(); }} refreshing={!!busyMsg}
+        onRefresh={() => run("Yenileniyor…", () => Promise.all([load(), loadMon(monH), loadSummary()]))} />}
 
       {page === "tools" && <Tools items={nav.filter((n) => n.id !== "tools" && n.id !== "home" && n.id !== "settings")} onOpen={setPage} />}
 
@@ -764,7 +792,7 @@ function Dashboard({ user, onLogout }) {
         <Note>Dosya ve yedek boyutları sitenin klasöründen ölçülür (5 dakika önbellekli; büyük sitelerde ölçüm birkaç saniye sürebilir). İşlemci yüzdesi her sürecin ömrü boyunca ortalamasıdır, anlık değil. PHP siteleri yalnızca istek işlenirken süreç taşır; boşta "—" görünür.</Note>
       </>}
 
-      {SCREENS[page] && screenAllowed(page, me.role) && (() => { const C = SCREENS[page].Component; return <C ui={ui} api={api} sites={sites} me={me.role === "reseller" && !SCREENS[page].rawRole ? { ...me, role: "client" } : me} h={siteH} busy={busyMsg} run={run} />; })()}
+      {SCREENS[page] && screenAllowed(page, me.role) && (() => { const C = SCREENS[page].Component; return <C initialDomain={page === "domains_ssl" ? sslFilter : ""} ui={ui} api={api} sites={sites} me={me.role === "reseller" && !SCREENS[page].rawRole ? { ...me, role: "client" } : me} h={siteH} busy={busyMsg} run={run} />; })()}
 
       {page === "settings" && (() => {
         // Ayarlar sekmeleri adreste tutulur (#/settings/api); rolün göremediği bir sekme adı "Güvenlik"e düşer.

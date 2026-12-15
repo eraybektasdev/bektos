@@ -9,7 +9,7 @@ const fmtDate = (s) => (s ? new Date(s).toLocaleDateString("tr-TR") : "–");
 const validHost = (v) => /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(v.trim().toLowerCase());
 
 // Alan adları ve SSL: sertifika durumu + yeniden deneme + yönlendirme (takma ad) alan adları.
-export default function DomainsSsl({ ui, api, sites, me, h }) {
+export default function DomainsSsl({ ui, api, sites, me, h, initialDomain }) {
   const { PageHeader, Btn, Note, Pill, Field, Txt } = ui;
   const admin = me.role === "admin";
   const [tab, setTab] = useState("ssl");
@@ -154,7 +154,7 @@ export default function DomainsSsl({ ui, api, sites, me, h }) {
       {certErr && <div className="bk-banner" data-tone="warn"><span>{certErr}</span><button className="ig-ghost" onClick={load}>Yeniden dene</button></div>}
       {certs && rows.length === 0 && !certErr
         ? <div className="ig-card"><EmptyState title="Henüz sertifika yok" description="İlgili kayıtları eklediğinizde burada listelenir." /></div>
-        : <DataTable title="Sertifikalar" rows={rows} toolbar={<Btn disabled={busy} onClick={load}>Yenile</Btn>} searchText={(r) => r.id + " " + (r.site?.domain || "")}
+        : <DataTable title="Sertifikalar" initialSearch={initialDomain} rows={rows} toolbar={<Btn disabled={busy} onClick={load}>Yenile</Btn>} searchText={(r) => r.id + " " + (r.site?.domain || "")}
             empty="Eşleşen sertifika yok." columns={sslCols} actions={sslActions} />}
       {admin && <Note>Aynı alan adı için "Yeniden dene" 5 dakikada bir kullanılabilir (Let's Encrypt hız sınırı). Elle sertifika yükleme ve wildcard bu sürümde yok.</Note>}
     </>}
