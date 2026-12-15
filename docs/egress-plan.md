@@ -107,7 +107,9 @@ Sonuçlar (1-3. sorular):
 2. Siteler kendi Node portlarına bağlanıyor mu: bu denemede **ölçülmedi** (örnek uygulama kendine istek yapmıyor). Sunucu tarafı render eden gerçek bir Next.js uygulamasıyla ayrıca denenmeli.
 3. Meta veri/özel ağ: bu iş yükünde hiç görülmedi; meta veri engeli güvenli görünüyor, özel ağ filtresi için kanıt yok (iş yükü özel ağa hiç gitmedi, bu "güvenli" demek değil).
 
-**Tasarıma etkisi:** loopback'te genel yasak yerine **hedef port temelli** bir kural uygun: site kullanıcıları için `oif lo` + `tcp dport` değerleri 80, 443, 3306, 6379, 53 serbest; panel portu (8443) ve Node/katalog uygulama portu aralığı reddedilir; bir sitenin **kendi** uygulama portu için uid başına istisna. Bu, WordPress'in kendine isteklerini ve Redis'i bozmaz, kiracılar arası ve panele erişimi keser. Hâlâ yapılmadı; uygulamadan önce gerçek Next.js (SSR) ve katalog uygulamasıyla ölçülmeli.
+**Uygulandı** ("Yerel bağlantıları sınırla", bkz. [firewall.md](firewall.md)): aşağıdaki tasarım birebir yapıldı; ek olarak sitenin kendi portu `uid . port` kümesiyle (Caddy vhost'undan okunur) ve "ek izinli port" listesiyle serbest bırakıldı, sınır ölçümle birlikte açılabilir. Ubuntu 24.04'te `test/e2e-egress-isolation.sh` ile denendi.
+
+**Tasarıma etkisi (uygulamadan önceki gerekçe):** loopback'te genel yasak yerine **hedef port temelli** bir kural uygun: site kullanıcıları için `oif lo` + `tcp dport` değerleri 80, 443, 3306, 6379, 53 serbest; panel portu (8443) ve Node/katalog uygulama portu aralığı reddedilir; bir sitenin **kendi** uygulama portu için uid başına istisna. Bu, WordPress'in kendine isteklerini ve Redis'i bozmaz, kiracılar arası ve panele erişimi keser. Hâlâ yapılmadı; uygulamadan önce gerçek Next.js (SSR) ve katalog uygulamasıyla ölçülmeli.
 
 ## 5. Uygulama sırası ve doğrulama (öneri)
 

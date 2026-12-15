@@ -17,7 +17,9 @@ type fwHost struct {
 	noNft   bool
 	nftFail string // substring of an nft call that fails
 	ssh     string
-	loaded  bool // nft table exists
+	loaded  bool   // nft table exists
+	findOut string // `find /srv/sites ... %f %U` output
+	grepOut string // `grep -rEoH reverse_proxy ...` output
 }
 
 func (f *fwHost) Remove(p string) error {
@@ -55,6 +57,10 @@ func (f *fwHost) Run(ctx context.Context, stdin, name string, args ...string) (s
 		return "", errNo
 	case name == "sshd":
 		return f.ssh, nil
+	case name == "find":
+		return f.findOut, nil
+	case name == "grep" && strings.Contains(c, "reverse_proxy"):
+		return f.grepOut, nil
 	case name == "nft":
 		if f.nftFail != "" && strings.Contains(c, f.nftFail) {
 			return "", errString("nft: hata")
@@ -102,7 +108,7 @@ func strict(ports ...int) *sites.FirewallConfig {
 }
 
 func TestRenderRuleset(t *testing.T) {
-	r := renderRuleset(sites.FirewallConfig{DefaultDeny: true, Blocked: []string{"203.0.113.7", "198.51.100.0/24", "2001:db8::/32"}}, []int{22, 80, 443, 8443}, nil)
+	r := renderRuleset(sites.FirewallConfig{DefaultDeny: true, Blocked: []string{"203.0.113.7", "198.51.100.0/24", "2001:db8::/32"}}, []int{22, 80, 443, 8443}, egressSets{})
 	for _, want := range []string{"add table inet bektos\ndelete table inet bektos", "elements = { 203.0.113.7, 198.51.100.0/24 }", "elements = { 2001:db8::/32 }",
 		"ip saddr @blocked4 drop", "ct state established,related accept", "iif lo accept", "tcp dport { 22, 80, 443, 8443 } accept", "udp dport 443 accept", "\t\tdrop\n"} {
 		if !strings.Contains(r, want) {
@@ -113,7 +119,7 @@ func TestRenderRuleset(t *testing.T) {
 		t.Fatal("kurulu bağlantılar port kurallarından önce kabul edilmeli")
 	}
 	// blocklist only: policy stays accept, no port rules, no final drop
-	r = renderRuleset(sites.FirewallConfig{Blocked: []string{"203.0.113.7"}}, []int{22}, nil)
+	r = renderRuleset(sites.FirewallConfig{Blocked: []string{"203.0.113.7"}}, []int{22}, egressSets{})
 	if strings.Contains(r, "dport") || strings.Contains(r, "\t\tdrop\n") || !strings.Contains(r, "policy accept") {
 		t.Fatalf("yalnızca engelleme listesi modu:\n%s", r)
 	}
@@ -348,7 +354,7 @@ func TestMaybeLogForNewVhosts(t *testing.T) {
 }
 
 func TestEgressMeasurementNeverDrops(t *testing.T) {
-	r := renderRuleset(sites.FirewallConfig{EgressLog: true}, []int{22}, []int{1001, 1007})
+	r := renderRuleset(sites.FirewallConfig{EgressLog: true}, []int{22}, egressSets{UIDs: []int{1001, 1007}})
 	for _, want := range []string{"set site_uids {\n\t\ttype uid\n\t\telements = { 1001, 1007 }", "counter egr_private {", "chain output {", "policy accept",
 		"meta skuid @site_uids jump egress_measure", "bektos-egress lo: ", "bektos-egress private: ", "bektos-egress smtp: ", "oif lo tcp dport { 3306, 6379 }"} {
 		if !strings.Contains(r, want) {
@@ -369,11 +375,11 @@ func TestEgressMeasurementNeverDrops(t *testing.T) {
 		t.Fatal("küme ve sayaçlar zincirlerden, alt zincir da çağıranından önce tanımlanmalı")
 	}
 	// off by default: the ruleset is exactly what it was before the feature
-	if off := renderRuleset(sites.FirewallConfig{Blocked: []string{"203.0.113.7"}}, []int{22}, []int{1001}); strings.Contains(off, "egress") || strings.Contains(off, "site_uids") || strings.Contains(off, "chain output") {
+	if off := renderRuleset(sites.FirewallConfig{Blocked: []string{"203.0.113.7"}}, []int{22}, egressSets{UIDs: []int{1001}}); strings.Contains(off, "egress") || strings.Contains(off, "site_uids") || strings.Contains(off, "chain output") {
 		t.Fatalf("kapalıyken çıkış kuralı olmamalı:\n%s", off)
 	}
 	// empty uid set renders without an elements line (nft rejects `elements = {  }`)
-	if e := renderRuleset(sites.FirewallConfig{EgressLog: true}, nil, nil); strings.Contains(e, "elements = {  }") || !strings.Contains(e, "set site_uids") {
+	if e := renderRuleset(sites.FirewallConfig{EgressLog: true}, nil, egressSets{}); strings.Contains(e, "elements = {  }") || !strings.Contains(e, "set site_uids") {
 		t.Fatalf("boş küme:\n%s", e)
 	}
 }
@@ -414,7 +420,7 @@ func TestEgressApplyKeepsTableAndSyncsUIDs(t *testing.T) {
 
 func TestEgressBlockMetaRules(t *testing.T) {
 	// block only: reject rules for site users, no measurement chain, nothing else touched
-	r := renderRuleset(sites.FirewallConfig{EgressBlockMeta: true}, []int{22}, []int{1001})
+	r := renderRuleset(sites.FirewallConfig{EgressBlockMeta: true}, []int{22}, egressSets{UIDs: []int{1001}})
 	for _, want := range []string{"set site_uids", "elements = { 1001 }", "chain output {", "policy accept",
 		"meta skuid @site_uids ip daddr 169.254.0.0/16 counter name egr_meta_blocked reject", "ip6 daddr fd00:ec2::254"} {
 		if !strings.Contains(r, want) {
@@ -435,12 +441,12 @@ func TestEgressBlockMetaRules(t *testing.T) {
 		}
 	}
 	// both on: the block comes BEFORE the measurement jump, and the sub-chain is defined before the output chain
-	b := renderRuleset(sites.FirewallConfig{EgressLog: true, EgressBlockMeta: true}, nil, nil)
+	b := renderRuleset(sites.FirewallConfig{EgressLog: true, EgressBlockMeta: true}, nil, egressSets{})
 	if !(strings.Index(b, "reject") < strings.Index(b, "jump egress_measure") && strings.Index(b, "chain egress_measure") < strings.Index(b, "chain output")) {
 		t.Fatalf("sıra yanlış:\n%s", b)
 	}
 	// off: nothing
-	if o := renderRuleset(sites.FirewallConfig{Blocked: []string{"203.0.113.7"}}, nil, nil); strings.Contains(o, "reject") || strings.Contains(o, "site_uids") {
+	if o := renderRuleset(sites.FirewallConfig{Blocked: []string{"203.0.113.7"}}, nil, egressSets{}); strings.Contains(o, "reject") || strings.Contains(o, "site_uids") {
 		t.Fatalf("kapalıyken kural olmamalı:\n%s", o)
 	}
 	// the flag alone keeps the table loaded and needs no confirmation (admin access is unaffected)
@@ -460,5 +466,86 @@ func TestEgressBlockMetaRules(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("yalnızca engel açıkken de uid kümesi yenilenmeli")
+	}
+}
+
+func TestEgressBlockLocalRules(t *testing.T) {
+	cfg := sites.FirewallConfig{EgressBlockLocal: true, EgressLoPorts: []int{9200}}
+	r := renderRuleset(cfg, []int{22}, egressSets{UIDs: []int{1001, 1002}, Own: []uidPort{{1001, 20000}, {1002, 20001}}})
+	for _, want := range []string{"set site_own_ports {\n\t\ttype uid . inet_service\n\t\telements = { 1001 . 20000, 1002 . 20001 }",
+		"chain egress_block_local {", "ct state established,related return", "tcp dport { 53, 80, 443, 3306, 6379, 9200 } return", "udp dport 53 return",
+		"meta skuid . tcp dport @site_own_ports return", "bektos-egress lo-block: ", "meta skuid @site_uids oif lo jump egress_block_local"} {
+		if !strings.Contains(r, want) {
+			t.Errorf("eksik %q:\n%s", want, r)
+		}
+	}
+	blk := r[strings.Index(r, "chain egress_block_local"):strings.Index(r, "chain output")]
+	// the panel port and the app port range must NOT be in the allow list (that is the point of the filter)
+	for _, bad := range []string{"8443", "20000", "2019", "5432", "25,"} {
+		if strings.Contains(strings.Split(blk, "own_ports")[0], bad) {
+			t.Errorf("izin listesinde %q olmamalı:\n%s", bad, blk)
+		}
+	}
+	// only the very last rule has no match conditions: everything not returned above is rejected
+	if !strings.HasSuffix(strings.TrimSpace(blk), "reject\n\t}") && !strings.Contains(blk, "\t\treject\n\t}") {
+		t.Fatalf("son kural reject olmalı:\n%s", blk)
+	}
+	// the jump is restricted to site users on the loopback; blocked chain is defined before output, sets before both
+	if !(strings.Index(r, "set site_own_ports") < strings.Index(r, "chain egress_block_local") && strings.Index(r, "chain egress_block_local") < strings.Index(r, "chain output")) {
+		t.Fatalf("tanım sırası:\n%s", r)
+	}
+	// with the measurement on, the measurement still sees what the block lets through (jump comes after)
+	both := renderRuleset(sites.FirewallConfig{EgressLog: true, EgressBlockLocal: true}, nil, egressSets{})
+	if strings.Index(both, "jump egress_block_local") > strings.Index(both, "jump egress_measure") {
+		t.Fatalf("engel ölçümden önce gelmeli:\n%s", both)
+	}
+	// off: nothing; ports are validated
+	if o := renderRuleset(sites.FirewallConfig{EgressBlockMeta: true}, nil, egressSets{}); strings.Contains(o, "egress_block_local") {
+		t.Fatalf("kapalıyken yerel engel olmamalı:\n%s", o)
+	}
+	if _, err := sites.NormalizeFirewall(sites.FirewallConfig{EgressLoPorts: []int{0}}); err == nil {
+		t.Fatal("geçersiz yerel port kabul edildi")
+	}
+	if c, err := sites.NormalizeFirewall(sites.FirewallConfig{EgressBlockLocal: true, EgressLoPorts: []int{9200, 9200, 81}}); err != nil || len(c.EgressLoPorts) != 2 || c.EgressLoPorts[0] != 81 || !c.EgressBlockLocal {
+		t.Fatalf("%v %+v", err, c)
+	}
+}
+
+func TestEgressContentsFindsOwnPorts(t *testing.T) {
+	l, h := newFW()
+	h.findOut = "a.com 1001\nb.com 1002\nroot.com 0\nsys.com 120\nc.com 1001\njunk\n"
+	h.grepOut = caddyDir + "/a.com.caddy:reverse_proxy 127.0.0.1:20000\n" +
+		caddyDir + "/b.com.caddy:reverse_proxy 127.0.0.1:20001\n" +
+		caddyDir + "/b.com.caddy:reverse_proxy 127.0.0.1:20001\n" + // duplicate line
+		caddyDir + "/gone.com.caddy:reverse_proxy 127.0.0.1:20002\n" + // vhost without a site folder: no uid, skipped
+		caddyDir + "/root.com.caddy:reverse_proxy 127.0.0.1:20003\n" + // root-owned folder is not a site user
+		caddyDir + "/c.com.caddy:reverse_proxy   127.0.0.1:20004\n"
+	e := l.egressContents(context.Background())
+	if len(e.UIDs) != 2 || e.UIDs[0] != 1001 || e.UIDs[1] != 1002 {
+		t.Fatalf("uid'ler (kök ve sistem hesapları dışarıda): %+v", e.UIDs)
+	}
+	want := []uidPort{{1001, 20000}, {1001, 20004}, {1002, 20001}}
+	if len(e.Own) != len(want) {
+		t.Fatalf("kendi portlar: %+v", e.Own)
+	}
+	for i := range want {
+		if e.Own[i] != want[i] {
+			t.Fatalf("kendi portlar: %+v", e.Own)
+		}
+	}
+	// the sync script carries both sets in ONE nft transaction
+	h.loaded = true
+	h.fakeHost.files[fwState] = `{"egress_block_local":true,"ports":[],"blocked":[]}`
+	l.EgressSync()
+	var script string
+	for i, c := range h.fakeHost.cmds {
+		if strings.HasPrefix(c, "nft -f -") {
+			script = h.fakeHost.stdins[i]
+		}
+	}
+	for _, w := range []string{"flush set inet bektos site_uids\nflush set inet bektos site_own_ports\n", "site_uids { 1001, 1002 }", "site_own_ports { 1001 . 20000, 1001 . 20004, 1002 . 20001 }"} {
+		if !strings.Contains(script, w) {
+			t.Errorf("eksik %q: %q", w, script)
+		}
 	}
 }

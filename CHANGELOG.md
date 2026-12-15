@@ -6,6 +6,7 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ### Eklendi
 
+- Güvenlik duvarı sayfasında "Yerel bağlantıları sınırla" anahtarı (varsayılan kapalı): site kodu başka sitelerin yerel uygulamalarına, panele ve katalog uygulamalarına bağlanamaz; web, DNS, MariaDB, Redis, sitenin kendi uygulama portu ve ek izinli portlar çalışır.
 - Güvenlik duvarı sayfasında "Bulut meta veri adresini engelle" anahtarı (varsayılan kapalı): site kullanıcılarının `169.254.0.0/16` adresine bağlantıları reddedilir; root, panel ve yönetici etkilenmez. Özel ağlar engellenmez.
 - Güvenlik duvarı sayfasında "Çıkış ölçümü": site kullanıcılarının sunucudan dışarı çıkan trafiğini (başka sitelerin yerel portları, özel ağlar ve meta veri adresi, e-posta portları) yalnızca sayar ve kernel günlüğüne yazar; hiçbir şeyi engellemez. Varsayılan kapalı. Plan: [docs/egress-plan.md](docs/egress-plan.md).
 - Zamanlı görevler artık systemd sandbox'ı içinde çalışır: site klasörü dışına yazma yok, her görevin kendi `/tmp`'si var, başka süreçler görünmez, yeni yetki kazanılamaz, bellek 1 GB, görev sayısı 512 ve süre 1 saatle sınırlı. Komut cron satırına girmez, kök sahipli bir betikte tutulur. Önceki çalışması süren görev atlanır ve sistem günlüğüne yazılır. Mevcut görevler ajan açılırken otomatik yeni biçime çevrilir. Ubuntu 24.04'te `test/e2e-cron-sandbox.sh` ile denendi.

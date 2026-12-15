@@ -40,7 +40,7 @@ type fwPending struct {
 
 // renderRuleset builds the whole nftables file for the bektOS table. `allow` is the final list of TCP ports open in
 // strict mode. The file replaces the table atomically, and only touches its own table (other firewalls stay as they are).
-func renderRuleset(cfg sites.FirewallConfig, allow []int, siteUIDs []int) string {
+func renderRuleset(cfg sites.FirewallConfig, allow []int, sets egressSets) string {
 	var v4, v6 []string
 	for _, b := range cfg.Blocked {
 		if strings.Contains(b, ":") {
@@ -61,7 +61,7 @@ func renderRuleset(cfg sites.FirewallConfig, allow []int, siteUIDs []int) string
 	b.WriteString(set("blocked4", "ipv4_addr", v4))
 	b.WriteString(set("blocked6", "ipv6_addr", v6))
 	if egressOn(cfg) {
-		b.WriteString(egressObjects(siteUIDs))
+		b.WriteString(egressObjects(sets))
 	}
 	b.WriteString("\tchain input {\n\t\ttype filter hook input priority -10; policy accept;\n")
 	b.WriteString("\t\tct state established,related accept\n\t\tiif lo accept\n")
@@ -274,11 +274,11 @@ func (l *Linux) fwApply(ctx context.Context, op sites.FirewallOp, add func(strin
 		return nil
 	}
 
-	var uids []int
+	var sets egressSets
 	if egressOn(cfg) {
-		uids = l.siteUIDs(ctx)
+		sets = l.egressContents(ctx)
 	}
-	rules := renderRuleset(cfg, allow, uids)
+	rules := renderRuleset(cfg, allow, sets)
 	needsConfirm := cfg.DefaultDeny && (!old.DefaultDeny || !samePorts(old.Ports, cfg.Ports))
 	file := fwRules
 	if needsConfirm {
