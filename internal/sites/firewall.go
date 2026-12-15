@@ -13,6 +13,9 @@ type FirewallConfig struct {
 	DefaultDeny bool     `json:"default_deny"`
 	Ports       []int    `json:"ports"`   // extra TCP ports opened in strict mode
 	Blocked     []string `json:"blocked"` // IPs or CIDR ranges
+	// EgressLog is the measurement mode for outbound traffic of site users: counts and logs what a later egress
+	// filter would drop (other tenants' loopback ports, private networks, SMTP). It never drops anything.
+	EgressLog bool `json:"egress_log"`
 }
 
 // FirewallOp: status | apply | confirm | cancel | jail (ban/unban in fail2ban) | wplogin (WordPress login protection)
@@ -44,6 +47,9 @@ type FirewallResult struct {
 	Jails       []F2BJail      `json:"jails"`
 	WPLogin     bool           `json:"wp_login_protection"`
 	Steps       []string       `json:"steps,omitempty"`
+	// EgressCounts: packets per measurement counter (egr_lo_other, egr_lo_db, egr_lo_dns, egr_private, egr_smtp);
+	// only filled while EgressLog is on. The counters restart whenever the rules are re-applied.
+	EgressCounts map[string]int64 `json:"egress_counts,omitempty"`
 }
 
 const MaxBlocked = 500
@@ -94,7 +100,7 @@ func BlockCovers(entry, ip string) bool {
 
 // NormalizeFirewall validates and canonicalises a whole config (sorted, de-duplicated).
 func NormalizeFirewall(c FirewallConfig) (FirewallConfig, error) {
-	out := FirewallConfig{DefaultDeny: c.DefaultDeny, Ports: []int{}, Blocked: []string{}}
+	out := FirewallConfig{DefaultDeny: c.DefaultDeny, EgressLog: c.EgressLog, Ports: []int{}, Blocked: []string{}}
 	seenP := map[int]bool{}
 	for _, p := range c.Ports {
 		if p < 1 || p > 65535 {

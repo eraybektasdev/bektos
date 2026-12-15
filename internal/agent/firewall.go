@@ -40,7 +40,7 @@ type fwPending struct {
 
 // renderRuleset builds the whole nftables file for the bektOS table. `allow` is the final list of TCP ports open in
 // strict mode. The file replaces the table atomically, and only touches its own table (other firewalls stay as they are).
-func renderRuleset(cfg sites.FirewallConfig, allow []int) string {
+func renderRuleset(cfg sites.FirewallConfig, allow []int, siteUIDs []int) string {
 	var v4, v6 []string
 	for _, b := range cfg.Blocked {
 		if strings.Contains(b, ":") {
@@ -60,6 +60,9 @@ func renderRuleset(cfg sites.FirewallConfig, allow []int) string {
 	b.WriteString("# Yönetici: bektOS (elle düzenlemeyin)\nadd table inet bektos\ndelete table inet bektos\ntable inet bektos {\n")
 	b.WriteString(set("blocked4", "ipv4_addr", v4))
 	b.WriteString(set("blocked6", "ipv6_addr", v6))
+	if cfg.EgressLog {
+		b.WriteString(egressObjects(siteUIDs))
+	}
 	b.WriteString("\tchain input {\n\t\ttype filter hook input priority -10; policy accept;\n")
 	b.WriteString("\t\tct state established,related accept\n\t\tiif lo accept\n")
 	b.WriteString("\t\tip saddr @blocked4 drop\n\t\tip6 saddr @blocked6 drop\n")
@@ -75,7 +78,11 @@ func renderRuleset(cfg sites.FirewallConfig, allow []int) string {
 		b.WriteString("\t\tudp sport 53 accept\n")  // DNS answers to queries the server itself sent
 		b.WriteString("\t\tdrop\n")
 	}
-	b.WriteString("\t}\n}\n")
+	b.WriteString("\t}\n")
+	if cfg.EgressLog {
+		b.WriteString(egressChain)
+	}
+	b.WriteString("}\n")
 	return b.String()
 }
 
@@ -222,6 +229,9 @@ func (l *Linux) Firewall(op sites.FirewallOp) (res sites.FirewallResult, err err
 	}
 	_, e = l.H.Run(ctx, "", "test", "-f", f2bJailFile)
 	res.WPLogin = e == nil
+	if cfg.EgressLog && res.Active {
+		res.EgressCounts = l.egressCounts(ctx)
+	}
 	return res, nil
 }
 
@@ -249,7 +259,7 @@ func (l *Linux) fwApply(ctx context.Context, op sites.FirewallOp, add func(strin
 	old := l.fwLoad(ctx)
 	allow := uniqInts(l.always(ctx, op.PanelPort), cfg.Ports)
 
-	if !cfg.DefaultDeny && len(cfg.Blocked) == 0 { // nothing left to enforce: remove the table
+	if !cfg.DefaultDeny && len(cfg.Blocked) == 0 && !cfg.EgressLog { // nothing left to enforce: remove the table
 		if _, e := l.H.Run(ctx, "", "nft", "list", "table", "inet", "bektos"); e == nil {
 			if _, e := l.H.Run(ctx, "", "nft", "delete", "table", "inet", "bektos"); e != nil {
 				return fmt.Errorf("kurallar kaldırılamadı: %s", shortErr(e))
@@ -264,7 +274,11 @@ func (l *Linux) fwApply(ctx context.Context, op sites.FirewallOp, add func(strin
 		return nil
 	}
 
-	rules := renderRuleset(cfg, allow)
+	var uids []int
+	if cfg.EgressLog {
+		uids = l.siteUIDs(ctx)
+	}
+	rules := renderRuleset(cfg, allow, uids)
 	needsConfirm := cfg.DefaultDeny && (!old.DefaultDeny || !samePorts(old.Ports, cfg.Ports))
 	file := fwRules
 	if needsConfirm {

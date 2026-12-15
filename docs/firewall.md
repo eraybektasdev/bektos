@@ -15,6 +15,9 @@ IP ya da CIDR aralığı. Katı mod kapalıyken de çalışır. Bağlandığın�
 ## fail2ban
 Kuruluysa jail listesi, elle ban/unban görünür. **WordPress giriş koruması:** siteler Caddy erişim günlüğü tutar (`/var/log/caddy`), `wp-login.php`'ye 10 dakikada 8 başarısız deneme 1 saat engellenir. Yeni siteler/klonlar otomatik dahil edilir.
 
+## Çıkış ölçümü
+Site kullanıcılarının (PHP, Node, cron) sunucudan **dışarı** çıkan trafiğini yalnızca sayar ve günlüğe yazar; hiçbir şeyi engellemez, onay süresi istemez. Varsayılan kapalı. Sayılanlar: başka yerel porta bağlantı (diğer siteler, panel), yerel veritabanı/Redis, yerel DNS, özel ağlar ve meta veri adresi (`169.254.169.254`), e-posta portları (25/465/587). Sayaçlar sayfada görünür; hangi kullanıcının hangi porta bağlandığı kernel günlüğünde: `journalctl -k | grep bektos-egress` (saniyede en fazla 10 satır). Yeni bir site en geç bir dakika içinde ölçülür. Amaç, [docs/egress-plan.md](egress-plan.md)'deki düşüren filtreyi açmadan önce meşru trafiği görmektir. Gerçek sunucuda ilk denemede UpCloud meta veri hizmetine site kullanıcısının erişebildiği görüldü.
+
 ## Güvenlik ve sınırlar
 - Değişiklikler yalnızca tarayıcı oturumuyla yapılır; API token'ı (AI ajan) durumu okuyabilir (`get_firewall_status`) ama değiştiremez.
 - Bulut sağlayıcınızın kendi güvenlik duvarı ayrıdır ve bundan önce çalışır.

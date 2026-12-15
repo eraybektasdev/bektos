@@ -80,6 +80,10 @@ En sağlam yalıtım ama FPM ve Node için büyük mimari değişiklik. Önerilm
 8. **Mevcut katı mod ile etkileşim**: `input` zincirindeki `udp sport 53 accept` gibi DNS kuralları, yeni `output` zinciriyle çelişmemeli; yeni zincir yalnızca site uid'lerine uyguladığı için sistem DNS'i etkilenmez.
 9. **UI**: üç grup için açık/kapalı anahtar, varsayılan **kapalı**; belge ve arayüz metinleri Türkçe, `en.json` karşılığı gerekir. "Kuru deneme" (yalnızca `counter log`) kipi: kuralları uygulamadan önce neyin düşeceğini sayar (günlükte `bektos-egress:` öneki), böylece meşru bir trafik varsa kullanıcı kuralı açmadan görür.
 
+## 4b. Uygulama durumu (ölçüm kipi, adım 1)
+
+Ölçüm kipi uygulandı ve Ubuntu 24.04'te `test/e2e-egress-measure.sh` ile denendi (0 başarısız): [firewall.md](firewall.md). Bu, 4. soruyu cevapladı: **UpCloud meta veri hizmeti site kullanıcısından erişilebilir** (`/metadata/v1/` açıldı; içinde `public_keys`, `network/`, `storage/` var; kullanıcı verisi alanı bakılmadı). Düşüren filtre ve gerçek iş yükünde (WordPress + Redis + Node + cron) ölçüm henüz yapılmadı; 1-3. sorular açık.
+
 ## 5. Uygulama sırası ve doğrulama (öneri)
 
 1. **Ölçüm kipi önce.** `site_uids` kümesi + `output` zincirinde yalnızca `counter log prefix "bektos-egress "` kuralları (düşürme yok). Gerçek sunucuda WordPress, Redis, Node ve cron ile bir gün çalıştırıp neyin eşleştiğine bakılır. Bu, açık soruların çoğunu **ölçerek** kapatır.
