@@ -6,7 +6,7 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ### Eklendi
 
-- Ana SFTP girişi için site başına isteğe bağlı "Yalnızca site klasörünü göster" kilidi. Oturum `/srv/sites` içine kilitlenir ve sitenin kendi klasöründe başlar. Varsayılan kapalıdır. Ubuntu 24.04'te gerçek sunucuda `test/e2e-sftp.sh` ile denendi.
+- Ana SFTP girişi için site başına isteğe bağlı "Yalnızca site klasörünü göster" kilidi. Oturum `/srv/sites` içine kilitlenir ve sitenin kendi klasöründe başlar. Varsayılan kapalıdır. Ubuntu 24.04'te gerçek sunucuda `test/e2e-sftp.sh` ile denendi. Kilit açıkken yedekten geri yükleme, klon ve silme akışları da `test/e2e-sftp-chroot-flows.sh` ile denendi.
 
 ### Belgeler
 
