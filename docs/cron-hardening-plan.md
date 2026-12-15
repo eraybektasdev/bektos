@@ -1,6 +1,8 @@
 # Zamanlı görevler: erişimi daraltma planı
 
-Bu belge bir **plandır**; hiçbir şey uygulanmadı ve gerçek sunucuda denenmedi. Aşağıdaki "bugün" bölümü kod okunarak yazıldı, "tasarım" bölümü ise denenmemiş önerilerdir. Kaynaklar: `internal/agent/cron.go` (`cronFile`), `internal/agent/node.go` (`appUnit`), [cron.md](cron.md), [sftp-hardening-plan.md](sftp-hardening-plan.md).
+> **Durum (2026-12-15): seçenek A uygulandı** ve Ubuntu 24.04'te `test/e2e-cron-sandbox.sh` ile denendi (0 başarısız). Aşağıdaki metin, uygulamadan önce yazılmış planı olduğu gibi korur; "bugün" bölümü **eski** davranıştır. Plandan sapmalar ve sonuçlar en altta "9. Uygulama sonucu" bölümünde. Güncel kullanıcı belgesi: [cron.md](cron.md).
+
+Aşağıdaki "bugün" bölümü kod okunarak yazıldı, "tasarım" bölümü uygulanmadan önceki önerilerdir.
 
 ## 1. Bugün ne oluyor
 
@@ -85,3 +87,35 @@ Site kullanıcısıyla çalışan satır içinde kullanıcı alanı yalıtımı.
 - Ağ çıkışını sınırlamak (güvenlik duvarında ayrı iş).
 - PHP-FPM, SFTP ve Node'un yalıtımı (ayrı belgeler).
 - Diğer kiracının süreçlerinden tam gizlenme: `hidepid` sunucu geneli bir ayardır ve bu planın dışındadır.
+
+## 9. Uygulama sonucu
+
+**Seçilen yol:** A (`cron.d` + `systemd-run`), şu ayrıntılarla:
+
+- Komut cron satırına girmez. `/etc/bektos-cron/<kimlik>-<görev>.sh` betiğine yazılır (`exec >> cron.log`, `cd <klasör>`, komut). Satır yalnızca sabit parçalardan kurulur; birim testi on bir kötü komutla (`'`, `"`, `$()`, `;`, `%`, `#`, ters bölü...) hiçbirinin satıra girmediğini sınar. Planın "komutu nasıl geçirmeli" sorusunun cevabı budur.
+- Günlük dosyasını root değil **site kullanıcısı** açar (betiğin içinde), böylece `cron.log` üzerinden sembolik bağ saldırısı root'a ulaşmaz. Gerçek sunucuda dosya sahibi site kullanıcısı çıktı.
+- Birim adı `bektos-cron-<kimlik>-<görev>`: systemd aynı adı ikinci kez başlatmadığı için önceki çalışması süren görev **atlanır**; atlama ve sıfırdan farklı çıkış `logger -t bektos-cron` ile sistem günlüğüne yazılır. (Bu, eski "görevler üst üste binebilir" davranışını değiştirir.)
+- Mevcut kurulumlar: ajan açılırken `CronReconcile` eski biçimdeki `cron.d` dosyalarını yeniden yazar (askıdaki siteye dokunmaz, ikinci çalıştırmada bir şey yapmaz).
+- Betikler 0644 (herkesçe okunabilir). Eski `cron.d` dosyası da öyleydi; kötüleşme yok, ama komuta parola yazılmamalı (cron.md'de uyarıldı).
+
+**Açık sorulara cevaplar (gerçek sunucuda, WordPress sitesi):**
+
+1. Komut geçirme: betik dosyası (yukarıda).
+2. `wp`, veritabanı ve `HOME` altında önbellek yazma `ProtectSystem=strict` altında çalıştı; `wp cron event run --due-now` çıkış kodu 0 verdi. `composer` ve `npm` önbelleği **denenmedi**.
+3. MariaDB soketi erişilebilir kaldı (`wp option get siteurl` çalıştı).
+4. `ProtectProc=invisible` + `ProcSubset=pid` ile denenen komutlar (`wp`, `php`, `ps`, `sed`, `ls`) bozulmadı. Daha geniş bir komut kümesi denenmedi.
+5. `PrivateTmp=true` nedeniyle `/tmp` her çalışmada yenidir; [cron.md](cron.md) bunu söylüyor, eski `flock /tmp/kilit` önerisi kaldırıldı (artık birim adı çakışması aynı işi yapıyor).
+6. Geçiş: yeniden başlatmada eski biçim yeni biçime çevrildi (e2e F bölümü).
+7. Geri dönüş: başlatma hatası ve hatalı çıkış sistem günlüğüne düşüyor (e2e C bölümü).
+
+**Doğrulanan sınırlar:** site dışına (hatta herkese yazılabilir bir dizine) yazma reddedilir, `/tmp` özeldir, `NoNewPrivileges` etkindir, başka süreçler görünmez (süreç sayısı 4), `/etc/caddy/sites` okunamaz, 1 GB bellek sınırını aşan görev öldürülür (aynı görev 3 GB sınırla çalışır: kontrol), gerçek `cron` görevi tetikledi.
+
+**Denenmeyenler:** Node/Next.js sitesinin cron görevi (aynı kod yolu, farklı klasör), `RuntimeMaxSec=3600` (bir saat beklenmedi), `TasksMax` ve CPU sınırı, Debian ve arm64, `composer`/`npm` önbelleği. Ağ çıkışı kapsam dışı ve hâlâ serbest.
+
+**Bağımsız inceleme sonrası düzeltmeler (ikinci gerçek sunucu turu, 0 başarısız):**
+
+- Betikler önce `/etc/bektos/cron` altındaydı; bu dizin güvenlik duvarının 0700 dizinidir ve uygulandığında site kullanıcısı betiğe ulaşamaz, tüm görevler sessizce çalışmazdı. Betik dizini `/etc/bektos-cron` oldu; e2e testi artık `/etc/bektos` 0700 iken de çalıştırır.
+- `bektos-sendmail` sayaç dizini (`/var/lib/bektos-sendmail`) sandbox'ta yazılabilir yapıldı. Yine de bir görevden e-posta gönderimi **denenmedi**; `NoNewPrivileges` gerçek `sendmail`in `postdrop`unu engelleyebilir ([cron.md](cron.md)'de not var).
+- Eski biçim tespiti `systemd-run` kelimesine değil betik dizinine bakar (kiracının komutu bu kelimeyi içerebilirdi). Sistem günlüğü mesajı "başarısız ya da atlandı" oldu.
+- Bilinen sınır: cron satırı uzunluğu yaklaşık 660 karakter + alan adı uzunluğunun iki katı; Debian cron'u satırı 1000 karakterde keser, bu da yaklaşık 170 karakteri aşan alan adlarında görevi bozar. Çok seyrek, düzeltilmedi.
+- Askıya alınan sitenin betikleri yerinde kalır (cron satırı yok, zararsız); site silinince temizlenir.

@@ -227,8 +227,8 @@ func TestCatalogNextcloudInstall(t *testing.T) {
 	if !strings.Contains(pool, "upload_max_filesize") || !strings.Contains(pool, "open_basedir") {
 		t.Errorf("havuz:\n%s", pool)
 	}
-	if !strings.Contains(h.files["/etc/cron.d/bektos-"+id], "php8.3 -f cron.php") {
-		t.Errorf("cron: %q", h.files["/etc/cron.d/bektos-"+id])
+	if !strings.Contains(h.files["/etc/bektos-cron/"+id+"-app.sh"], "php8.3 -f cron.php") || !strings.Contains(h.files["/etc/cron.d/bektos-"+id], "systemd-run") {
+		t.Errorf("cron: %q / %q", h.files["/etc/cron.d/bektos-"+id], h.files["/etc/bektos-cron/"+id+"-app.sh"])
 	}
 	if out.App != "nextcloud" || out.SiteKind != "php" || out.PHPVersion != "8.3" || out.Credentials["username"] != "yonetici" || len(out.Credentials["password"]) != 20 {
 		t.Fatalf("%+v", out)

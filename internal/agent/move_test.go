@@ -355,8 +355,10 @@ func TestMoveRenameWordPress(t *testing.T) {
 		t.Fatal("connection limit not carried")
 	}
 	cron := h.files[cronDir+"/bektos-"+nid]
-	if !strings.Contains(cron, nid+" cd "+sitesRoot+"/"+mvNew+"/public") || !strings.Contains(cron, "--path="+sitesRoot+"/"+mvNew+"/public") || strings.Contains(cron, mvOld) {
-		t.Fatalf("cron not carried:\n%s", cron)
+	scr := h.files["/etc/bektos-cron/"+nid+"-wpcron.sh"]
+	if !strings.Contains(cron, "-p User="+nid+" ") || !strings.Contains(cron, "-p ReadWritePaths="+sitesRoot+"/"+mvNew+" ") || strings.Contains(cron, mvOld) ||
+		!strings.Contains(scr, "cd "+sitesRoot+"/"+mvNew+"/public ") || !strings.Contains(scr, "--path="+sitesRoot+"/"+mvNew+"/public") || strings.Contains(scr, mvOld) {
+		t.Fatalf("cron not carried:\n%s\n%s", cron, scr)
 	}
 	if !strings.Contains(h.files[cronState+"/"+mvNew+".json"], sitesRoot+"/"+mvNew) {
 		t.Fatal("cron state not carried")

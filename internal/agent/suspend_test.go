@@ -155,7 +155,7 @@ func TestSuspendOffRestoresEverything(t *testing.T) {
 	if strings.TrimSpace(h.files["/etc/php/8.3/fpm/pool.d/"+id+".conf"]) != strings.TrimSpace(pool) {
 		t.Errorf("havuz dönmedi: %q", h.files["/etc/php/8.3/fpm/pool.d/"+id+".conf"])
 	}
-	if !strings.Contains(h.files["/etc/cron.d/bektos-"+id], "php x.php") {
+	if !strings.Contains(h.files["/etc/bektos-cron/"+id+"-a1.sh"], "php x.php") || !strings.Contains(h.files["/etc/cron.d/bektos-"+id], "-a1 ") {
 		t.Errorf("cron dönmedi: %q", h.files["/etc/cron.d/bektos-"+id])
 	}
 	for _, e := range []string{"json", "caddy", "pool"} {

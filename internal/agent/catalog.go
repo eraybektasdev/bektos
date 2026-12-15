@@ -537,12 +537,11 @@ func (l *Linux) catalogPHP(ctx context.Context, e sites.CatalogEntry, in sites.C
 
 	if e.ID == "nextcloud" {
 		if err = step("arka plan işleri için cron kaydı eklendi (5 dakikada bir)", func() error {
-			p := cronDir + "/bektos-" + id
-			job := sites.CronJob{Schedule: "*/5 * * * *", Command: "php" + phpVer + " -f cron.php"}
-			if e2 := l.H.WriteFile(p, []byte(cronFile(id, public, home+"/cron.log", []sites.CronJob{job})), 0o644); e2 != nil {
+			job := sites.CronJob{ID: "app", Schedule: "*/5 * * * *", Command: "php" + phpVer + " -f cron.php"}
+			if e2 := l.cronInstall(ctx, id, home, public, []sites.CronJob{job}); e2 != nil {
 				return e2
 			}
-			undo = append(undo, func() { _ = l.H.Remove(p) })
+			undo = append(undo, func() { l.cronUninstall(ctx, id) })
 			return nil
 		}); err != nil {
 			return

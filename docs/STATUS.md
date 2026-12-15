@@ -11,7 +11,7 @@
 
 ## Bilinen sınırlamalar
 
-- Caddy sembolik bağlantıları izler. Beş dakikada bir yapılan tarama, bağlantı üzerinden dosya sunulmasını anında engellemez. Ana SFTP hesabında chroot varsayılan olarak kapalıdır; site başına açılabilir. Cron görevleri site kullanıcısıyla kabuk komutları çalıştırır. Birbirine güvenmeyen müşteriler için tam dosya sistemi yalıtımı sağlanmaz.
+- Caddy sembolik bağlantıları izler. Beş dakikada bir yapılan tarama, bağlantı üzerinden dosya sunulmasını anında engellemez. Ana SFTP hesabında chroot varsayılan olarak kapalıdır; site başına açılabilir. Cron görevleri site kullanıcısıyla, systemd sandbox'ı içinde çalışır (site klasörü dışına yazamaz, özel `/tmp`, başka süreçleri görmez, bellek, görev sayısı ve süre sınırı var); ağa çıkışı kısıtlanmaz. Birbirine güvenmeyen müşteriler için tam dosya sistemi yalıtımı sağlanmaz.
 - Şifreleme anahtarı panel hizmeti tarafından okunabilir. Uzak yedek hedefinin kimlik bilgileri bu şifrelemeye dahil değildir. [Panel güvenliği](panel-security.md)
 - Panel yeniden başlarken askı durumu otomatik eşitlenmez. MCP, kısıtlı token’ın kullanamadığı araçları da listeler. API izinleri ayrıca denetlenir.
 - Klonlama ve canlıya aktarma ek veritabanlarını taşımaz. Site silinmeden önce otomatik yedek alınmaz.
@@ -28,6 +28,7 @@ Tablo 12–13 Aralık 2026 tarihlerindeki denemeleri özetler. **VPS** gerçek s
 | WordPress sitesi, SSL (Let's Encrypt, gerçek alan adı) | VPS | Gerçek alt alan adlarıyla; `www.` için kesin NXDOMAIN yanıtı alınırsa vhost bloğu artık yazılmıyor (bu değişiklik yalnız birim testli) |
 | Askıya alma, kısıtlı token, ek veritabanı | VPS | e2e geçti |
 | Site sekmeleri (WP, PHP ayarı, yedek, dosya, klon, push, geri yükleme, cron, SFTP ana giriş, IP engeli, Redis, webhook, silme) | VPS | UpCloud panelinde tarayıcıdan elle |
+| Cron görevlerinin systemd-run sandbox'ı (`e2e-cron-sandbox.sh`) | VPS (Ubuntu 24.04, 2026-12-15) | WordPress sitesinde denendi: sınırlar (site dışı yazma, özel `/tmp`, süreç görünürlüğü, `NoNewPrivileges`, bellek sınırı), gerçek `cron` tetiklemesi, üst üste binme, `wp-cli` ve veritabanı erişimi, `wp cron event run`, eski biçimden otomatik geçiş, silme temizliği. Node/Next.js sitesinin cron görevi, Debian ve arm64 denenmedi; `composer` ve `npm` önbelleği denenmedi |
 | Yedek zamanlama / kapsam / tekil geri yükleme | VPS (e2e) | yedek yöneticisi arayüzü gerçek veriyle elle denenmedi |
 | Yönlendirmeler / bakım, alt alan adı / park / ek alan adı | VPS (e2e) | arayüz gerçek ajanla elle denenmedi; Cloudflare DNS yalnız sahte API |
 | IP engeli / izin listesi / hotlink | VPS (e2e) | proxy/CDN arkasında `remote_ip` proxy adresidir |
