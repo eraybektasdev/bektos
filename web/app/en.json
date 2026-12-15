@@ -3004,5 +3004,9 @@
  "Özel ağlar ve meta veri adresi": "Private networks and metadata address",
  "E-posta portları (25/465/587)": "Mail ports (25/465/587)",
  "Paket sayıları kurallar yeniden uygulanınca sıfırlanır. Hangi kullanıcının hangi porta bağlandığını görmek için sunucuda kernel günlüğüne bakın: bektos-egress öneki.": "Packet counts reset when the rules are re-applied. To see which user connected to which port, check the kernel log on the server: bektos-egress prefix.",
- "Tamam.": "Done."
+ "Tamam.": "Done.",
+ "Çıkış ayarı uygulanıyor…": "Applying outbound setting…",
+ "Bulut meta veri adresini engelle": "Block the cloud metadata address",
+ "Site kodunun 169.254.169.254 (bulut sağlayıcısının sunucu bilgisi hizmeti) adresine bağlanması reddedilir. Yönetici ve sistem hizmetleri etkilenmez. Sitelerin bu adrese gitmesi gerekmez.": "Site code connecting to 169.254.169.254 (the cloud provider's server information service) is rejected. Admin and system services are not affected. Sites do not need to reach this address.",
+ "Engellenen meta veri bağlantısı": "Blocked metadata connections"
 }

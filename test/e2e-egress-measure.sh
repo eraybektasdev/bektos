@@ -94,6 +94,31 @@ chk "$(echo "$R" | J "d['config']['egress_log']")" False "ölçüm kapatıldı"
 chk "$(nft list table inet bektos >/dev/null 2>&1; echo $?)" 1 "başka kural kalmadı: tablo kaldırıldı"
 chk "$(journalctl -k --no-pager -n 5 >/dev/null; systemctl is-enabled bektos-firewall 2>/dev/null | grep -c '^enabled')" 0 "kalıcılık birimi kapatıldı"
 
+echo "=== H) meta veri engeli (yalnızca site kullanıcıları)"
+ROOT_META=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://169.254.169.254/ || true)
+echo "(bilgi: root için meta veri HTTP $ROOT_META)"
+R=$(fw '{"default_deny":false,"ports":[],"blocked":[],"egress_log":false,"egress_block_meta":true}')
+chk "$(echo "$R" | J "d.get('error') or 'ok'")" ok "meta veri engeli uygulandı"
+chk "$(echo "$R" | J "d['pending']")" False "onay beklemiyor"
+chk "$(nft list table inet bektos | grep -c 'egress_measure')" 0 "yalnızca engel: ölçüm zinciri yok"
+chk "$(nft list table inet bektos | grep -c 'reject')" 2 "iki reject kuralı"
+chk "$(sock $ID1 169.254.169.254 80)" olmadi "site kullanıcısı meta veriye bağlanamıyor"
+chk "$(runuser -u $ID1 -- curl -s -m 6 -o /dev/null -w '%{http_code}' http://169.254.169.254/ ; true)" 000 "curl ile de erişemiyor"
+ge "$(cnt egr_meta_blocked)" 1 "engellenen bağlantı sayıldı"
+if [ "$ROOT_META" != "000" ] && [ -n "$ROOT_META" ]; then
+  chk "$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://169.254.169.254/)" "$ROOT_META" "root hâlâ ulaşıyor (yalnızca site kullanıcıları engelli)"
+fi
+chk "$(runuser -u $ID1 -- curl -s -m 15 -o /dev/null -w '%{http_code}' https://github.com | grep -c '^[23]')" 1 "site kullanıcısının normal HTTPS çıkışı çalışıyor"
+chk "$(runuser -u $ID1 -- getent hosts github.com >/dev/null 2>&1; echo $?)" 0 "DNS çalışıyor"
+R=$(fw '{"default_deny":false,"ports":[],"blocked":[],"egress_log":true,"egress_block_meta":true}')
+chk "$(echo "$R" | J "d.get('error') or 'ok'")" ok "ölçüm + engel birlikte"
+chk "$(sock $ID1 169.254.169.254 80)" olmadi "birlikteyken de engelli"
+PR1=$(cnt egr_private); sock $ID1 169.254.169.254 80 >/dev/null; python3 -c "import time;time.sleep(1)"
+chk "$(( $(cnt egr_private) - PR1 ))" 0 "engellenen paket ayrıca 'özel ağ' diye sayılmadı"
+R=$(fw '{"default_deny":false,"ports":[],"blocked":[],"egress_log":false,"egress_block_meta":false}')
+chk "$(nft list table inet bektos >/dev/null 2>&1; echo $?)" 1 "ikisi de kapalı: tablo kalktı"
+if [ "$ROOT_META" != "000" ] && [ -n "$ROOT_META" ]; then chk "$(sock $ID1 169.254.169.254 80)" baglandi "kapatınca site kullanıcısı yeniden ulaşıyor"; fi
+
 echo "=== G) temizlik"
 SID1=$(api $B/api/v1/sites | J "next((x['id'] for x in d if x['domain']=='$D1'),0)")
 api -X DELETE "$B/api/v1/sites/$SID1?confirm_domain=$D1" >/dev/null
