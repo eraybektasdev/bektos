@@ -36,7 +36,7 @@ bektOS’un ilk herkese açık sürümüdür. Proje alfa aşamasındadır.
 
 ### Doğrulama kapsamı
 
-`install.sh` ile temiz kurulum Ubuntu 22.04, Ubuntu 24.04 ve Debian 12 üzerinde denendi. `get.sh` Ubuntu 24.04’te mevcut kurulum üzerinde doğrulandı. Tek komutla temiz kurulum, arm64, giden e-posta teslimi, gerçek Cloudflare hesabı, Docker uygulamaları ve ek PHP sürümü kurulumu henüz doğrulanmadı.
+`install.sh` ile temiz kurulum Ubuntu 22.04, Ubuntu 24.04 ve Debian 12 üzerinde denendi. `get.sh` Ubuntu 24.04’te hem mevcut kurulum üzerinde hem temiz sunucuda ilk kurulum olarak doğrulandı. arm64, giden e-posta teslimi, gerçek Cloudflare hesabı, Docker uygulamaları ve ek PHP sürümü kurulumu henüz doğrulanmadı.
 
 [Unreleased]: https://github.com/eraybektasdev/bektos/compare/v0.1.0...HEAD
 [0.1.0]: https://github.com/eraybektasdev/bektos/releases/tag/v0.1.0
