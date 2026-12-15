@@ -11,7 +11,7 @@
 
 ## Bilinen sınırlamalar
 
-- Caddy sembolik bağlantıları izler. Beş dakikada bir yapılan tarama, bağlantı üzerinden dosya sunulmasını anında engellemez. Ana SFTP hesabında chroot yoktur. Cron görevleri site kullanıcısıyla kabuk komutları çalıştırır. Birbirine güvenmeyen müşteriler için tam dosya sistemi yalıtımı sağlanmaz.
+- Caddy sembolik bağlantıları izler. Beş dakikada bir yapılan tarama, bağlantı üzerinden dosya sunulmasını anında engellemez. Ana SFTP hesabında chroot varsayılan olarak kapalıdır; site başına açılabilir. Cron görevleri site kullanıcısıyla kabuk komutları çalıştırır. Birbirine güvenmeyen müşteriler için tam dosya sistemi yalıtımı sağlanmaz.
 - Şifreleme anahtarı panel hizmeti tarafından okunabilir. Uzak yedek hedefinin kimlik bilgileri bu şifrelemeye dahil değildir. [Panel güvenliği](panel-security.md)
 - Panel yeniden başlarken askı durumu otomatik eşitlenmez. MCP, kısıtlı token’ın kullanamadığı araçları da listeler. API izinleri ayrıca denetlenir.
 - Klonlama ve canlıya aktarma ek veritabanlarını taşımaz. Site silinmeden önce otomatik yedek alınmaz.
@@ -32,6 +32,7 @@ Tablo 12–13 Aralık 2026 tarihlerindeki denemeleri özetler. **VPS** gerçek s
 | Yönlendirmeler / bakım, alt alan adı / park / ek alan adı | VPS (e2e) | arayüz gerçek ajanla elle denenmedi; Cloudflare DNS yalnız sahte API |
 | IP engeli / izin listesi / hotlink | VPS (e2e) | proxy/CDN arkasında `remote_ip` proxy adresidir |
 | Veritabanı araçları, WordPress Toolkit | VPS (e2e) | Bekleyen bir WordPress çekirdek güncellemesiyle deneme yapılmadı. |
+| Ana SFTP site klasörüne kilitleme (`chroot_on/off`) | VPS (Ubuntu 24.04, `e2e-sftp.sh` 8b bölümü, 2026-12-15) | API üzerinden denendi: oturum `/wp.localhost` içinde başlıyor, `/etc`, `/proc`, `/tmp` görünmüyor, yükleme sunuluyor, bağ yasağı sürüyor, kilit kaldırılınca eski davranış dönüyor. Panel arayüzündeki anahtar tarayıcıda denenmedi; taşıma, geri yükleme ve klon akışlarıyla birlikte denenmedi; Debian ve arm64 denenmedi |
 | Çoklu SFTP + dosya yöneticisi (zip, chmod, çöp) | VPS (e2e `sftp2`) | ek hesap ekranı elle denenmedi; kota ölçümü 10 dk gecikir |
 | Sembolik bağ düzeltmeleri | VPS (`e2e-symlink` 18/18) | TOCTOU yarış zamanlaması ve SFTP bağ taraması izleme döngüsü denenmedi |
 | E-posta yönetimi (kota, yönlendirme, otomatik yanıt, DNS denetimi) | VPS (e2e `mail2`) | giden teslim (SPF/DKIM/PTR) denenmedi: UpCloud SMTP'yi kapatıyor |

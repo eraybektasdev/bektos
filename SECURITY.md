@@ -18,7 +18,7 @@ Hedeflerimiz (en iyi çaba): 7 gün içinde yanıt, 90 gün içinde düzeltme ve
 
 ## Kapsam ve bilinen tasarım sınırları
 - `panel-agent` root yetkisiyle çalışır; yalnızca tipli işlemleri kabul eder. Bu sınırı aşan her bulgu kritik sayılır.
-- Sitelerin ana SFTP girişi chroot'suzdur (belgelenmiş tasarım, `docs/sftp.md`); ek SFTP hesapları chroot'ludur.
+- Sitelerin ana SFTP girişi varsayılan olarak chroot'suzdur (belgelenmiş tasarım, `docs/sftp.md`); site başına "Yalnızca site klasörünü göster" ile `/srv/sites` içine kilitlenebilir. Ek SFTP hesapları chroot'ludur.
 - Giden e-posta teslimi, spam filtresi ve virüs taraması kapsam dışıdır (bkz. `docs/mail.md`).
 - Proje alfa aşamasındadır ve bağımsız bir dış güvenlik incelemesinden geçmemiştir; üretimde müşteri verisiyle kullanmadan önce kendi değerlendirmenizi yapın.
 

@@ -319,6 +319,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/v1/sites/{id}/sftp/password", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpReset))))
 	mux.Handle("POST /api/v1/sites/{id}/sftp/key", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpSetKey))))
 	mux.Handle("DELETE /api/v1/sites/{id}/sftp/key", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpClearKey))))
+	mux.Handle("POST /api/v1/sites/{id}/sftp/chroot", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpChrootOn))))
+	mux.Handle("DELETE /api/v1/sites/{id}/sftp/chroot", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpChrootOff))))
 	mux.Handle("GET /api/v1/sites/{id}/sftp/accounts", s.auth(http.HandlerFunc(s.sftpxList)))
 	mux.Handle("POST /api/v1/sites/{id}/sftp/accounts", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpxAdd))))
 	mux.Handle("PUT /api/v1/sites/{id}/sftp/accounts/{name}", s.auth(s.sessionOnly(http.HandlerFunc(s.sftpxUpdate))))

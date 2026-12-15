@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/big"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/bektos/bektos/internal/sites"
@@ -24,9 +25,19 @@ const (
 // hardlink@openssh.com). sftp-server accepts -P only once, so every deny list must include these.
 const sftpNoLinks = "symlink,hardlink"
 
-func sftpBlock(user string) string {
-	return "Match User " + user + "\n" +
-		"\tForceCommand internal-sftp -P " + sftpNoLinks + "\n" +
+// sftpBlock is the Match block of a site's main login. With chroot the session is confined to /srv/sites (root-owned,
+// which sshd requires of every component of a chroot path) and starts in the site's own folder: the login sees no
+// /etc, /proc or /tmp, and the other sites' folders belong to other users. There is deliberately no bind mount or
+// per-site jail, so no flow that recreates the site folder can leave a stale mount behind.
+func sftpBlock(user, domain string, chroot bool) string {
+	fc := "internal-sftp -P " + sftpNoLinks
+	jail := ""
+	if chroot {
+		fc = "internal-sftp -d /" + domain + " -P " + sftpNoLinks
+		jail = "\tChrootDirectory " + sitesRoot + "\n"
+	}
+	return "Match User " + user + "\n" + jail +
+		"\tForceCommand " + fc + "\n" +
 		"\tAuthorizedKeysFile " + sftpKeysDir + "/%u\n" +
 		"\tPasswordAuthentication yes\n" +
 		"\tAllowTcpForwarding no\n\tAllowAgentForwarding no\n\tX11Forwarding no\n\tPermitTTY no\n\tPermitTunnel no\n"
@@ -67,6 +78,7 @@ func (l *Linux) SFTP(domain string, op sites.SFTPOp) (res sites.SFTPResult, err 
 		return res, fmt.Errorf("site bulunamadı")
 	}
 	on := func() bool { _, e := l.H.Run(ctx, "", "test", "-f", marker); return e == nil }
+	inJail := func() bool { return l.sftpChrootOn(ctx, domain) }
 
 	switch op.Op {
 	case "status":
@@ -95,7 +107,7 @@ func (l *Linux) SFTP(domain string, op sites.SFTPOp) (res sites.SFTPResult, err 
 		}
 		wasOn := on()
 		if !wasOn {
-			if e := l.H.WriteFile(marker, []byte(id+"\n"), 0o600); e != nil {
+			if e := l.H.WriteFile(marker, []byte(sftpMarker(id, false)), 0o600); e != nil {
 				return res, e
 			}
 			if e := l.sftpApply(ctx); e != nil {
@@ -120,6 +132,32 @@ func (l *Linux) SFTP(domain string, op sites.SFTPOp) (res sites.SFTPResult, err 
 			return res, e
 		}
 		add("SFTP kapatıldı, parola ve anahtar silindi")
+	case "chroot_on", "chroot_off":
+		if !on() {
+			return res, fmt.Errorf("önce SFTP'yi açın")
+		}
+		want := op.Op == "chroot_on"
+		if want == inJail() {
+			return res, fmt.Errorf("site klasörüne kilitleme zaten %s", map[bool]string{true: "açık", false: "kapalı"}[want])
+		}
+		if want {
+			if e := l.sftpChrootReady(ctx); e != nil {
+				return res, e
+			}
+		}
+		if e := l.H.WriteFile(marker, []byte(sftpMarker(id, want)), 0o600); e != nil {
+			return res, e
+		}
+		if e := l.sftpApply(ctx); e != nil {
+			_ = l.H.WriteFile(marker, []byte(sftpMarker(id, !want)), 0o600)
+			_ = l.sftpApply(ctx)
+			return res, e
+		}
+		if want {
+			add("SFTP oturumu site klasörüne kilitlendi (sonraki bağlantıdan itibaren)")
+		} else {
+			add("SFTP oturumu site klasörüne kilitli değil (sonraki bağlantıdan itibaren)")
+		}
 	case "set_key":
 		if !on() {
 			return res, fmt.Errorf("önce SFTP'yi açın")
@@ -142,6 +180,7 @@ func (l *Linux) SFTP(domain string, op sites.SFTPOp) (res sites.SFTPResult, err 
 	res.Enabled = on()
 	if res.Enabled {
 		res.User = id
+		res.Chroot = inJail()
 	}
 	_, e := l.H.Run(ctx, "", "test", "-f", sftpKeysDir+"/"+id)
 	res.HasKey = res.Enabled && e == nil
@@ -184,22 +223,70 @@ func (l *Linux) sftpApply(ctx context.Context) error {
 // sftpConfText is the drop-in the markers call for; "" when no site has SFTP on.
 func (l *Linux) sftpConfText(ctx context.Context) string {
 	out, _ := l.H.Run(ctx, "", "ls", "-1", sftpState)
-	var users []string
+	var doms []string
 	for _, f := range strings.Fields(out) {
 		if d, e := sites.ValidateDomain(f); e == nil {
-			users = append(users, ident(d))
+			doms = append(doms, d)
 		}
 	}
-	if len(users) == 0 {
+	if len(doms) == 0 {
 		return ""
 	}
-	sort.Strings(users)
+	sort.Slice(doms, func(i, j int) bool { return ident(doms[i]) < ident(doms[j]) })
 	var b strings.Builder
 	b.WriteString("# bektOS tarafından üretilir; elle değiştirmeyin.\n")
-	for _, u := range users {
-		b.WriteString(sftpBlock(u))
+	for _, d := range doms {
+		b.WriteString(sftpBlock(ident(d), d, l.sftpChrootOn(ctx, d)))
 	}
 	return b.String()
+}
+
+// sftpMarker is the content of a site's marker file: its login, plus "chroot" when the session is confined.
+func sftpMarker(id string, chroot bool) string {
+	if chroot {
+		return id + "\nchroot\n"
+	}
+	return id + "\n"
+}
+
+// sftpChrootOn reads the chroot flag from the site's marker. An unreadable marker means "not confined" (the login
+// stays what it was before the flag existed).
+func (l *Linux) sftpChrootOn(ctx context.Context, domain string) bool {
+	out, err := l.H.Run(ctx, "", "cat", "--", sftpState+"/"+domain)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Fields(out) {
+		if line == "chroot" {
+			return true
+		}
+	}
+	return false
+}
+
+// sftpChrootReady checks what sshd demands of a chroot path: every component owned by root and not writable by group
+// or others. sshd -t cannot see this (the check happens at login), so a wrong mode would lock the site out of SFTP.
+func (l *Linux) sftpChrootReady(ctx context.Context) error {
+	out, err := l.H.Run(ctx, "", "stat", "-c", "%u %a %n", "/", "/srv", sitesRoot)
+	if err != nil {
+		return fmt.Errorf("klasör izinleri okunamadı: %s", shortErr(err))
+	}
+	n := 0
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 {
+			continue
+		}
+		mode, e := strconv.ParseUint(f[1], 8, 32)
+		if e != nil || f[0] != "0" || mode&0o022 != 0 {
+			return fmt.Errorf("%s klasörü root'a ait olmalı ve grup/diğer tarafından yazılamamalı (sshd chroot koşulu); şu an: sahip %s, izin %s", f[2], f[0], f[1])
+		}
+		n++
+	}
+	if n != 3 {
+		return fmt.Errorf("klasör izinleri doğrulanamadı")
+	}
+	return nil
 }
 
 // sftpReconcile rewrites a drop-in that differs from what the current code generates (e.g. one written by an older
