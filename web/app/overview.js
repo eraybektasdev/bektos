@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Pill, Icons as I } from "../components/ingot/shell/kit";
+import Checklist from "./checklist";
 import { resourceUsage, summarize } from "./overview-data.mjs";
 import "./overview.css";
 
@@ -125,6 +126,7 @@ export default function Overview({ me, sites, sitesLoaded, sitesFailed, mon, cer
       </div>
     </header>
     <Notices tasks={tasks} onNavigate={onNavigate} onSSL={onSSL} />
+    {admin && sitesLoaded && !sitesFailed && <Checklist site={sites.find(s => s.status !== "suspended")} certs={certs} onNavigate={onNavigate} onSite={onSite} />}
     <SiteList rows={rows} sitesLoaded={sitesLoaded} sitesFailed={sitesFailed} admin={admin}
       checking={certs === undefined} onRefresh={onRefresh} refreshing={refreshing} onFiles={onFiles} onSite={onSite} onSSL={onSSL} />
     <Resources sample={mon?.latest} services={services} onNavigate={onNavigate} />

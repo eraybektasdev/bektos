@@ -4,7 +4,7 @@
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "next build",
-    "test": "node --test app/route.test.mjs app/fresh.test.mjs app/bkjob.test.mjs app/overview.test.mjs app/screens.test.mjs && node scripts/check-nav-icons.mjs && node scripts/check-no-native-dialogs.mjs && node scripts/check-i18n.mjs"
+    "test": "node --test app/route.test.mjs app/fresh.test.mjs app/bkjob.test.mjs app/overview.test.mjs app/checklist-data.test.mjs app/screens.test.mjs && node scripts/check-nav-icons.mjs && node scripts/check-no-native-dialogs.mjs && node scripts/check-i18n.mjs"
   },
   "dependencies": {
     "next": "^15.5.29",

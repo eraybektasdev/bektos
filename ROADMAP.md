@@ -20,7 +20,6 @@
 
 ## Kullanım ve belgeler
 
-- İlk kurulum için DNS, SSL ve yedekleme adımlarını gösteren bir kontrol listesi eklemek.
 - Arayüzün tarayıcıda açıldığını ve temel işlemlerin çalıştığını otomatik olarak denetlemek.
 - Belge adlarında ortak bir dil ve adlandırma düzeni belirlemek.
 - Ülke ve ağ numarasına göre IP engelleme, dış noktadan erişilebilirlik ölçümü, bayiye paket atama ve müşteri olarak giriş seçeneklerini değerlendirmek.

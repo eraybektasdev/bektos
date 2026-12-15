@@ -92,3 +92,14 @@
 .bk-tool { display:flex; align-items:center; gap:10px; padding:12px 14px; border:1px solid var(--ig-line); border-radius:12px; background:var(--ig-card, #fff); text-align:left; cursor:pointer; font:inherit; color:inherit; }
 .bk-tool:hover, .bk-tool:focus-visible { border-color:var(--ig-accent); }
 .bk-tools-none { color:var(--ig-muted, #6b7280); }
+
+.bk-checklist { display:grid; gap:10px; }
+.bk-checklist h2 span { margin-left:8px; font-size:13px; font-weight:500; color:var(--ig-muted); }
+.bk-checklist ol { list-style:none; margin:0; padding:0; display:grid; gap:2px; }
+.bk-checklist li { display:flex; align-items:center; gap:12px; padding:10px 4px; }
+.bk-checklist li > span:nth-child(2) { flex:1; display:grid; gap:2px; }
+.bk-checklist small { color:var(--ig-muted); font-size:13px; }
+.bk-check { width:22px; height:22px; border-radius:50%; border:2px solid var(--ig-border); display:grid; place-items:center; flex:none; }
+.bk-checklist li[data-state=done] .bk-check { background:var(--ig-pos); border-color:var(--ig-pos); color:#fff; }
+.bk-checklist li[data-state=done] strong { color:var(--ig-muted); font-weight:500; }
+@media (max-width:640px) { .bk-checklist li { flex-wrap:wrap; } .bk-checklist li .ig-btn { margin-left:34px; } }
