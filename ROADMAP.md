@@ -5,7 +5,7 @@
 ## Site yalıtımı ve veri koruması
 
 - Caddy’nin site dışındaki dosyaları sembolik bağlantılar üzerinden sunmasını önlemek. Ayrı bir dosya sistemi görünümünü ve sınırlı yetkiyle çalışan ikinci bir süreci değerlendirmek. [SFTP ve site yalıtımı planı](docs/sftp-hardening-plan.md)
-- Ana SFTP hesabını site diziniyle sınırlandırmak ve cron görevlerinin erişimini daraltmak.
+- Ana SFTP kilidini (site başına isteğe bağlı) varsayılan yapmak ve cron görevlerinin erişimini daraltmak.
 - Docker uygulamalarında salt okunur kök dosya sistemi, ilk yönetici hesabı ve imaj özetlerinin güncellenmesi için kurallar belirlemek.
 - Panel açılışında askı durumunu eşitlemek, MCP araç listesini token izinlerine göre süzmek ve uzak yedek kimlik bilgilerinin saklanmasını gözden geçirmek.
 - Site silmeden önce otomatik yedek almak, ek veritabanlarını klonlama ve canlıya aktarma kapsamına eklemek. Statik ve uygulama sitelerinde taşıma sırasında yazma işlemlerini sınırlamak.

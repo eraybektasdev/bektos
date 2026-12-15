@@ -58,3 +58,9 @@ func (s *Server) sftpSetKey(w http.ResponseWriter, r *http.Request) {
 	}
 	s.sftpDo(w, r, sites.SFTPOp{Op: "set_key", Key: b.Key}, "sftp.key.set")
 }
+func (s *Server) sftpChrootOn(w http.ResponseWriter, r *http.Request) {
+	s.sftpDo(w, r, sites.SFTPOp{Op: "chroot_on"}, "sftp.chroot.on")
+}
+func (s *Server) sftpChrootOff(w http.ResponseWriter, r *http.Request) {
+	s.sftpDo(w, r, sites.SFTPOp{Op: "chroot_off"}, "sftp.chroot.off")
+}

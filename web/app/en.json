@@ -2989,5 +2989,10 @@
  "SSL durumu": "SSL status",
  "İlk yedeği alın ya da otomatik yedeği açın": "Take a first backup or turn on automatic backups",
  "Yedeksiz bir site, bir hatada geri getirilemez.": "A site without backups cannot be restored after a failure.",
- "Durum okunamadı. Ayrıntı sayfasından kontrol edin.": "Status could not be read. Check the details page."
+ "Durum okunamadı. Ayrıntı sayfasından kontrol edin.": "Status could not be read. Check the details page.",
+ "Yalnızca site klasörünü göster": "Show only the site folder",
+ "Açıkken oturum sunucunun diğer dosyalarını (yapılandırma, geçici klasörler, süreç listesi) görmez ve sitenizin klasöründe başlar. Mutlak yollu sembolik bağlar (Node.js sitelerindeki ": "When on, the session cannot see the server's other files (configuration, temporary folders, process list) and starts in your site's folder. Symbolic links with absolute paths (such as ",
+ "Kilitleniyor…": "Locking…",
+ "Kilit kaldırılıyor…": "Removing lock…",
+ "gibi) bu görünümde kırık görünür. Sonraki bağlantıdan itibaren geçerlidir.": "on Node.js sites) look broken in this view. Applies from the next connection."
 }

@@ -14,6 +14,7 @@ type sftpHost struct {
 	sshdFails bool
 	noInclude bool
 	markers   map[string]bool
+	statOut   string // answer to `stat -c "%u %a %n" / /srv /srv/sites`; "" = a correct root-owned layout
 }
 
 func (s *sftpHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
@@ -56,6 +57,11 @@ func (s *sftpHost) Run(ctx context.Context, stdin, name string, args ...string) 
 			}
 		}
 		return strings.Join(out, "\n"), nil
+	case "stat":
+		if s.statOut != "" {
+			return s.statOut, nil
+		}
+		return "0 755 /\n0 755 /srv\n0 755 /srv/sites", nil
 	case "sshd":
 		if s.sshdFails {
 			return "", errString("bad config")
@@ -163,7 +169,7 @@ func TestSFTPRefusals(t *testing.T) {
 // A link made over SFTP is served by Caddy with Caddy's rights (other sites' files, its TLS keys), so the main
 // login must refuse link requests. sftp-server takes -P once: the flag has to carry the whole list.
 func TestSFTPMainLoginDeniesLinks(t *testing.T) {
-	blk := sftpBlock("w0abc")
+	blk := sftpBlock("w0abc", "ornek.com", false)
 	want := "\tForceCommand internal-sftp -P symlink,hardlink\n"
 	if !strings.Contains(blk, want) || strings.Count(blk, "-P") != 1 {
 		t.Fatalf("ana giriş bağ oluşturmayı yasaklamıyor:\n%s", blk)
@@ -277,5 +283,105 @@ func TestSFTPRollbackKeepsTrailingNewline(t *testing.T) {
 	}
 	if h.files[sftpConf] != old {
 		t.Fatalf("geri alınan ayar değişti: %q", h.files[sftpConf])
+	}
+}
+
+func TestSFTPChrootBlock(t *testing.T) {
+	on := sftpBlock("w0abc", "ornek.com", true)
+	for _, want := range []string{"\tChrootDirectory /srv/sites\n", "\tForceCommand internal-sftp -d /ornek.com -P symlink,hardlink\n"} {
+		if !strings.Contains(on, want) {
+			t.Fatalf("%q yok:\n%s", want, on)
+		}
+	}
+	if strings.Count(on, "-P") != 1 {
+		t.Fatalf("-P bir kez verilmeli:\n%s", on)
+	}
+	if off := sftpBlock("w0abc", "ornek.com", false); strings.Contains(off, "ChrootDirectory") || strings.Contains(off, " -d ") {
+		t.Fatalf("kilitsiz blokta chroot var:\n%s", off)
+	}
+}
+
+func TestSFTPChrootToggle(t *testing.T) {
+	l, h := newSFTP()
+	if _, err := l.SFTP("ornek.com", sites.SFTPOp{Op: "chroot_on"}); err == nil {
+		t.Fatal("SFTP kapalıyken kilitleme açılmamalı")
+	}
+	res, err := l.SFTP("ornek.com", sites.SFTPOp{Op: "enable"})
+	if err != nil || res.Chroot || strings.Contains(h.files[sftpConf], "ChrootDirectory") {
+		t.Fatalf("varsayılan kilitsiz olmalı: %v %+v", err, res)
+	}
+	res, err = l.SFTP("ornek.com", sites.SFTPOp{Op: "chroot_on"})
+	if err != nil || !res.Chroot || !strings.Contains(h.files[sftpConf], "ChrootDirectory /srv/sites") ||
+		!strings.Contains(h.files[sftpConf], "-d /ornek.com") {
+		t.Fatalf("%v %+v\n%s", err, res, h.files[sftpConf])
+	}
+	if _, err = l.SFTP("ornek.com", sites.SFTPOp{Op: "chroot_on"}); err == nil {
+		t.Fatal("ikinci açma reddedilmeli")
+	}
+	// the flag survives a password reset and shows in the status
+	if _, err = l.SFTP("ornek.com", sites.SFTPOp{Op: "reset_password"}); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ = l.SFTP("ornek.com", sites.SFTPOp{Op: "status"}); !res.Chroot {
+		t.Fatalf("parola yenilenince bayrak kayboldu: %+v", res)
+	}
+	res, err = l.SFTP("ornek.com", sites.SFTPOp{Op: "chroot_off"})
+	if err != nil || res.Chroot || strings.Contains(h.files[sftpConf], "ChrootDirectory") {
+		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+// sshd -t cannot see a bad chroot owner or mode (it fails at login), so the agent checks the path itself.
+func TestSFTPChrootRefusesUnsafePath(t *testing.T) {
+	for name, out := range map[string]string{
+		"sahip root değil":     "0 755 /\n0 755 /srv\n1000 755 /srv/sites",
+		"grup yazabilir":       "0 755 /\n0 775 /srv\n0 755 /srv/sites",
+		"herkes yazabilir":     "0 755 /\n0 755 /srv\n0 777 /srv/sites",
+		"eksik çıktı":          "0 755 /srv/sites",
+		"geçersiz izin değeri": "0 755 /\n0 755 /srv\n0 zzz /srv/sites",
+	} {
+		l, h := newSFTP()
+		h.statOut = out
+		if _, err := l.SFTP("ornek.com", sites.SFTPOp{Op: "enable"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.SFTP("ornek.com", sites.SFTPOp{Op: "chroot_on"}); err == nil {
+			t.Errorf("%s: kilitleme açıldı", name)
+		}
+		if strings.Contains(h.files[sftpConf], "ChrootDirectory") {
+			t.Errorf("%s: sshd ayarına yazıldı", name)
+		}
+	}
+}
+
+// A rejected sshd config must roll the marker back too, or the next apply would write the rejected setting again.
+func TestSFTPChrootRollsBackWhenSSHDRejects(t *testing.T) {
+	l, h := newSFTP()
+	if _, err := l.SFTP("ornek.com", sites.SFTPOp{Op: "enable"}); err != nil {
+		t.Fatal(err)
+	}
+	h.sshdFails = true
+	if _, err := l.SFTP("ornek.com", sites.SFTPOp{Op: "chroot_on"}); err == nil {
+		t.Fatal("hata beklenirdi")
+	}
+	h.sshdFails = false
+	if l.sftpChrootOn(context.Background(), "ornek.com") || strings.Contains(h.files[sftpConf], "ChrootDirectory") {
+		t.Fatalf("geri alınmadı: %q", h.files[sftpState+"/ornek.com"])
+	}
+}
+
+// The periodic sweep must carry the flag: a drop-in rebuilt from the markers keeps the confined sites confined.
+func TestSFTPReconcileKeepsChroot(t *testing.T) {
+	l, h := newSFTP()
+	if _, err := l.SFTP("ornek.com", sites.SFTPOp{Op: "enable"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.SFTP("ornek.com", sites.SFTPOp{Op: "chroot_on"}); err != nil {
+		t.Fatal(err)
+	}
+	h.files[sftpConf] = "# old\n"
+	l.sftpReconcile(context.Background())
+	if !strings.Contains(h.files[sftpConf], "ChrootDirectory /srv/sites") {
+		t.Fatalf("bayrak uzlaştırmada kayboldu:\n%s", h.files[sftpConf])
 	}
 }

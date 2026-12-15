@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// SFTPOp: status | enable | disable | set_key | clear_key | reset_password
+// SFTPOp: status | enable | disable | set_key | clear_key | reset_password | chroot_on | chroot_off
 type SFTPOp struct {
 	Op  string `json:"op"`
 	Key string `json:"key,omitempty"` // set_key: one OpenSSH public key line
@@ -18,6 +18,7 @@ type SFTPResult struct {
 	User         string   `json:"user,omitempty"`
 	Port         int      `json:"port"`
 	HasKey       bool     `json:"has_key"`
+	Chroot       bool     `json:"chroot"`             // session confined to /srv/sites, starting in the site folder
 	Password     string   `json:"password,omitempty"` // only in the answer to enable / reset_password; never stored in the panel
 	Steps        []string `json:"steps,omitempty"`
 }

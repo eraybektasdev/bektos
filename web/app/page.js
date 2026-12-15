@@ -212,6 +212,7 @@ function Dashboard({ user, onLogout }) {
     run("Veritabanı siliniyor…", async () => { const r = await api("/sites/" + ex.site.id + "/db/extra/" + d.name + "?confirm=" + d.name, "DELETE"); setExPw(null); exApply(r); setOkMsg(r.steps.join(" · ")); }); };
   const sfOn = () => sfCall("SFTP açılıyor…", "/sftp", "POST", {});
   const sfOff = async () => (await confirmDialog("SFTP kapatılsın mı? Parola ve anahtar silinir.", { danger: true, okLabel: "Kapat" })) && sfCall("Kapatılıyor…", "/sftp", "DELETE").then(() => setSfPw(""));
+  const sfChroot = (on) => sfCall(on ? "Kilitleniyor…" : "Kilit kaldırılıyor…", "/sftp/chroot", on ? "POST" : "DELETE", on ? {} : undefined);
   const sfReset = () => sfCall("Parola yenileniyor…", "/sftp/password", "POST", {});
   const sfSaveKey = () => sfCall("Anahtar kaydediliyor…", "/sftp/key", "POST", { key: sfKey }).then(() => setSfKey(""));
   const sfDelKey = () => sfCall("Anahtar siliniyor…", "/sftp/key", "DELETE");
@@ -960,6 +961,9 @@ function Dashboard({ user, onLogout }) {
             {sfPw ? <div className="bk-banner" data-tone="warn" style={{ flexDirection: "column", alignItems: "flex-start" }}><span>Parola (yalnızca şimdi gösterilir, kaydedin):</span><code style={{ fontSize: 16, userSelect: "all" }}>{sfPw}</code></div>
               : <Note>Parola gösterilmez. Unuttuysanız yenileyin (eskisi geçersiz olur).</Note>}
             <div><Btn disabled={!!busyMsg} onClick={sfReset}>Parolayı yenile</Btn></div>
+            <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">Yalnızca site klasörünü göster</span>
+              <Note>Açıkken oturum sunucunun diğer dosyalarını (yapılandırma, geçici klasörler, süreç listesi) görmez ve sitenizin klasöründe başlar. Mutlak yollu sembolik bağlar (Node.js sitelerindeki <code>current</code> gibi) bu görünümde kırık görünür. Sonraki bağlantıdan itibaren geçerlidir.</Note></div>
+              <Switch on={!!sf.chroot} onChange={sfChroot} label="Yalnızca site klasörünü göster" /></div>
             <Field label={sf.has_key ? "SSH anahtarı kayıtlı (değiştirmek için yenisini yapıştırın)" : "İsteğe bağlı: SSH ortak anahtarı (.pub dosyasının içeriği)"}><Txt v={sfKey} set={setSfKey} placeholder="ssh-ed25519 AAAA… ben@laptop" /></Field>
             <div style={{ display: "flex", gap: 8 }}><Btn disabled={!!busyMsg || !sfKey.trim()} onClick={sfSaveKey}>Anahtarı kaydet</Btn>{sf.has_key && <Btn disabled={!!busyMsg} onClick={sfDelKey}>Anahtarı sil</Btn>}</div>
           </>}
