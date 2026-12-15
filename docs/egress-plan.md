@@ -86,6 +86,29 @@ En sağlam yalıtım ama FPM ve Node için büyük mimari değişiklik. Önerilm
 
 Meta veri engeli de uygulandı (ayrı anahtar, `169.254.0.0/16` + `fd00:ec2::254`, yalnızca site uid'leri, `reject`): [firewall.md](firewall.md). Özel ağ aralıkları bilerek **engellenmedi**: meşru özel ağ veritabanı/Redis bağlantılarını bozabilir; önce gerçek iş yükünde ölçülmeli. Yerel port (kiracılar arası) filtresi de henüz yok.
 
+## 4c. Gerçek iş yükü ölçümü (2026-12-15, Ubuntu 24.04, `test/e2e-egress-workload.sh`)
+
+Bir WordPress sitesi (Redis nesne önbelleği açık, dakikalık cron görevi sandbox içinde), bir Node sitesi (heroku örnek uygulaması) ve bir statik site; yaklaşık 4 dakika HTTPS trafiği, `wp-cli` (güncelleme denetimi, eklenti/tema kurma ve güncelleme, `wp_mail`), sitenin kendi kendine istekleri. Ölçüm kipi açık, günlükte gönderen uid ile. Ne kadar kısa ve küçük bir iş yükü olduğu not edilmeli; aşağıdakiler **bu iş yükünde** görülenlerdir.
+
+| Sınıf | Sayı | Kim, nereye |
+|---|---|---|
+| `egr_private` (özel ağ, meta veri) | 0 | hiç |
+| `egr_smtp` (25/465/587) | 0 | hiç; `wp_mail` yerel `sendmail` yoluyla gitti, ağa çıkmadı |
+| `egr_lo_db` | 79 | WordPress → `127.0.0.1:6379` (Redis nesne önbelleği). MariaDB TCP hiç kullanılmadı (WordPress Unix soketiyle bağlanıyor) |
+| `egr_lo_dns` | 21 | WordPress → yerel DNS çözücü |
+| `egr_lo_other` | 4 | WordPress → **kendi sitesi**, `::1:443` / `::1:80` (sitenin kendine HTTP isteği: Site Health, REST, zamanlayıcı) |
+
+Ek elle denemeler (site kullanıcısı olarak):
+- **Kendi sitesine genel IP üzerinden** (gerçek alan adı gibi) `curl`: HTTP 200 ve günlükte `OUT=lo SRC=<genel IP> DST=<genel IP> DPT=443`. Yani sunucunun kendi adresine giden bağlantı da `lo` arayüzünden çıkar; "yerel bağlantıyı yasakla" kuralı WordPress'in kendine isteklerini kırar.
+- **Başka kiracının Node uygulamasına** `127.0.0.1:20000`: HTTP 200 (kimlik doğrulaması yok). **Panele** `127.0.0.1:8443`: HTTP 200. Kiracılar arası erişimin bugün açık olduğu kanıtlandı.
+
+Sonuçlar (1-3. sorular):
+1. Loopback'te gereken hizmetler: Redis (6379) ve DNS kesin; sitenin kendi 80/443'ü (kendine istek) kesin; MariaDB TCP bu iş yükünde gerekmedi (yine de uzak bir bağlantı kütüphanesi `127.0.0.1:3306` kullanabilir, izin verilmeli).
+2. Siteler kendi Node portlarına bağlanıyor mu: bu denemede **ölçülmedi** (örnek uygulama kendine istek yapmıyor). Sunucu tarafı render eden gerçek bir Next.js uygulamasıyla ayrıca denenmeli.
+3. Meta veri/özel ağ: bu iş yükünde hiç görülmedi; meta veri engeli güvenli görünüyor, özel ağ filtresi için kanıt yok (iş yükü özel ağa hiç gitmedi, bu "güvenli" demek değil).
+
+**Tasarıma etkisi:** loopback'te genel yasak yerine **hedef port temelli** bir kural uygun: site kullanıcıları için `oif lo` + `tcp dport` değerleri 80, 443, 3306, 6379, 53 serbest; panel portu (8443) ve Node/katalog uygulama portu aralığı reddedilir; bir sitenin **kendi** uygulama portu için uid başına istisna. Bu, WordPress'in kendine isteklerini ve Redis'i bozmaz, kiracılar arası ve panele erişimi keser. Hâlâ yapılmadı; uygulamadan önce gerçek Next.js (SSR) ve katalog uygulamasıyla ölçülmeli.
+
 ## 5. Uygulama sırası ve doğrulama (öneri)
 
 1. **Ölçüm kipi önce.** `site_uids` kümesi + `output` zincirinde yalnızca `counter log prefix "bektos-egress "` kuralları (düşürme yok). Gerçek sunucuda WordPress, Redis, Node ve cron ile bir gün çalıştırıp neyin eşleştiğine bakılır. Bu, açık soruların çoğunu **ölçerek** kapatır.
