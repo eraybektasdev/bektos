@@ -2,7 +2,7 @@
  "apiclient.js": 6,
  "dialogs.js": 10,
  "layout.js": 2,
- "overview.js": 16,
+ "overview.js": 12,
  "page.js": 62,
  "php-settings.js": 6,
  "screens/account_parts.js": 16,

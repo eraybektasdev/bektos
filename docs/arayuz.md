@@ -55,13 +55,15 @@ Ayarlar sayfası dört sekmeye ayrılır: **Güvenlik** (2FA, parola), **Oturuml
 - Tarayıcıda elle (yerel dry-run panel): geri/ileri, derin bağlantı, modal, oturum düşünce giriş ekranı ve dönüş, 375 px menü ve Ayarlar sekmeleri denendi.
 
 
-## Genel bakış ve menü düzeni (2026-12-07)
+## Genel bakış ve menü düzeni
 
-Anasayfa `web/app/overview.js` ve `overview.css` içinde, mevcut Ingot Loopo `Card`, `KpiCard`, `Tabs`, `Pill` ve simgeleriyle oluşturulur. Üstte site/CPU/bellek/disk özeti, kaynak türü ve zaman aralığı seçilebilen grafik, sistem durum listesi, hızlı işlemler, siteler ve son işlemler bulunur. Veri yokken boş durum gösterilir; eksik ölçümlerden 100/100 sağlık skoru üretilmez.
+**Sitelerim** bölümünde alan adına göre arama yapabilirsiniz. İlk beş site görünür. Arama tüm siteleri kapsar. **Yönet** site ayrıntılarını açar. Desteklenen sitelerde **Dosyalar** ve **Yedekler** ilgili siteye doğrudan gider. **Etkin** etiketi sitenin paneldeki durumunu gösterir. Erişilebilirlik geçmişi için **Çalışma süresi** ekranını kullanın.
 
-Sol menüde ana sayfalar görünür; ek ekranlar “Diğer araçlar / Tüm araçlar” altında açılır. Derin bağlantı veya komut aramasıyla seçilen ek ekranın grubu otomatik açılır. Menü ve içerik birbirinden bağımsız kayar; ayarlar, hesap ve dil seçimi menünün altında sabittir. Dar ekranda iki sütunlu özetler ve menü çekmecesi kullanılır. Geist yazı tipi yerelden sunulur (`web/public/fonts`, OFL lisansı dahil).
+Sertifika uyarısındaki **İncele**, ilgili alan adını sertifika listesinde arar. Çalışmayan servisler ve bekleyen güvenlik güncellemeleri için **İncele** düğmesi **Sunucu** ekranını açar. Birden çok uyarı varsa **Tüm uyarılar** ile listeyi genişletebilirsiniz.
 
-Doğrulama: yerel macOS simülasyon panelinde masaüstü (1440 px) ve mobil (390 px) görünüm, menü aç/kapat, ek araçlara geçiş, yeni site sihirbazına geçiş, kaynak/zaman sekmeleri ve dil değişimi denendi. Gerçek Linux kaynak ölçümleri ve dolu site listesinin yeni dashboard üzerindeki görünümü henüz gerçek sunucu verisiyle denenmedi.
+**Sunucu durumu** işlemci, bellek, disk ve çalışan servis sayısını gösterir. Beş dakikadan eski ölçümler için “Ölçüm yok” yazar. Zaman aralığına göre grafikler **İzleme** ekranında, işlem geçmişi **Son işlemler** bağlantısındadır.
+
+Sol menüde ek ekranlar “Diğer araçlar” ve “Tüm araçlar” altında açılır. Arama veya doğrudan bağlantıyla seçilen ekranın grubu otomatik açılır. Dar ekranlarda menü bir çekmeceye dönüşür ve site kısayolları alan adının altında yer alır.
 
 ## Tüm ekranlarda ortak deneyim — 2026-12-07
 
