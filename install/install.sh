@@ -202,12 +202,13 @@ for i in 1 2 3 4 5; do [ -s /var/lib/bektos/setup-token ] && break; sleep 1; don
 SETUP_TOKEN=""; [ -s /var/lib/bektos/setup-token ] && SETUP_TOKEN="$(cat /var/lib/bektos/setup-token)"
 if [ -n "$PANEL_DOMAIN" ]; then
   echo "Kurulum tamam. Panel: https://${PANEL_DOMAIN}  (alan adının A kaydı bu sunucuya yönlenmiş olmalı; SSL otomatik alınır)"
-  echo "İlk yönetici hesabı yalnız kurulum belirteciyle oluşturulabilir. Ardından Güvenlik bölümünden 2FA açın."
+  # belirteç yalnız hiç kullanıcı yokken vardır; yeniden çalıştırmada yönetici zaten oluşmuştur, bu satır yanıltmasın
+  [ -n "$SETUP_TOKEN" ] && echo "İlk yönetici hesabı yalnız kurulum belirteciyle oluşturulabilir. Ardından Güvenlik bölümünden 2FA açın."
 else
   echo "Kurulum tamam. Panel yalnızca bu sunucuda dinliyor: http://${ADDR}"
   echo "Erişim için SSH tüneli:  ssh -L 8443:127.0.0.1:8443 kullanici@SUNUCU  → http://localhost:8443"
   echo "HTTPS ile yayınlamak için: PANEL_DOMAIN=panel.ornek.com sudo ./install/install.sh"
-  echo "İlk açılışta yönetici hesabını oluşturun."
+  [ -n "$SETUP_TOKEN" ] && echo "İlk açılışta yönetici hesabını oluşturun."
 fi
 if [ -n "$SETUP_TOKEN" ]; then
   echo "Kurulum belirteci (tek kullanımlık, kurulum ekranında istenir): ${SETUP_TOKEN}"

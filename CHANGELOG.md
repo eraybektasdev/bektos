@@ -4,6 +4,10 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ## [Unreleased]
 
+### Düzeltildi
+
+- `install.sh` mevcut kurulumun üstünde yeniden çalışınca, yönetici zaten varken de "İlk açılışta yönetici hesabını oluşturun" yazıyordu; bu satırlar artık yalnızca kurulum belirteci varsa (yani henüz yönetici yoksa) gösterilir.
+
 ## [0.1.2] - 2026-12-16
 
 ### Eklendi
