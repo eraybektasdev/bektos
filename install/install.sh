@@ -45,6 +45,9 @@ done
 for b in paneld panel-agent; do [ -x "$BINDIR/$b" ] || { echo "Bulunamadı: $BINDIR/$b"; exit 1; }; done
 
 export DEBIAN_FRONTEND=noninteractive
+# Yeni açılmış sunucuda unattended-upgrades apt kilidini dakikalarca tutabilir (gerçek sunucuda "E: Could not get lock",
+# çıkış kodu 100): kilit düşene kadar bekle, hemen vazgeçme.
+apt-get() { command apt-get -o DPkg::Lock::Timeout=600 "$@"; }
 apt-get update -y
 apt-get install -y curl acl cron nftables fail2ban mariadb-server sqlite3 php-cli php-fpm php-mysql php-curl php-gd php-mbstring php-xml php-zip php-intl php-imagick zip unzip \
   debian-keyring debian-archive-keyring apt-transport-https gpg

@@ -14,10 +14,10 @@ Eski binary'ler ve veritabanı `/var/lib/bektos/update-backup/<YYYYAAGG-SSDDSS>/
 
 ## Dağıtım ve geri dönüş
 
-- [GitHub Releases](https://github.com/eraybektasdev/bektos/releases) sayfasından mimarinize uygun arşivi ve `SHA256SUMS` dosyasını indirebilirsiniz. Panelde otomatik sürüm güncelleme düğmesi yoktur.
+- [GitHub Releases](https://github.com/eraybektasdev/bektos/releases) sayfasından mimarinize uygun arşivi ve `SHA256SUMS` dosyasını indirebilirsiniz. Panelde otomatik sürüm güncelleme düğmesi yoktur, panel yeni sürüm çıktığını da bildirmez ve ekranda panel sürümünü göstermez (yalnızca işletim sistemi paketleri için "Güvenlik güncellemeleri" kartı vardır). Sürümü sunucuda `paneld --version` ile görebilirsiniz.
 - İndirme modu yalnızca SHA-256 doğrular; **imza doğrulaması yok**. Özeti güvenilir bir kanaldan alın.
 - Geri dönüş binary'leri **ve** veritabanını güncelleme öncesi yedekten geri koyar (yeni sürümün bu arada yazdıkları kaybolur; başarısız sürümün veritabanı `bektos.db.basarisiz-surum` olarak yedek dizininde kalır). Veritabanı geri yüklenemezse betik uyarır ve yedek yolunu yazar.
-- Ubuntu 24.04 VPS üzerinde yerel ikili dosyalarla güncelleme denendi. Bozuk ikili dosyalarla geri dönüş konteynerde, veritabanı yedekleme ve geri yükleme yardımcıları birim testlerinde denendi. HTTPS adresinden güncelleme ve VPS üzerinde tam geri dönüş henüz doğrulanmadı. [Doğrulama kapsamı](STATUS.md)
+- v0.1.0 → v0.1.1 güncellemesi Ubuntu 24.04 VPS üzerinde indirme kipiyle (SHA-256 doğrulamalı) denendi (2026-12-16, `test/e2e-upgrade.sh`): siteler, veritabanı, yedekler, güvenlik duvarı ve cron görevleri korundu; cron dosyası yeni biçime otomatik geçti. Ubuntu 24.04 VPS üzerinde yerel ikili dosyalarla güncelleme de denendi. Bozuk ikili dosyalarla geri dönüş konteynerde, veritabanı yedekleme ve geri yükleme yardımcıları birim testlerinde denendi. HTTPS adresinden güncelleme ve VPS üzerinde tam geri dönüş henüz doğrulanmadı. [Doğrulama kapsamı](STATUS.md)
 
 ## Yeniden kurulum
 `install.sh` yeniden çalıştırıldığında `PANEL_ADDR` ve `PANEL_DOMAIN` belirtilmezse mevcut adres, HTTPS ve vekil ayarları korunur. Kurucu, gerektiğinde Caddyfile dosyasını yedekleyerek site yapılandırmalarını veya yönetim soketini ekler. Eski kurulumlarda Caddy yönetim soketine geçiş için [kurulum betiğinin](../install/install.sh) yeniden çalıştırılması gerekir. Yalnızca `update.sh` çalıştırmak bu geçişi yapmaz.
