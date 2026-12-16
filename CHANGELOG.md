@@ -4,6 +4,10 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ## [Unreleased]
 
+### Düzeltildi
+
+- `install.sh` yeni açılmış sunucuda `unattended-upgrades` apt kilidini tuttuğunda "Could not get lock" ile hemen çıkıyordu (çıkış kodu 100); artık kilidin düşmesini 10 dakikaya kadar bekler.
+
 ## [0.1.1] - 2026-12-16
 
 ### Düzeltildi
