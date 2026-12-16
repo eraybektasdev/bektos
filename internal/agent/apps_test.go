@@ -418,3 +418,69 @@ func TestWithAppGateRefusesOddVhost(t *testing.T) {
 		t.Fatal("zaten korumalı vhost'a ikinci kapı konuldu")
 	}
 }
+
+// aaHost: Docker AppArmor'u açık bildirir; apparmor_parser kurulu olup olmadığı ayarlanır.
+type aaHost struct {
+	*fakeHost
+	parser bool
+}
+
+func (h *aaHost) Run(ctx context.Context, stdin, name string, args ...string) (string, error) {
+	c := name + " " + strings.Join(args, " ")
+	switch {
+	case name == "docker" && len(args) > 0 && args[0] == "info":
+		return "[name=apparmor name=seccomp,profile=builtin]", nil
+	case name == "sh" && strings.Contains(c, "apparmor_parser"):
+		if h.parser {
+			return "", nil
+		}
+		return "", errors.New("yok")
+	}
+	return h.fakeHost.Run(ctx, stdin, name, args...)
+}
+
+// Debian 12'de apparmor paketi yoksa Docker hiçbir konteyneri başlatmaz: paket kurulmalı, Docker yeniden başlatılmalı.
+func TestEnsureAppArmorInstallsMissingPackage(t *testing.T) {
+	h := &aaHost{fakeHost: &fakeHost{}}
+	if e := (&Linux{H: h}).ensureAppArmor(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	all := strings.Join(h.fakeHost.cmds, "\n")
+	if !strings.Contains(all, "apt-get") || !strings.Contains(all, "install -y --no-install-recommends apparmor") {
+		t.Fatalf("apparmor kurulmadı:\n%s", all)
+	}
+	if !strings.Contains(all, "systemctl restart docker") {
+		t.Fatalf("Docker yeniden başlatılmadı:\n%s", all)
+	}
+}
+
+func TestEnsureAppArmorNoopWhenPresentOrDisabled(t *testing.T) {
+	h := &aaHost{fakeHost: &fakeHost{}, parser: true}
+	if e := (&Linux{H: h}).ensureAppArmor(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	for _, c := range h.fakeHost.cmds {
+		if strings.Contains(c, "apt-get") || strings.Contains(c, "restart docker") {
+			t.Fatalf("apparmor_parser varken kurulum yapıldı: %s", c)
+		}
+	}
+	// Docker AppArmor'u kapalı bildiriyorsa (fakeHost "docker info" için boş döner) hiçbir şey yapılmaz.
+	f := &fakeHost{}
+	if e := (&Linux{H: f}).ensureAppArmor(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	for _, c := range f.cmds {
+		if strings.Contains(c, "apt-get") {
+			t.Fatalf("AppArmor kapalıyken kurulum yapıldı: %s", c)
+		}
+	}
+}
+
+func TestPullHintOnlyForTarHeaderError(t *testing.T) {
+	if h := pullHint(errors.New("failed to register layer: archive/tar: invalid tar header")); !strings.Contains(h, "Docker sürümü eski") {
+		t.Fatalf("ipucu yok: %q", h)
+	}
+	if pullHint(errors.New("network unreachable")) != "" || pullHint(nil) != "" {
+		t.Fatal("başka hatalarda ipucu olmamalı")
+	}
+}

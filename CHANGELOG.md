@@ -4,6 +4,11 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ## [Unreleased]
 
+### Düzeltildi
+
+- Debian 12'de Docker uygulama mağazası hiçbir uygulamayı başlatmıyordu: `docker.io` AppArmor paketi olmadan kuruluyordu. Panel artık `apparmor` paketini de kurar, eksikse sonradan kurup Docker'ı yeniden başlatır.
+- Docker görüntüsü indirilemediğinde `invalid tar header` hatası için nedeni söyleyen ipucu (Debian 12'nin eski Docker'ı); Debian'da PHP sürümü kurulamadığında yanıltıcı "Ondřej deposunu etkinleştirin" yönergesi yerine gerçek neden yazılıyor.
+
 ### Eklendi
 
 - Güvenlik duvarı sayfasında "Yerel bağlantıları sınırla" anahtarı (varsayılan kapalı): site kodu başka sitelerin yerel uygulamalarına, panele ve katalog uygulamalarına bağlanamaz; web, DNS, MariaDB, Redis, sitenin kendi uygulama portu ve ek izinli portlar çalışır.
