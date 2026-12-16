@@ -4,6 +4,8 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-16
+
 ### Eklendi
 
 - Panelde yeni sürüm bildirimi: Genel bakış'ta uyarı ve Sunucu sayfasında "Panel sürümü" kartı (kurulu sürüm, son sürüm, sürüm notları bağlantısı). Panel günde bir kez GitHub'ın herkese açık son sürüm sayfasını okur (kimlik göndermez); `-update-check=false` ile kapatılır. Panel kendini güncellemez, yalnızca bildirir.
@@ -61,6 +63,7 @@ bektOS’un ilk herkese açık sürümüdür. Proje alfa aşamasındadır.
 
 `install.sh` ile temiz kurulum Ubuntu 22.04, Ubuntu 24.04 ve Debian 12 üzerinde denendi. `get.sh` Ubuntu 24.04’te hem mevcut kurulum üzerinde hem temiz sunucuda ilk kurulum olarak doğrulandı. arm64, giden e-posta teslimi, gerçek Cloudflare hesabı, Docker uygulamaları ve ek PHP sürümü kurulumu henüz doğrulanmadı.
 
-[Unreleased]: https://github.com/eraybektasdev/bektos/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/eraybektasdev/bektos/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/eraybektasdev/bektos/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/eraybektasdev/bektos/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/eraybektasdev/bektos/releases/tag/v0.1.0
