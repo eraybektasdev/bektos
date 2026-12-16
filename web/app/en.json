@@ -3008,5 +3008,11 @@
  "Çıkış ayarı uygulanıyor…": "Applying outbound setting…",
  "Bulut meta veri adresini engelle": "Block the cloud metadata address",
  "Site kodunun 169.254.169.254 (bulut sağlayıcısının sunucu bilgisi hizmeti) adresine bağlanması reddedilir. Yönetici ve sistem hizmetleri etkilenmez. Sitelerin bu adrese gitmesi gerekmez.": "Site code connecting to 169.254.169.254 (the cloud provider's server information service) is rejected. Admin and system services are not affected. Sites do not need to reach this address.",
- "Engellenen meta veri bağlantısı": "Blocked metadata connections"
+ "Engellenen meta veri bağlantısı": "Blocked metadata connections",
+ "Yerel bağlantıları sınırla (siteler arası yalıtım)": "Limit local connections (isolation between sites)",
+ "Site kodunun bu sunucudaki diğer hizmetlere (başka sitelerin uygulamaları, panel) bağlanması reddedilir. İzin verilenler: web (80/443), DNS, MariaDB (3306), Redis (6379), sitenin kendi uygulama portu ve aşağıdaki ek portlar. Önce \"Çıkış ölçümü\"nü açıp sayaçlara bakmanız önerilir.": "Site code connecting to other services on this server (other sites' apps, the panel) is rejected. Allowed: web (80/443), DNS, MariaDB (3306), Redis (6379), the site's own app port and the extra ports below. Turn on \"Outbound traffic measurement\" first and look at the counters.",
+ "Yerel bağlantıları sınırla": "Limit local connections",
+ "Ek izinli yerel portlar (virgülle)": "Extra allowed local ports (comma-separated)",
+ "Ek portları kaydet": "Save extra ports",
+ "Engellenen yerel bağlantı": "Blocked local connections"
 }

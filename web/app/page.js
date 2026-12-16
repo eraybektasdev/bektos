@@ -85,7 +85,7 @@ function Dashboard({ user, onLogout }) {
   const [bk, setBk] = useState(null); const [cl, setCl] = useState(null); const [pu, setPu] = useState(null); const [dbi, setDbi] = useState(null); const [logs, setLogs] = useState(null); const [report, setReport] = useState(null);
   const [key, setKey] = useState(""); const [vmsg, setVmsg] = useState("");
   const [cr, setCr] = useState(null); const [crf, setCrf] = useState({ preset: "0 3 * * *", schedule: "", command: "", label: "" }); const [crLog, setCrLog] = useState(null);
-  const [fw, setFw] = useState(null); const [fwf, setFwf] = useState({ deny: false, ports: "", blocked: [], egress: false }); const [fwIp, setFwIp] = useState(""); const [fwLeft, setFwLeft] = useState(0); const [banIp, setBanIp] = useState(""); const [banJail, setBanJail] = useState("");
+  const [fw, setFw] = useState(null); const [fwf, setFwf] = useState({ deny: false, ports: "", blocked: [], egress: false, loPorts: "" }); const [fwIp, setFwIp] = useState(""); const [fwLeft, setFwLeft] = useState(0); const [banIp, setBanIp] = useState(""); const [banJail, setBanJail] = useState("");
   const [dns, setDns] = useState(null); const [dnsTok, setDnsTok] = useState(""); const [dnsIp, setDnsIp] = useState(""); const [zones, setZones] = useState([]); const [zone, setZone] = useState(""); const [recs, setRecs] = useState([]); const [nr, setNr] = useState({ type: "A", name: "", content: "", ttl: 1, priority: 10 }); const [pointDom, setPointDom] = useState("");
   const [ml, setMl] = useState(null); const [mlHost, setMlHost] = useState(""); const [mlDom, setMlDom] = useState(""); const [mlBox, setMlBox] = useState({ domain: "", local: "", password: "" }); const [mlAl, setMlAl] = useState({ domain: "", local: "", dest: "" });
   const [waf, setWaf] = useState(null); const [mal, setMal] = useState(null); const [malJob, setMalJob] = useState(null); // arka planda süren tarama: {domain, id, step}
@@ -321,14 +321,14 @@ function Dashboard({ user, onLogout }) {
   const nfNotices = nf.items.map((n) => ({ id: n.id, title: n.title, body: n.body || n.site || "", time: new Date(n.at).toLocaleString(), tone: n.level === "crit" ? "neg" : n.level === "warn" ? "warn" : "info", unread: !n.read }));
 
   // firewall
-  const fwSync = (r, keepForm) => { setFw(r); setFwLeft(r.pending ? r.pending_seconds : 0); if (!keepForm) setFwf({ deny: r.config.default_deny, ports: (r.config.ports || []).join(", "), blocked: r.config.blocked || [], egress: !!r.config.egress_log, egressMeta: !!r.config.egress_block_meta }); };
+  const fwSync = (r, keepForm) => { setFw(r); setFwLeft(r.pending ? r.pending_seconds : 0); if (!keepForm) setFwf({ deny: r.config.default_deny, ports: (r.config.ports || []).join(", "), blocked: r.config.blocked || [], egress: !!r.config.egress_log, egressMeta: !!r.config.egress_block_meta, loPorts: (r.config.egress_lo_ports || []).join(", ") }); };
   const fwLoad = () => api("/firewall").then((r) => fwSync(r, !!fwf.dirty)).catch(() => {});
   useEffect(() => { if (page === "firewall") api("/firewall").then((r) => fwSync(r, false)).catch(() => {}); }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (!fw?.pending) return; const t = setInterval(() => setFwLeft((n) => { if (n <= 1) { clearInterval(t); api("/firewall").then((r) => fwSync(r, false)).catch(() => {}); return 0; } return n - 1; }), 1000); return () => clearInterval(t); }, [fw?.pending]); // eslint-disable-line react-hooks/exhaustive-deps
   const fwPorts = () => fwf.ports.split(/[\s,]+/).filter(Boolean).map(Number);
-  const fwApply = (blocked) => run("Güvenlik duvarı uygulanıyor…", async () => { const r = await api("/firewall", "PUT", { default_deny: fwf.deny, ports: fwPorts(), blocked: blocked || fwf.blocked, egress_log: !!fw?.config.egress_log, egress_block_meta: !!fw?.config.egress_block_meta }); fwSync(r, false); if (r.steps?.length) setOkMsg(r.steps.join(" · ")); });
+  const fwApply = (blocked) => run("Güvenlik duvarı uygulanıyor…", async () => { const r = await api("/firewall", "PUT", { default_deny: fwf.deny, ports: fwPorts(), blocked: blocked || fwf.blocked, egress_log: !!fw?.config.egress_log, egress_block_meta: !!fw?.config.egress_block_meta, egress_block_local: !!fw?.config.egress_block_local, egress_lo_ports: fw?.config.egress_lo_ports || [] }); fwSync(r, false); if (r.steps?.length) setOkMsg(r.steps.join(" · ")); });
   // measurement mode is applied on its own, from the SAVED settings, so unsaved edits in the strict-mode form are not applied by accident
-  const fwEgress = (patch) => run("Çıkış ayarı uygulanıyor…", async () => { const c = fw.config; const r = await api("/firewall", "PUT", { default_deny: c.default_deny, ports: c.ports || [], blocked: c.blocked || [], egress_log: !!c.egress_log, egress_block_meta: !!c.egress_block_meta, ...patch }); fwSync(r, true); setOkMsg(r.steps?.join(" · ") || "Tamam."); });
+  const fwEgress = (patch) => run("Çıkış ayarı uygulanıyor…", async () => { const c = fw.config; const r = await api("/firewall", "PUT", { default_deny: c.default_deny, ports: c.ports || [], blocked: c.blocked || [], egress_log: !!c.egress_log, egress_block_meta: !!c.egress_block_meta, egress_block_local: !!c.egress_block_local, egress_lo_ports: c.egress_lo_ports || [], ...patch }); fwSync(r, true); setOkMsg(r.steps?.join(" · ") || "Tamam."); });
   const fwConfirm = () => run("Onaylanıyor…", async () => { fwSync(await api("/firewall/confirm", "POST", {}), false); setOkMsg("Güvenlik duvarı ayarı onaylandı."); });
   const fwCancel = () => run("Geri alınıyor…", async () => { fwSync(await api("/firewall/cancel", "POST", {}), false); setOkMsg("Önceki ayara dönüldü."); });
   const fwBlock = () => { const ip = fwIp.trim(); if (!ip) return; setFwIp(""); fwApply([...new Set([...fwf.blocked, ip])]); };
@@ -746,13 +746,18 @@ function Dashboard({ user, onLogout }) {
             <div><Btn kind="primary" disabled={!!busyMsg || fw?.pending || !fw?.nft_installed} onClick={() => fwApply()}>Uygula</Btn></div>
           </div>
         </Card>
-        <Card title="Çıkış ölçümü" action={<Pill tone={fw?.config.egress_log || fw?.config.egress_block_meta ? "pos" : "neutral"}>{fw?.config.egress_log || fw?.config.egress_block_meta ? "açık" : "kapalı"}</Pill>}
+        <Card title="Çıkış ölçümü" action={<Pill tone={fw?.config.egress_log || fw?.config.egress_block_meta || fw?.config.egress_block_local ? "pos" : "neutral"}>{fw?.config.egress_log || fw?.config.egress_block_meta || fw?.config.egress_block_local ? "açık" : "kapalı"}</Pill>}
           sub="Site kullanıcılarının sunucudan dışarı çıkan trafiğini yalnızca sayar ve günlüğe yazar; hiçbir şeyi engellemez. Başka sitelerin yerel portlarına, özel ağlara ve e-posta portlarına giden bağlantıları gösterir. Yeni bir site en geç bir dakika içinde ölçülmeye başlar.">
           <div className="bk-stack">
             <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">Çıkış ölçümü</span></div>
               <Switch on={!!fw?.config.egress_log} onChange={(on) => fwEgress({ egress_log: on })} label="Çıkış ölçümü" /></div>
             <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">Bulut meta veri adresini engelle</span><Note>Site kodunun 169.254.169.254 (bulut sağlayıcısının sunucu bilgisi hizmeti) adresine bağlanması reddedilir. Yönetici ve sistem hizmetleri etkilenmez. Sitelerin bu adrese gitmesi gerekmez.</Note></div>
               <Switch on={!!fw?.config.egress_block_meta} onChange={(on) => fwEgress({ egress_block_meta: on })} label="Bulut meta veri adresini engelle" /></div>
+            <div className="ig-list-row"><div style={{ flex: 1 }}><span className="ig-strong">Yerel bağlantıları sınırla (siteler arası yalıtım)</span><Note>Site kodunun bu sunucudaki diğer hizmetlere (başka sitelerin uygulamaları, panel) bağlanması reddedilir. İzin verilenler: web (80/443), DNS, MariaDB (3306), Redis (6379), sitenin kendi uygulama portu ve aşağıdaki ek portlar. Önce "Çıkış ölçümü"nü açıp sayaçlara bakmanız önerilir.</Note></div>
+              <Switch on={!!fw?.config.egress_block_local} onChange={(on) => fwEgress({ egress_block_local: on })} label="Yerel bağlantıları sınırla" /></div>
+            <Field label="Ek izinli yerel portlar (virgülle)"><Txt v={fwf.loPorts} set={(v) => setFwf({ ...fwf, loPorts: v, dirty: true })} placeholder="9200, 11211" /></Field>
+            <div><Btn disabled={!!busyMsg || fw?.pending} onClick={() => fwEgress({ egress_lo_ports: fwf.loPorts.split(/[\s,]+/).filter(Boolean).map(Number) })}>Ek portları kaydet</Btn></div>
+            {fw?.config.egress_block_local && <FieldRow label="Engellenen yerel bağlantı" value={String(fw.egress_counts?.egr_lo_blocked ?? 0)} />}
             {fw?.config.egress_block_meta && <FieldRow label="Engellenen meta veri bağlantısı" value={String(fw.egress_counts?.egr_meta_blocked ?? 0)} />}
             {fw?.config.egress_log && Object.entries({ egr_lo_other: "Yerel başka port (diğer siteler, panel)", egr_lo_db: "Yerel veritabanı ve Redis", egr_lo_dns: "Yerel DNS", egr_private: "Özel ağlar ve meta veri adresi", egr_smtp: "E-posta portları (25/465/587)" })
               .map(([k, l]) => <FieldRow key={k} label={l} value={String(fw.egress_counts?.[k] ?? 0)} />)}

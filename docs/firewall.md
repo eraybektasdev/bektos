@@ -21,6 +21,10 @@ Site kullanıcılarının (PHP, Node, cron) sunucudan **dışarı** çıkan traf
 ### Meta veri adresini engelle
 Ayrı bir anahtar (varsayılan kapalı). Açıkken yalnızca **site kullanıcılarının** `169.254.0.0/16` (bulut sağlayıcısının sunucu bilgisi hizmeti, ör. `169.254.169.254`) ve `fd00:ec2::254` adreslerine bağlantıları reddedilir (hızlı hata, zaman aşımı beklenmez). Root, Caddy, panel ve yönetici etkilenmez; onay süresi istemez. Ölçüm kipiyle birlikte de kullanılabilir. Sitelerin bu adrese gitmesi gerekmez; ancak bazı sağlayıcı ajanlarına dayanan özel bir uygulamanız varsa önce ölçüm kipiyle bakın. Özel ağ aralıkları (10/8, 172.16/12, 192.168/16) **engellenmez**: sitelerin özel ağdaki bir veritabanına bağlanması meşrudur; önce ölçülmelidir.
 
+### Yerel bağlantıları sınırla (siteler arası yalıtım)
+Ayrı bir anahtar (varsayılan kapalı). Site kodu (PHP, Node, cron) bu sunucudaki yerel hizmetlere yalnızca şuralara bağlanabilir: web (80/443, sitenin kendi kendine isteği dahil), DNS (53), MariaDB (3306), Redis (6379), **kendi uygulama portu** (Node/Next.js sitesinin kendi `127.0.0.1:<port>`'u) ve "Ek izinli yerel portlar" listesindekiler. Diğer her bağlantı (başka sitenin uygulaması, panel `8443`, katalog uygulamalarının yerel portları, Caddy yönetim API'si) hızlıca reddedilir, sayılır ve `bektos-egress lo-block` önekiyle günlüğe yazılır. Root, Caddy ve panel etkilenmez; onay süresi istemez. Önce "Çıkış ölçümü"nü açıp sitelerinizin yerel porta ihtiyaç duyup duymadığına bakmanız önerilir (ör. bir uygulama kendi yan hizmetine `localhost:9200` ile bağlanıyorsa o port "ek izinli" listesine eklenmelidir).
+Sınırlar: site uid'leri ve kendi portları ajan tarafından 20 saniyede bir yenilenir; yeni bir Node sitesinin kendi kendine bağlantısı ilk saniyelerde reddedilebilir. Kendi portu Caddy vhost'unun `reverse_proxy 127.0.0.1:<port>` satırından okunur.
+
 ## Güvenlik ve sınırlar
 - Değişiklikler yalnızca tarayıcı oturumuyla yapılır; API token'ı (AI ajan) durumu okuyabilir (`get_firewall_status`) ama değiştiremez.
 - Bulut sağlayıcınızın kendi güvenlik duvarı ayrıdır ve bundan önce çalışır.

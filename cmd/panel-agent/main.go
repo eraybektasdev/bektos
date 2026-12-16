@@ -29,7 +29,7 @@ func main() {
 	if n := lin.CronReconcile(); n > 0 {
 		log.Printf("%d sitenin zamanlı görevleri sınırlı (systemd-run) biçime çevrildi", n)
 	}
-	go lin.EgressSyncLoop(time.Minute)
+	go lin.EgressSyncLoop(20 * time.Second)
 	log.Printf("panel-agent %s üzerinde dinliyor", *sock)
 	log.Fatal(agent.Serve(*sock, *group, lin))
 }

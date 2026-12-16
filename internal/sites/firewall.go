@@ -19,6 +19,11 @@ type FirewallConfig struct {
 	// EgressBlockMeta rejects site users' connections to the cloud metadata address (169.254.0.0/16 and the AWS
 	// IPv6 one). Independent of EgressLog; admin access and root are untouched.
 	EgressBlockMeta bool `json:"egress_block_meta"`
+	// EgressBlockLocal stops site users from opening connections to other local services: on the loopback they may
+	// only reach web (80/443), DNS (53), MariaDB (3306), Redis (6379), EgressLoPorts and their own app port. This
+	// closes the way from one tenant to another tenant's app (and to the panel).
+	EgressBlockLocal bool  `json:"egress_block_local"`
+	EgressLoPorts    []int `json:"egress_lo_ports"` // extra loopback ports site users may reach
 }
 
 // FirewallOp: status | apply | confirm | cancel | jail (ban/unban in fail2ban) | wplogin (WordPress login protection)
@@ -104,7 +109,7 @@ func BlockCovers(entry, ip string) bool {
 
 // NormalizeFirewall validates and canonicalises a whole config (sorted, de-duplicated).
 func NormalizeFirewall(c FirewallConfig) (FirewallConfig, error) {
-	out := FirewallConfig{DefaultDeny: c.DefaultDeny, EgressLog: c.EgressLog, EgressBlockMeta: c.EgressBlockMeta, Ports: []int{}, Blocked: []string{}}
+	out := FirewallConfig{DefaultDeny: c.DefaultDeny, EgressLog: c.EgressLog, EgressBlockMeta: c.EgressBlockMeta, EgressBlockLocal: c.EgressBlockLocal, EgressLoPorts: []int{}, Ports: []int{}, Blocked: []string{}}
 	seenP := map[int]bool{}
 	for _, p := range c.Ports {
 		if p < 1 || p > 65535 {
@@ -119,6 +124,20 @@ func NormalizeFirewall(c FirewallConfig) (FirewallConfig, error) {
 		return out, fmt.Errorf("en fazla 30 ek port")
 	}
 	sort.Ints(out.Ports)
+	seenL := map[int]bool{}
+	for _, p := range c.EgressLoPorts {
+		if p < 1 || p > 65535 {
+			return out, fmt.Errorf("geçersiz yerel port: %d", p)
+		}
+		if !seenL[p] {
+			seenL[p] = true
+			out.EgressLoPorts = append(out.EgressLoPorts, p)
+		}
+	}
+	if len(out.EgressLoPorts) > 20 {
+		return out, fmt.Errorf("en fazla 20 ek yerel port")
+	}
+	sort.Ints(out.EgressLoPorts)
 	seenB := map[string]bool{}
 	for _, b := range c.Blocked {
 		n, err := NormalizeBlock(b)
