@@ -254,6 +254,7 @@ function Dashboard({ user, onLogout }) {
   const asSend = () => { const q = chatIn.trim(); if (!q) return; const next = [...chat, { role: "user", content: q }]; setChat(next); setChatIn("");
     run("Asistan düşünüyor… (sunucuyu inceliyor olabilir)", async () => { try { const r = await api("/assistant/chat", "POST", { messages: next.map(({ role, content }) => ({ role, content })) }); setChat([...next, { role: "assistant", content: r.reply || "(boş yanıt)", tools: r.tools }]); } catch (e) { setChat([...next, { role: "assistant", content: "Hata: " + e.message, tools: [] }]); } }); };
   const [su, setSu] = useState(null);
+  const [ver, setVer] = useState(null);
   const [ssl, setSsl] = useState(null);
   const [svc, setSvc] = useState(null);
   const summaryRequest = useRef(0);
@@ -264,7 +265,7 @@ function Dashboard({ user, onLogout }) {
       const result = await api(path).catch(() => null);
       if (id === summaryRequest.current) save(result);
     };
-    return Promise.all([read("/ssl", setSsl), read("/updates", setSu), read("/services", setSvc)]);
+    return Promise.all([read("/ssl", setSsl), read("/updates", setSu), read("/services", setSvc), read("/version", setVer)]);
   }, []);
   useEffect(() => {
     if (page === "home" || page === "server") loadSummary();
@@ -587,7 +588,7 @@ function Dashboard({ user, onLogout }) {
       </>}
 
       {page === "home" && <Overview me={me} sites={sites} sitesLoaded={sitesLoaded} sitesFailed={sitesFailed}
-        mon={mon} certs={ssl} updates={su} services={svc} onNavigate={setPage} onFiles={siteH.files}
+        mon={mon} certs={ssl} updates={su} services={svc} version={ver} onNavigate={setPage} onFiles={siteH.files}
         onSite={(id, tab = "") => { setSiteId(Number(id)); setPage("site"); setSub(tab); }}
         onSSL={(domain) => { setPage("domains_ssl"); setSslFilter(domain); }}
         onImport={() => { setPage("sites"); imOpen(); }} refreshing={!!busyMsg}
@@ -597,6 +598,16 @@ function Dashboard({ user, onLogout }) {
 
       {page === "server" && <>
         <PageHeader title="Sunucu" sub="İşletim sistemi güvenlik güncellemeleri ve SSL sertifikalarının durumu." />
+        {me.role === "admin" && ver && <Card title="Panel sürümü" sub="Panel kendini güncellemez; yeni sürüm çıktığında burada bildirir. Güncelleme sunucuda yapılır.">
+          <div className="bk-stack">
+            <div className="ig-list-row"><span style={{ flex: 1 }}>Kurulu sürüm</span><code data-no-i18n>{ver.version}</code></div>
+            {ver.latest && <div className="ig-list-row"><span style={{ flex: 1 }}>Son yayımlanan sürüm</span><code data-no-i18n>{ver.latest}</code><Pill tone={ver.update_available ? "warn" : "pos"}>{ver.update_available ? "yeni sürüm var" : "güncel"}</Pill></div>}
+            {ver.update_available && <div className="bk-banner" data-tone="warn"><span>Yeni bir bektOS sürümü yayımlandı. Güncellemeden önce sürüm notlarını okuyun; güncelleme sunucuda install/update.sh ile yapılır (adımlar docs/update.md içinde).</span></div>}
+            {ver.update_available && ver.release_url && <div><a className="ig-btn" href={ver.release_url} target="_blank" rel="noreferrer">Sürüm notlarını aç</a></div>}
+            {!ver.check_enabled && <Note>Yeni sürüm denetimi kapalı (ya da bu bir geliştirme derlemesi). Açmak için paneld'yi -update-check ile başlatın.</Note>}
+            {ver.check_enabled && ver.error && !ver.latest && <Note>Son sürüm bilgisi şu an alınamadı; panel saatte bir yeniden dener.</Note>}
+          </div>
+        </Card>}
         <Card title="Güvenlik güncellemeleri" sub="Yalnızca güvenlik yamaları kurulur; diğer paket güncellemelerine dokunulmaz. Listeyi yenilemek paket depolarına bağlanır.">
           {su && <div className="bk-stack">
             {su.reboot_required && <div className="bk-banner" data-tone="warn"><span>Bazı güncellemeler sunucu yeniden başlatılana kadar etkin olmaz. Uygun bir zamanda sunucuyu yeniden başlatın.</span></div>}

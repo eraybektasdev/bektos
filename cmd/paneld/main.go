@@ -32,6 +32,7 @@ func main() {
 	setupTokenFile := flag.String("setup-token-file", "", "ilk kurulum belirteci dosyası (boşsa -db ile aynı dizinde setup-token); hiç kullanıcı yokken POST /api/v1/setup bu belirteci ister")
 	proxySecretFile := flag.String("proxy-secret-file", "", "-trust-proxy için vekil sırrı dosyası (boşsa -db ile aynı dizinde proxy-secret); Caddy bunu X-Bektos-Proxy başlığıyla ekler, sırsız istekte X-Forwarded-For yok sayılır")
 	autoBackup := flag.Bool("auto-backup", true, "zamanlaması olmayan tüm siteleri günde bir otomatik yedekle (site başına ayar yoksa son 7 yedek saklanır)")
+	updateCheck := flag.Bool("update-check", true, "yeni sürüm var mı diye günde bir kez GitHub'ın herkese açık sürüm sayfasını oku (kimlik/alan adı göndermez); panel kendini güncellemez, yalnız bildirir")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("paneld", version)
@@ -65,6 +66,8 @@ func main() {
 	}
 	srv := api.New(st, prov)
 	srv.SecureCookies = *secure
+	srv.Version = version
+	srv.UpdateCheck = *updateCheck && version != "dev"
 	srv.TrustProxy = *trustProxy
 	if *proxySecretFile == "" {
 		*proxySecretFile = filepath.Join(filepath.Dir(*db), "proxy-secret")
@@ -107,6 +110,10 @@ func main() {
 	if *agentSock != "" {
 		srv.StartWPPolicyScheduler() // WordPress güncelleme politikaları (her dakika bakar): yedek, güncelle, sağlık denetimi, bozulursa geri yükle
 		srv.StartBackupScheduler()   // site başına zamanlamalar (her dakika bakar); kendi satırı olan site genel günlük yedeğe girmez
+	}
+
+	if srv.UpdateCheck {
+		srv.StartVersionCheck(24 * time.Hour)
 	}
 
 	srv.StartMetrics()

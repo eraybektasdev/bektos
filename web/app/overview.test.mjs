@@ -38,3 +38,13 @@ test("distinguish missing and stale measurements from zero usage", () => {
   assert.equal(resourceUsage(sample, 401), null);
   assert.equal(resourceUsage(null, 150), null);
 });
+
+test("a new panel version adds one notice that opens the server page; no notice when current or unknown", () => {
+  const sites = [{ domain: "a", status: "active" }];
+  const withNew = summarize(sites, [], [], null, { update_available: true, latest: "v0.1.2" }).tasks;
+  assert.deepEqual(withNew.map(t => [t.message, t.detail, t.page]), [["Yeni bir bektOS sürümü var", "v0.1.2", "server"]]);
+  assert.equal(summarize(sites, [], [], null, { update_available: false, latest: "v0.1.1" }).tasks.length, 0);
+  assert.equal(summarize(sites, [], [], null, null).tasks.length, 0);
+  assert.equal(summarize(sites, [], [], null, undefined).tasks.length, 0);
+  assert.equal(summarize(sites, [], [], null, { update_available: true }).tasks.length, 0);
+});

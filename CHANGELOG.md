@@ -4,6 +4,10 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ## [Unreleased]
 
+### Eklendi
+
+- Panelde yeni sürüm bildirimi: Genel bakış'ta uyarı ve Sunucu sayfasında "Panel sürümü" kartı (kurulu sürüm, son sürüm, sürüm notları bağlantısı). Panel günde bir kez GitHub'ın herkese açık son sürüm sayfasını okur (kimlik göndermez); `-update-check=false` ile kapatılır. Panel kendini güncellemez, yalnızca bildirir.
+
 ### Düzeltildi
 
 - `install.sh` yeni açılmış sunucuda `unattended-upgrades` apt kilidini tuttuğunda "Could not get lock" ile hemen çıkıyordu (çıkış kodu 100); artık kilidin düşmesini 10 dakikaya kadar bekler.
