@@ -361,7 +361,7 @@ func (e CatalogEntry) Fit(env CatalogEnv, known bool) CatalogFit {
 			if len(missingFor) > 0 {
 				f.Blockers = append(f.Blockers, missingFor...)
 			} else {
-				f.Blockers = append(f.Blockers, "PHP "+r.PHPMin+" ya da üstü kurulu değil (PHP yöneticisi ekranından kurun)")
+				f.Blockers = append(f.Blockers, "PHP "+r.PHPMin+" ya da üstü kurulu değil (PHP yöneticisi ekranından kurun; Debian'da yalnızca Debian'ın kendi deposundaki PHP sürümleri kurulabilir)")
 			}
 		} else {
 			f.Default = f.PHP[0]

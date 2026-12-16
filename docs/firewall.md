@@ -23,6 +23,7 @@ Ayrı bir anahtar (varsayılan kapalı). Açıkken yalnızca **site kullanıcıl
 
 ### Yerel bağlantıları sınırla (siteler arası yalıtım)
 Ayrı bir anahtar (varsayılan kapalı). Site kodu (PHP, Node, cron) bu sunucudaki yerel hizmetlere yalnızca şuralara bağlanabilir: web (80/443, sitenin kendi kendine isteği dahil), DNS (53), MariaDB (3306), Redis (6379), **kendi uygulama portu** (Node/Next.js sitesinin kendi `127.0.0.1:<port>`'u) ve "Ek izinli yerel portlar" listesindekiler. Diğer her bağlantı (başka sitenin uygulaması, panel `8443`, katalog uygulamalarının yerel portları, Caddy yönetim API'si) hızlıca reddedilir, sayılır ve `bektos-egress lo-block` önekiyle günlüğe yazılır. Root, Caddy ve panel etkilenmez; onay süresi istemez. Önce "Çıkış ölçümü"nü açıp sitelerinizin yerel porta ihtiyaç duyup duymadığına bakmanız önerilir (ör. bir uygulama kendi yan hizmetine `localhost:9200` ile bağlanıyorsa o port "ek izinli" listesine eklenmelidir).
+Gerçek uygulamalarla denendi (Ubuntu 24.04): Next.js, Nextcloud, Matomo, Laravel ve Docker uygulama mağazasının beş uygulaması sınır açıkken çalıştı, hiçbir meşru bağlantı engellenmedi. Docker uygulamaları root (docker-proxy) üzerinden yayınlandığı için sınırdan etkilenmez; yalnız site kullanıcılarının onlara bağlanması kapanır.
 Sınırlar: site uid'leri ve kendi portları ajan tarafından 20 saniyede bir yenilenir; yeni bir Node sitesinin kendi kendine bağlantısı ilk saniyelerde reddedilebilir. Kendi portu Caddy vhost'unun `reverse_proxy 127.0.0.1:<port>` satırından okunur.
 
 ## Güvenlik ve sınırlar

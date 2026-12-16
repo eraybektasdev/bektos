@@ -193,6 +193,37 @@ func (l *Linux) dockerReady(ctx context.Context) bool {
 	return e == nil
 }
 
+// pullHint: Debian 12'nin docker.io paketi (20.10) zstd sıkıştırmalı katmanları açamaz ("invalid tar header"); n8n gibi
+// yeni görüntüler bu yüzden inmez. Hatanın nedenini söyleyen bir ipucu ekler (başka hatalarda boş).
+func pullHint(e error) string {
+	if e != nil && strings.Contains(e.Error(), "invalid tar header") {
+		return " (İpucu: Docker sürümü eski olabilir, Debian 12'deki docker.io 20.10 yeni görüntülerin katmanlarını açamaz; Docker'ı güncelleyin ya da Ubuntu 24.04 kullanın)"
+	}
+	return ""
+}
+
+// ensureAppArmor: Debian 12'de docker.io "--no-install-recommends" ile kurulunca (ya da elle, öneriler kapalıyken) apparmor
+// paketi gelmez; çekirdekte AppArmor açık olduğundan Docker her konteyneri "AppArmor enabled on system but the docker-default
+// profile could not be loaded" diye reddeder. Docker AppArmor'u açık sayıyor ama apparmor_parser yoksa paketi kurar ve
+// profili yüklemesi için Docker'ı yeniden başlatır (bu durumda zaten hiçbir konteyner çalışamazdı).
+func (l *Linux) ensureAppArmor(ctx context.Context) error {
+	out, _ := l.H.Run(ctx, "", "docker", "info", "--format", "{{.SecurityOptions}}")
+	if !strings.Contains(out, "apparmor") {
+		return nil
+	}
+	if _, e := l.H.Run(ctx, "", "sh", "-c", "command -v apparmor_parser"); e == nil {
+		return nil
+	}
+	if _, e := l.H.Run(ctx, "", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120",
+		"install", "-y", "--no-install-recommends", "apparmor"); e != nil {
+		return fmt.Errorf("AppArmor kurulamadı (Docker konteynerleri bunsuz başlamaz): %s", shortErr(e))
+	}
+	if _, e := l.H.Run(ctx, "", "systemctl", "restart", "docker"); e != nil {
+		return fmt.Errorf("Docker yeniden başlatılamadı: %s", shortErr(e))
+	}
+	return nil
+}
+
 func (l *Linux) appsRunning(ctx context.Context) map[string]bool {
 	r := map[string]bool{}
 	if out, e := l.H.Run(ctx, "", "docker", "ps", "--filter", "label=bektos.app", "--format", "{{.Names}}"); e == nil {
@@ -257,7 +288,7 @@ func (l *Linux) appPrePull(op sites.AppOp) error {
 		return nil
 	}
 	if _, e := l.H.Run(ctx, "", "docker", "pull", def.Image); e != nil {
-		return fmt.Errorf("görüntü indirilemedi: %s", shortErr(e))
+		return fmt.Errorf("görüntü indirilemedi: %s%s", shortErr(e), pullHint(e))
 	}
 	return nil
 }
@@ -303,7 +334,7 @@ func (l *Linux) Apps(op sites.AppOp) (res sites.AppResult, err error) {
 			return res, fmt.Errorf("bu uygulama bu alan adında zaten kurulu")
 		}
 		if !l.dockerReady(ctx) {
-			if e := run("env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--no-install-recommends", "docker.io"); e != nil {
+			if e := run("env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--no-install-recommends", "docker.io", "apparmor"); e != nil {
 				return res, fmt.Errorf("Docker kurulamadı: %s", shortErr(e))
 			}
 			_ = run("systemctl", "enable", "--now", "docker")
@@ -311,6 +342,9 @@ func (l *Linux) Apps(op sites.AppOp) (res sites.AppResult, err error) {
 				return res, fmt.Errorf("Docker kuruldu ama yanıt vermiyor")
 			}
 			add("Docker kuruldu")
+		}
+		if e := l.ensureAppArmor(ctx); e != nil {
+			return res, e
 		}
 		port, e := l.pickAppPort(ctx, st)
 		if e != nil {
@@ -324,7 +358,7 @@ func (l *Linux) Apps(op sites.AppOp) (res sites.AppResult, err error) {
 			return res, e
 		}
 		if e := run("docker", "pull", def.Image); e != nil {
-			return fail(fmt.Errorf("görüntü indirilemedi: %s", shortErr(e)))
+			return fail(fmt.Errorf("görüntü indirilemedi: %s%s", shortErr(e), pullHint(e)))
 		}
 		add(def.Image + " indirildi")
 		// A volume that already exists holds data kept by an earlier "remove" (no purge): a failed install must not delete it.

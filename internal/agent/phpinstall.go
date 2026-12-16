@@ -485,6 +485,9 @@ func (l *Linux) phpInstallStart(ctx context.Context, ver string) error {
 			if l.phpRepoState(context.Background()).Enabled {
 				return fmt.Errorf("php%s-fpm depolarda bulunamadı", ver)
 			}
+			if !l.phpRepoState(context.Background()).Ubuntu {
+				return fmt.Errorf("php%s-fpm bu sunucunun (Debian) kendi depolarında yok; panel Debian'a üçüncü taraf PHP deposu eklemez. Bu sürümü isteyen uygulamalar için Ubuntu 24.04 kullanın", ver)
+			}
 			return fmt.Errorf("php%s-fpm depolarda yok: Ubuntu'nun kendi deposu yalnızca bir PHP sürümü sunar. Ondřej Surý deposunu etkinleştirin (PHP yöneticisi → Depoyu etkinleştir)", ver)
 		}
 		ctx := context.Background()
