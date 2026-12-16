@@ -75,7 +75,7 @@ func resourceOf(path string) string {
 	p := strings.Trim(strings.TrimPrefix(path, "/api/v1"), "/")
 	seg := strings.Split(p, "/")
 	switch seg[0] {
-	case "me", "health", "openapi.json":
+	case "me", "health", "openapi.json", "version":
 		return "open"
 	case "sites":
 		if len(seg) >= 3 {

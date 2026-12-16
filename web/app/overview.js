@@ -113,10 +113,10 @@ function Resources({ sample, services, onNavigate }) {
   </section>;
 }
 
-export default function Overview({ me, sites, sitesLoaded, sitesFailed, mon, certs, updates, services,
+export default function Overview({ me, sites, sitesLoaded, sitesFailed, mon, certs, updates, services, version,
   onNavigate, onSite, onFiles, onSSL, onImport, onRefresh, refreshing }) {
   const admin = me.role === "admin";
-  const { tasks, rows } = summarize(sites, certs, services, updates);
+  const { tasks, rows } = summarize(sites, certs, services, updates, admin ? version : null);
   return <div className="bk-overview">
     <header className="bk-bar">
       <h1 className="ig-title">Genel bakış</h1>

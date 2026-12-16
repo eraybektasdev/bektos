@@ -3014,5 +3014,15 @@
  "Yerel bağlantıları sınırla": "Limit local connections",
  "Ek izinli yerel portlar (virgülle)": "Extra allowed local ports (comma-separated)",
  "Ek portları kaydet": "Save extra ports",
- "Engellenen yerel bağlantı": "Blocked local connections"
+ "Engellenen yerel bağlantı": "Blocked local connections",
+ "Yeni bir bektOS sürümü var": "A new bektOS version is available",
+ "Panel sürümü": "Panel version",
+ "Panel kendini güncellemez; yeni sürüm çıktığında burada bildirir. Güncelleme sunucuda yapılır.": "The panel does not update itself; it only tells you here when a new version is out. The update is done on the server.",
+ "Kurulu sürüm": "Installed version",
+ "Son yayımlanan sürüm": "Latest released version",
+ "yeni sürüm var": "new version available",
+ "Yeni bir bektOS sürümü yayımlandı. Güncellemeden önce sürüm notlarını okuyun; güncelleme sunucuda install/update.sh ile yapılır (adımlar docs/update.md içinde).": "A new bektOS version has been released. Read the release notes before updating; the update is done on the server with install/update.sh (steps are in docs/update.md).",
+ "Sürüm notlarını aç": "Open release notes",
+ "Yeni sürüm denetimi kapalı (ya da bu bir geliştirme derlemesi). Açmak için paneld'yi -update-check ile başlatın.": "The new-version check is off (or this is a development build). To turn it on, start paneld with -update-check.",
+ "Son sürüm bilgisi şu an alınamadı; panel saatte bir yeniden dener.": "The latest version could not be fetched right now; the panel retries every hour."
 }

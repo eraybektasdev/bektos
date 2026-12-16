@@ -17,7 +17,7 @@ func TestResourceOfMapsRoutes(t *testing.T) {
 		"/api/v1/sites/3/scan": "security", "/api/v1/sites/3/quarantine": "security", "/api/v1/vuln/update": "security", "/api/v1/security/waf": "security",
 		"/api/v1/remote": "backups", "/api/v1/firewall/jail": "firewall", "/api/v1/mail/boxes": "mail", "/api/v1/dns/zones": "dns", "/api/v1/apps/x/stop": "apps",
 		"/api/v1/system/metrics": "server", "/api/v1/updates/apply": "server", "/api/v1/ssl": "server", "/api/v1/audit": "server", "/api/v1/traffic": "server", "/api/v1/uptime": "server", "/api/v1/sites/3/uptime": "sites", "/api/v1/traffic/sites": "server", "/api/v1/sites/3/traffic": "sites", "/api/v1/services": "server", "/api/v1/notifications": "server", "/api/v1/notify/prefs": "server",
-		"/api/v1/me": "open", "/api/v1/health": "open",
+		"/api/v1/me": "open", "/api/v1/health": "open", "/api/v1/version": "open",
 		"/api/v1/users": "", "/api/v1/tokens": "", "/api/v1/assistant/chat": "", "/api/v1/vuln/key": "", "/api/v1/password": "", "/api/v1/2fa/setup": "",
 	}
 	for path, want := range cases {

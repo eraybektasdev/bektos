@@ -23,7 +23,7 @@ export function sslState(cert) {
   return state;
 }
 
-export function summarize(sites, certs, services, updates) {
+export function summarize(sites, certs, services, updates, version) {
   const byDomain = new Map();
   const suspended = new Set(sites.filter(s => s.status === "suspended").map(s => s.domain));
   for (const cert of certs || []) {
@@ -44,6 +44,10 @@ export function summarize(sites, certs, services, updates) {
   const security = (updates?.pending || []).filter(p => p.security).length;
   if (security) tasks.push({
     message: "Bekleyen güvenlik güncellemeleri", detail: security,
+    priority: 1, page: "server", tone: "warn",
+  });
+  if (version?.update_available && version.latest) tasks.push({
+    message: "Yeni bir bektOS sürümü var", detail: version.latest,
     priority: 1, page: "server", tone: "warn",
   });
   const rows = sites.map(site => {

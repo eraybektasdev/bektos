@@ -78,9 +78,15 @@ type Server struct {
 	// BuildFeed builds the bektoswp feed into FeedPath; replaceable in tests.
 	BuildFeed func(ctx context.Context, progress func(string)) error
 
-	healthMu sync.Mutex // health: ajan yoklamasının kısa süreli önbelleği (kimliksiz uç, ajanı yormasın)
-	healthAt time.Time
-	healthOK bool
+	// Sürüm bildirimi (version.go)
+	Version     string // paneld sürümü ("dev" ya da "v0.1.1")
+	UpdateCheck bool   // en son sürümü GitHub'dan sor
+	VersionURL  string // boşsa DefaultVersionURL (testte değiştirilir)
+	verMu       sync.Mutex
+	verState    versionState
+	healthMu    sync.Mutex // health: ajan yoklamasının kısa süreli önbelleği (kimliksiz uç, ajanı yormasın)
+	healthAt    time.Time
+	healthOK    bool
 
 	updMu    sync.Mutex
 	updating bool
@@ -107,6 +113,7 @@ var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("dummy-password"), bcrypt.
 func (s *Server) Handler() http.Handler {
 	mux := &recMux{ServeMux: http.NewServeMux()}
 	mux.HandleFunc("GET /api/v1/health", s.health)
+	mux.Handle("GET /api/v1/version", s.auth(http.HandlerFunc(s.versionInfo)))
 	mux.HandleFunc("GET /api/v1/setup", s.setupStatus)
 	mux.HandleFunc("POST /api/v1/setup", s.setup)
 	mux.HandleFunc("POST /api/v1/login", s.login)
