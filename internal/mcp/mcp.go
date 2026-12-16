@@ -1104,7 +1104,7 @@ func (s *Server) Handle(line []byte) []byte {
 	case "initialize":
 		return reply(map[string]any{"protocolVersion": protocolVersion,
 			"capabilities": map[string]any{"tools": map[string]any{}},
-			"serverInfo":   map[string]any{"name": "bektos", "version": "0.1.0"}})
+			"serverInfo":   map[string]any{"name": "bektos", "version": "0.1.1"}})
 	case "ping":
 		return reply(map[string]any{})
 	case "tools/list":

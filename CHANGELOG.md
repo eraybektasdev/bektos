@@ -4,6 +4,8 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-16
+
 ### Düzeltildi
 
 - Debian 12'de Docker uygulama mağazası hiçbir uygulamayı başlatmıyordu: `docker.io` AppArmor paketi olmadan kuruluyordu. Panel artık `apparmor` paketini de kurar, eksikse sonradan kurup Docker'ı yeniden başlatır.
@@ -51,5 +53,6 @@ bektOS’un ilk herkese açık sürümüdür. Proje alfa aşamasındadır.
 
 `install.sh` ile temiz kurulum Ubuntu 22.04, Ubuntu 24.04 ve Debian 12 üzerinde denendi. `get.sh` Ubuntu 24.04’te hem mevcut kurulum üzerinde hem temiz sunucuda ilk kurulum olarak doğrulandı. arm64, giden e-posta teslimi, gerçek Cloudflare hesabı, Docker uygulamaları ve ek PHP sürümü kurulumu henüz doğrulanmadı.
 
-[Unreleased]: https://github.com/eraybektasdev/bektos/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/eraybektasdev/bektos/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/eraybektasdev/bektos/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/eraybektasdev/bektos/releases/tag/v0.1.0
