@@ -401,6 +401,11 @@ func (l *Linux) dkimKey(ctx context.Context, domain string) error {
 	if _, e := l.H.Run(ctx, "", "test", "-f", dir+"/"+dkimSelector+".private"); e == nil {
 		return nil
 	}
+	if rhelFamily { // RHEL paketi keys/ dizinini root:root 0750 oluşturur; opendkim içine giremez
+		if _, e := l.H.Run(ctx, "", "install", "-d", "-m", "0750", "-o", "opendkim", "-g", "opendkim", dkimDir+"/keys"); e != nil {
+			return e
+		}
+	}
 	if _, e := l.H.Run(ctx, "", "install", "-d", "-m", "0750", "-o", "opendkim", "-g", "opendkim", dir); e != nil {
 		return e
 	}
@@ -411,6 +416,7 @@ func (l *Linux) dkimKey(ctx context.Context, domain string) error {
 		return e
 	}
 	_, e := l.H.Run(ctx, "", "chmod", "0600", dir+"/"+dkimSelector+".private")
+	dkimLabel(dkimDir)
 	return e
 }
 
@@ -469,7 +475,7 @@ func (l *Linux) mailPolicy(ctx context.Context) error {
 	if _, e := l.H.Run(ctx, "", "postconf", mailPolicyMain...); e != nil {
 		return e
 	}
-	if _, e := l.H.Run(ctx, "", "postconf", mailPolicySubmission...); e != nil {
+	if _, e := l.H.Run(ctx, "", "postconf", mailPolicySubmission()...); e != nil {
 		return e
 	}
 	// local sending (PHP mail() / sendmail) bypasses smtpd, so the limits above never see it: per-user wrapper.
@@ -481,9 +487,11 @@ func (l *Linux) mailPolicy(ctx context.Context) error {
 var mailPolicyMain = []string{"-e",
 	"smtpd_client_message_rate_limit=100", "smtpd_client_recipient_rate_limit=300", "smtpd_client_event_limit_exceptions="}
 
-var mailPolicySubmission = []string{"-P",
-	"submission/inet/smtpd_sender_login_maps=hash:" + pfSenderMap,
-	"submission/inet/smtpd_sender_restrictions=reject_sender_login_mismatch,permit_sasl_authenticated"}
+func mailPolicySubmission() []string {
+	return []string{"-P",
+		"submission/inet/smtpd_sender_login_maps=" + pfMapType() + ":" + pfSenderMap,
+		"submission/inet/smtpd_sender_restrictions=reject_sender_login_mismatch,permit_sasl_authenticated"}
+}
 
 // mailRender regenerates every map file from the state and reloads the daemons.
 func (l *Linux) mailRender(ctx context.Context, st mState) error {
@@ -563,7 +571,7 @@ func (l *Linux) mailRender(ctx context.Context, st mState) error {
 		return e
 	}
 	for _, p := range []string{pfVDomains, pfVMailbox, pfVAlias, pfSenderMap} {
-		if _, e := l.H.Run(ctx, "", "postmap", p); e != nil {
+		if _, e := l.H.Run(ctx, "", "postmap", pfMapType()+":"+p); e != nil {
 			return e
 		}
 	}
@@ -723,18 +731,22 @@ func (l *Linux) mailSetup(ctx context.Context, st *mState, hostname string, add 
 
 	if !l.mailInstalled(ctx) {
 		if rhelFamily {
-			return rhelUnsupported("E-posta (postfix/dovecot)")
+			if err := l.pkgInstall(ctx, mailPackagesRHEL...); err != nil {
+				return fmt.Errorf("paketler kurulamadı: %s", shortErr(err))
+			}
+			add("postfix, dovecot ve opendkim kuruldu")
+		} else {
+			if err := run("postfix postfix/main_mailer_type select Internet Site\npostfix postfix/mailname string "+host+"\n", "debconf-set-selections"); err != nil {
+				return err
+			}
+			if err := run("", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "postfix", "dovecot-imapd", "dovecot-lmtpd", "opendkim", "opendkim-tools", "openssl"); err != nil {
+				return fmt.Errorf("paketler kurulamadı: %s", shortErr(err))
+			}
+			add("postfix, dovecot ve opendkim kuruldu")
 		}
-		if err := run("postfix postfix/main_mailer_type select Internet Site\npostfix postfix/mailname string "+host+"\n", "debconf-set-selections"); err != nil {
-			return err
-		}
-		if err := run("", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "postfix", "dovecot-imapd", "dovecot-lmtpd", "opendkim", "opendkim-tools", "openssl"); err != nil {
-			return fmt.Errorf("paketler kurulamadı: %s", shortErr(err))
-		}
-		add("postfix, dovecot ve opendkim kuruldu")
 	}
 	if v, e := l.H.Run(ctx, "", "dovecot", "--version"); e != nil || !dovecotVerRe.MatchString(strings.TrimSpace(v)) {
-		return fmt.Errorf("yalnızca Dovecot 2.3 desteklenir (Ubuntu 24.04, Debian 12); bulunan: %q", strings.TrimSpace(v))
+		return fmt.Errorf("yalnızca Dovecot 2.3 desteklenir (Ubuntu 24.04, Debian 12, AlmaLinux/Rocky 10); bulunan: %q", strings.TrimSpace(v))
 	}
 	if _, e := l.H.Run(ctx, "", "id", "vmail"); e != nil {
 		if err := run("", "groupadd", "-g", "5000", "vmail"); err != nil {
@@ -747,6 +759,7 @@ func (l *Linux) mailSetup(ctx context.Context, st *mState, hostname string, add 
 	if err := run("", "install", "-d", "-m", "0700", "-o", "vmail", "-g", "vmail", vmailRoot); err != nil {
 		return err
 	}
+	l.mailSELinuxPrep(ctx)
 
 	// the mail host name gets a Caddy site so a real certificate is issued for it
 	caddyPath := caddyDir + "/" + host + ".caddy"
@@ -782,7 +795,7 @@ func (l *Linux) mailSetup(ctx context.Context, st *mState, hostname string, add 
 	pc := []string{"-e",
 		"myhostname=" + host, "mydestination=localhost", "mynetworks=127.0.0.0/8 [::1]/128", // default "subnet" would let the whole LAN relay
 
-		"virtual_mailbox_domains=hash:" + pfVDomains, "virtual_mailbox_maps=hash:" + pfVMailbox, "virtual_alias_maps=hash:" + pfVAlias,
+		"virtual_mailbox_domains=" + pfMapType() + ":" + pfVDomains, "virtual_mailbox_maps=" + pfMapType() + ":" + pfVMailbox, "virtual_alias_maps=" + pfMapType() + ":" + pfVAlias,
 		"virtual_transport=lmtp:unix:private/dovecot-lmtp",
 		"smtpd_sasl_type=dovecot", "smtpd_sasl_path=private/auth",
 		"smtpd_tls_cert_file=" + mailTLSDir + "/fullchain.pem", "smtpd_tls_key_file=" + mailTLSDir + "/privkey.pem",
@@ -790,6 +803,9 @@ func (l *Linux) mailSetup(ctx context.Context, st *mState, hostname string, add 
 		"smtpd_relay_restrictions=permit_mynetworks,permit_sasl_authenticated,reject_unauth_destination",
 		"milter_default_action=accept", "smtpd_milters=inet:127.0.0.1:8891", "non_smtpd_milters=inet:127.0.0.1:8891",
 		"disable_vrfy_command=yes", "message_size_limit=26214400"}
+	if rhelFamily {
+		pc = append(pc, "inet_interfaces=all", "inet_protocols=all") // RHEL varsayılanı yalnızca localhost'tur; Debian'da "all"
+	}
 	if err := run("", "postconf", pc...); err != nil {
 		return err
 	}
@@ -833,7 +849,6 @@ func (l *Linux) mailSetup(ctx context.Context, st *mState, hostname string, add 
 const (
 	f2bMailFilter = "/etc/fail2ban/filter.d/bektos-mail-auth.conf"
 	f2bMailJail   = "/etc/fail2ban/jail.d/bektos-mail-auth.conf"
-	mailLogFile   = "/var/log/mail.log"
 )
 
 // mailFilter matches failed logins: Dovecot IMAP (993/143) and Postfix submission (587) SASL, which Dovecot answers.
@@ -852,7 +867,7 @@ func mailJail(logfile bool) string {
 func f2bJail(name, journalIdents string, logfile bool, maxretry int, ports string) string {
 	src := "backend = systemd\njournalmatch = SYSLOG_IDENTIFIER=" + journalIdents + "\n"
 	if logfile {
-		src = "backend = auto\nlogpath = " + mailLogFile + "\n"
+		src = "backend = auto\nlogpath = " + mailLogFile() + "\n"
 	}
 	return "[" + name + "]\nenabled = true\nfilter = " + name + "\n" + src +
 		"maxretry = " + strconv.Itoa(maxretry) + "\nfindtime = 10m\nbantime = 1h\nport = " + ports + "\nbanaction = nftables[type=multiport]\n"
@@ -865,7 +880,7 @@ func (l *Linux) mailBruteforce(ctx context.Context, add func(string)) {
 		add("UYARI: fail2ban kurulu değil; e-posta parola denemelerine karşı koruma açılamadı (apt install fail2ban)")
 		return
 	}
-	_, logErr := l.H.Run(ctx, "", "test", "-f", mailLogFile) // no rsyslog on a minimal image: read the journal instead
+	_, logErr := l.H.Run(ctx, "", "test", "-f", mailLogFile()) // no rsyslog on a minimal image: read the journal instead
 	if l.H.WriteFile(f2bMailFilter, []byte(mailFilter), 0o644) != nil || l.H.WriteFile(f2bMailJail, []byte(mailJail(logErr == nil)), 0o644) != nil {
 		add("UYARI: e-posta için fail2ban koruması yazılamadı")
 		return

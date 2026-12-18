@@ -20,7 +20,8 @@
 | Katman | Özellikler | Durum |
 |---|---|---|
 | 1 — gerekli | kurulum (`install.sh`), panel, statik site, Node sitesi, WordPress, cron sandbox, yedek/geri yükleme, klon, içe aktarma, veritabanı araçları, SFTP, güvenlik duvarı + fail2ban, yerel bağlantı sınırı, `update.sh`, sistem güncellemeleri (dnf, yalnızca listeleme/yenileme denendi), SELinux enforcing | AlmaLinux 10.2'de denendi; ayrıntı ve eksikler `STATUS.md` |
-| 2 — isteğe bağlı | Docker uygulama mağazası, Nextcloud/Laravel, e-posta, Webmail, Adminer, Redis nesne önbelleği | **bu kolda henüz yok**; çağrılınca "AlmaLinux/Rocky'de henüz desteklenmiyor" hatası döner (apt hatası değil) |
+| 2 — e-posta | e-posta sunucusu (Postfix, Dovecot, OpenDKIM), süzgeçler ve otomatik yanıt (Sieve), Webmail (Roundcube), PHP `mail()` | AlmaLinux 10.2'de denendi; ayrıntı aşağıda ve `STATUS.md` |
+| 3 — isteğe bağlı | Docker uygulama mağazası, Nextcloud/Laravel, Adminer, Redis nesne önbelleği | **bu kolda henüz yok**; çağrılınca "AlmaLinux/Rocky'de henüz desteklenmiyor" hatası döner (apt hatası değil) |
 
 ## SELinux etiketleri (neden gerekli)
 
@@ -37,7 +38,22 @@
 
 ## Bilinen sınırlamalar
 
-- Docker uygulamaları, Nextcloud/Laravel, e-posta/Webmail, Adminer ve Redis önbelleği bu kolda **yok**.
-- PHP'den gönderilen e-posta (`sendmail`, `sudo`) `httpd_t` içinde SELinux tarafından reddedilir; WordPress'in
-  e-posta gönderimi denenmedi/çalışmıyor sayılmalıdır.
+- Docker uygulamaları, Nextcloud/Laravel, Adminer ve Redis önbelleği bu kolda **yok**.
+- **PHP `mail()` yalnızca panelden e-posta sunucusu kurulduktan sonra çalışır.** İmajdaki `exim` etkin değildir ve
+  SELinux `httpd_t` içindeki `sendmail`'in spool'a yazmasını reddeder; panel posta kurulumunda `httpd_can_sendmail`
+  booleanını açar (Postfix kurulu olmadan açmak işe yaramaz). Posta kurulmadan WordPress'in e-posta gönderimi çalışmaz.
 - Testlerin bir kısmı (`test/e2e-*.sh`) Debian/konteyner varsayar; hangileri bu kolda koştu `STATUS.md` içinde yazar.
+
+## E-posta ve Webmail (AlmaLinux 10)
+
+Mantık (Postfix/Dovecot/OpenDKIM yapılandırması) Debian koluyla ortaktır; farklar `internal/agent/mailrhel.go` içindedir:
+
+| Konu | Debian/Ubuntu | AlmaLinux/Rocky |
+|---|---|---|
+| Paketler | `postfix dovecot-imapd dovecot-lmtpd opendkim opendkim-tools` | `postfix dovecot opendkim opendkim-tools` (imap/lmtp ana pakette); Sieve için `dovecot-pigeonhole`; opendkim ve Roundcube **EPEL**'den |
+| Postfix haritaları | `hash:` (Berkeley DB) | `lmdb:` — EL10 Postfix'i Berkeley DB ile derlenmez, `hash:` türü yoktur |
+| Dinleme | varsayılan `inet_interfaces = all` | varsayılan yalnız `localhost`; panel `all` yapar (25/587 dışarı açılabilsin) |
+| Posta günlüğü | `/var/log/mail.log` | `/var/log/maillog` (fail2ban jail'i buna bakar; dosya yoksa journal'a düşer) |
+| DKIM dizini | `keys/` panelin açtığı dizin | paket `/etc/opendkim/keys` dizinini `root:root 0750` bırakır; opendkim içine giremez ve ileti `451 4.7.1` ile reddedilir. Panel `opendkim:opendkim` yapar |
+| SELinux | yok | `/var/lib/postfix` (`postfix_data_t`) ve `/var/vmail` (`mail_home_rw_t`) politikanın kendi etiketleriyle; `httpd_can_sendmail` açılır. Politika modülü yüklenmez |
+| Webmail | `roundcube-core` + dbconfig | EPEL `roundcubemail` 1.6; `config.inc.php` pakette yoktur, panel üretir (SQLite: `/var/lib/roundcubemail/sqlite.db`, `des_key` rastgele); şema `sqlite3` ile yüklenir (`bin/initdb.sh` şemayı kurar ama çıkışta yanlış "table users already exists" hatası verir); PHP-FPM havuzu `apache` kullanıcısıyla |

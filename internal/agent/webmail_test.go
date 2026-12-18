@@ -39,7 +39,7 @@ func TestWebmailLogsRealClientAndFail2banWatchesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conf := h.files[wmConf]
+	conf := h.files[wmConf()]
 	for _, w := range []string{"$config['log_driver'] = 'syslog';", "$config['syslog_id'] = 'roundcube';", "$config['log_logins'] = true;",
 		"$config['sendmail_delay'] = 3;", "$config['max_recipients'] = 50;"} {
 		if !strings.Contains(conf, w) {
