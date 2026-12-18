@@ -6,7 +6,7 @@
 # Betik GitHub Sürümü'nden tarball + SHA256SUMS indirir, SHA-256'yı DOĞRULAR (uyuşmazlıkta durur), geçici dizine
 # açar ve paketin içindeki install/install.sh'ı çalıştırır. Bu betiğin kendisi dışında doğrulanmamış içerik çalıştırılmaz.
 # Ortam: BEKTOS_VERSION (örn. v0.1.0; yoksa en son sürüm), BEKTOS_REPO (varsayılan eraybektasdev/bektos), PANEL_DOMAIN, PANEL_ADDR.
-# Doğrulanan işletim sistemleri: Ubuntu 22.04/24.04, Debian 12. Diğerlerinde uyarı verilir. arm64 deneyseldir (denenmedi).
+# Doğrulanan işletim sistemleri: Ubuntu 22.04/24.04, Debian 12. AlmaLinux/Rocky 9+ deneyseldir (docs/almalinux.md). Diğerlerinde uyarı verilir. arm64 deneyseldir (denenmedi).
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "root olarak çalıştırın (sudo)" >&2; exit 1; }
 [ "$(uname -s)" = Linux ] || { echo "Yalnız Linux desteklenir" >&2; exit 1; }
@@ -21,7 +21,16 @@ if [ -r /etc/os-release ]; then
   case "$OS_ID:$OS_VER" in
     ubuntu:22.04|ubuntu:24.04|debian:12) ;;
     ubuntu:*|debian:*) echo "UYARI: $OS_PRETTY doğrulanmış sürümler arasında değil (Ubuntu 22.04/24.04, Debian 12); devam ediliyor." >&2 ;;
-    *) echo "Desteklenmeyen OS: ${OS_ID:-bilinmiyor} (yalnız Ubuntu/Debian)" >&2; exit 1 ;;
+    *)
+      OS_LIKE="$(. /etc/os-release; echo "${ID_LIKE:-}")"
+      case " $OS_LIKE " in
+        *" rhel "*|*" fedora "*)
+          case "${OS_VER%%.*}" in
+            9|10) echo "UYARI: $OS_PRETTY (RHEL ailesi) desteği deneyseldir; yalnızca denenen özellikler çalışır (docs/almalinux.md)." >&2 ;;
+            *) echo "Desteklenmeyen sürüm: $OS_PRETTY (RHEL ailesinde 9 ve 10 denenir)" >&2; exit 1 ;;
+          esac ;;
+        *) echo "Desteklenmeyen OS: ${OS_ID:-bilinmiyor} (Ubuntu/Debian ve AlmaLinux/Rocky 9+)" >&2; exit 1 ;;
+      esac ;;
   esac
 else
   echo "/etc/os-release yok; desteklenmeyen sistem" >&2; exit 1

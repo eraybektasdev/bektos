@@ -16,7 +16,7 @@ IID=$(api $B/api/v1/sites | J "[x['id'] for x in d if x['domain']=='imp.localhos
 echo "2 site (paket 1 siteye izin verir) -> beklenen hata:"; api -X PUT -d "{\"sites\":[$SID,$IID]}" $B/api/v1/users/$UID_/sites | J "d.get('error')"
 api -X PUT -d "{\"sites\":[$SID]}" $B/api/v1/users/$UID_/sites | J "d['sites']"
 echo "uygulanan limit:"; api $B/api/v1/sites/$SID/limits
-grep -h "pm.max_children" /etc/php/*/fpm/pool.d/*wp.localhost*.conf
+grep -h "pm.max_children" /etc/php/*/fpm/pool.d/*wp.localhost*.conf /etc/php-fpm.d/*wp.localhost*.conf 2>/dev/null
 echo "=== impersonate"
 api -X POST -d '{}' $B/api/v1/users/$UID_/impersonate | J "(d['username'],d['role'])"
 api $B/api/v1/me | J "(d['username'],d.get('impersonating'))"

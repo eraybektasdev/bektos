@@ -115,6 +115,9 @@ func (l *Linux) redisApply(ctx context.Context, st redisSt, firstTime bool) erro
 func (l *Linux) ensureRedis(ctx context.Context, st *redisSt, add func(string)) (first bool, err error) {
 	run := func(n string, a ...string) error { _, e := l.H.Run(ctx, "", n, a...); return e }
 	if e := run("test", "-x", "/usr/bin/redis-server"); e != nil {
+		if rhelFamily {
+			return false, rhelUnsupported("Redis nesne önbelleği")
+		}
 		if e := run("env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "redis-server", "php-redis"); e != nil {
 			return false, fmt.Errorf("Redis kurulamadı: %s", shortErr(e))
 		}
@@ -237,6 +240,10 @@ func (l *Linux) Cache(domain string, op sites.CacheOp) (res sites.CacheResult, e
 			_ = l.redisApply(ctx, st, false)
 		}
 		if out, e := l.H.Run(ctx, "", "php", "-r", `echo extension_loaded("redis")?"1":"0";`); e != nil || strings.TrimSpace(out) != "1" {
+			if rhelFamily {
+				undo()
+				return res, rhelUnsupported("Redis nesne önbelleği")
+			}
 			if e := run("env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "php-redis"); e != nil {
 				undo()
 				return res, fmt.Errorf("php-redis kurulamadı: %s", shortErr(e))

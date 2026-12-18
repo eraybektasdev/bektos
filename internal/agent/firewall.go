@@ -512,6 +512,7 @@ func (l *Linux) wpLogin(ctx context.Context, enable bool, add func(string)) erro
 			return fmt.Errorf("erişim günlüğü hazırlanamadı: %s", shortErr(e))
 		}
 	}
+	relabelTree("/var/log/caddy") // SELinux: Caddy (httpd_t) günlüğü yazabilsin (httpd_log_t; kural install.sh'ta)
 	snippetNew := !l.logEnabled(ctx)
 	if snippetNew {
 		if e := l.H.WriteFile(logSnippet, []byte(logSnippetConf()), 0o644); e != nil {

@@ -28,7 +28,7 @@ trap cleanup EXIT
 cleanup_prev() { i=$(uid_of $UN); [ -n "$i" ] && api -X DELETE $B/api/v1/users/$i >/dev/null
   for d in $D $DS; do i=$(sid_of $d); [ -n "$i" ] && delsite $i $d; done; }
 cleanup_prev
-pool() { ls /etc/php/*/fpm/pool.d/$ID.conf 2>/dev/null | head -1; }
+pool() { ls /etc/php/*/fpm/pool.d/$ID.conf /etc/php-fpm.d/$ID.conf 2>/dev/null | head -1; }   # Debian/Ubuntu | RHEL ailesi
 conf_mc() { grep -E '^pm\.max_children' "$(pool)" | grep -oE '[0-9]+'; }
 dbconn() { mysql -N -e "SELECT max_user_connections FROM mysql.user WHERE User='$ID' AND Host='localhost'" 2>/dev/null; }
 LU() { api $B/api/v1/sites/$SID/limits; }
@@ -54,7 +54,7 @@ ok "havuz dosyası pm.max_children = 7" "$(conf_mc)" 7
 ok "GET max_children 7" "$(LU | J "d['max_children']")" 7
 ok "GET db_connections 13" "$(LU | J "d['db_connections']")" 13
 ok "MariaDB MAX_USER_CONNECTIONS 13" "$(dbconn)" 13
-ok "havuz yapılandırması geçerli" "$(for f in /usr/sbin/php-fpm[0-9]*; do $f -t >/dev/null 2>&1 || echo bad; done | head -1)" ""
+ok "havuz yapılandırması geçerli" "$(for f in /usr/sbin/php-fpm[0-9]* /usr/sbin/php-fpm; do [ -x "$f" ] || continue; $f -t >/dev/null 2>&1 || echo bad; done | head -1)" ""
 echo "=== yalnız max_children (0 = değişmez)"
 api -X PUT -d '{"max_children":9}' $B/api/v1/sites/$SID/limits >/dev/null
 ok "max_children 9" "$(conf_mc)" 9

@@ -55,6 +55,19 @@ Tablo 12–13 Aralık 2026 tarihlerindeki denemeleri özetler. **VPS** gerçek s
 | Panel kendi HTTPS'i (`PANEL_DOMAIN`), HSTS, Secure çerez | VPS | Debian 12'de |
 | Denetim kümeleri 1-12 düzeltmeleri | Karışık | çoğu birim; sembolik bağ kümesi VPS; kalan bölümler `docs/history/audit-2026-12.md` |
 
+## AlmaLinux / Rocky Linux (deneysel, henüz yayımlanmadı)
+
+Bu bölüm `feat/almalinux` dalındaki çalışmayı anlatır; v0.1.3 sürümünde **yoktur**. Tasarım ve sınırlar: [almalinux.md](almalinux.md).
+
+- **Denenen:** AlmaLinux 10.2, amd64 (UpCloud DE-FRA1, 2 vCPU/4 GB), 2026-12-18, **SELinux enforcing**, tek sunucu. `install.sh` dnf koluyla kuruldu; `bektos`, `bektos-agent`, Caddy, MariaDB, php-fpm, fail2ban çalıştı.
+- **Denenmeyen:** AlmaLinux 9, Rocky Linux, arm64, `get.sh`'in AlmaLinux'ta çalıştırılması (yalnızca `bash -n` ve birim testi), gerçek alan adıyla Let's Encrypt, `dnf` ile güvenlik güncellemesinin **uygulanması** (listeleme ve "yenile" denendi: 164 bekleyen, 66 güvenlik), `needs-restarting` ile yeniden başlatma uyarısı, gerçek kaba kuvvet saldırısıyla fail2ban engellemesi (günlük okunup eşleşti; yerel adres kuralı gereği engellenmedi).
+- **Bu turda bulunup düzeltilen sorunlar** (hepsi gerçek sunucuda görüldü): `/srv/sites` etiketi yüzünden statik sitenin 404 vermesi; Node uygulamasının `.env` ve `current` bağlantısını systemd'nin okuyamaması; `/var/log/caddy` etiketi yüzünden Caddy yeniden yüklemesinin düşmesi (systemd `reload` durumunda takılıyordu); minimal imajda `tar` olmaması (yedek, klon, veritabanı onarımı düşüyordu); **MariaDB'nin `0.0.0.0:3306` dinlemesi** (EL'de varsayılan; `install.sh` artık `127.0.0.1`'e sabitliyor); `ssh` yerine `sshd` birim adı (SFTP ayarı yeniden yüklenemiyordu).
+- **Gerçek sunucuda geçen e2e betikleri (0 başarısız):** cron sandbox, çıkış ölçüm kipi, yedek (`backup`, `backup2`), klon, cPanel içe aktarma, veritabanı araçları (172 kontrol), güvenlik duvarı + fail2ban jail (regex ve elle ban/unban), SFTP (`sftp`, `sftp2`, `sftp-chroot-flows`), dosya yöneticisi, kaynak sınırları, bayi, ayrıca `audit`, `catalog`, `cron`, `db`, `domains`, `fail`, `hookdeploy`, `import2`, `ipblock`, `monitor`, `node`, `notify`, `notify2`, `push`, `redirects`, `scan`, `scanreport`, `secsite`, `static`, `suspend`, `symlink`, `tokens2`, `tokensite`, `traffic`, `users`, `users2`, `ux`, `wizard`, `wptoolkit`, `wptools`, `wpupdate`, `security`, `gap`. `update.sh` (yerel dizin kipi) servisleri yeniden başlattı, siteler 200 döndürdü, ikili dosyalar `bin_t` kaldı.
+- **Kısmen:** `e2e-hosts` 145/150 geçti; 5 hata tek kontrolden geliyor (bu sunucuda panel alan adı tanımlı değil, `panel.localhost` reddedilmiyor), diğer dağıtımlardaki notla aynı. `e2e-egress-isolation`: Redis dışındaki kontroller geçti, 3 Redis kontrolü başarısız (Redis bu kolda yok).
+- **Bu kolda yok (açık hata döner):** Docker uygulama mağazası, e-posta (postfix/dovecot) ve süzgeçleri, Webmail, Adminer, Redis nesne önbelleği, PHP sürüm yöneticisi (dağıtımın tek sürümü; salt okunur). PHP `mail()` çalışmaz (imajdaki `exim` etkin değil, SELinux spool'a yazdırmaz).
+- **Çalıştırılmadı:** `e2e-egress-apps`, `e2e-egress-workload`, `e2e-upgrade`, `e2e-extradb`, `e2e-remote` (S3 test sunucusu kurulmadı).
+- **SELinux:** Reddedilen erişimler denetim günlüğünden toplandı. Kalanlar: `sudo` (Caddy'nin `.localhost` test alan adları için yerel CA'yı sistem güven deposuna kurmaya çalışması; gerçek alan adlarında olmaz) ve PHP `sendmail` (yukarıdaki sınırlama). Politika modülü yüklenmedi, `setenforce 0` yapılmadı.
+
 ## Sunucuda güvenlik kontrolleri
 
 Caddy yönetim soketinin izinleri, site kullanıcısının yapılandırma dosyalarına erişememesi ve mevcut panel sırlarının şifrelenmesi kontrol edildi. Dağıtıma göre kapsam farklıydı.

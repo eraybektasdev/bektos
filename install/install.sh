@@ -91,9 +91,13 @@ else
   dnf install epel-release
   dnf install dnf-plugins-core
   dnf config-manager --set-enabled crb 2>/dev/null || /usr/bin/crb enable >/dev/null 2>&1 || true
-  dnf install curl acl cronie nftables fail2ban mariadb-server sqlite php-cli php-fpm php-mysqlnd php-gd php-mbstring php-xml php-intl php-pecl-zip php-pecl-imagick zip unzip \
+  dnf install curl acl tar gzip procps-ng iproute openssl which cronie nftables fail2ban mariadb-server sqlite php-cli php-fpm php-mysqlnd php-gd php-mbstring php-xml php-intl php-pecl-zip php-pecl-imagick zip unzip \
     caddy nodejs git policycoreutils-python-utils dnf-utils
   if [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then echo "Node.js 20+ gerekir (dağıtımın nodejs paketi: $(node -v))"; exit 1; fi
+  # Debian'ın MariaDB paketi yalnızca 127.0.0.1'i dinler; RHEL ailesinde varsayılan 0.0.0.0'dır (3306 internete açık kalırdı).
+  # 98-... , panelin isteğe bağlı 99-bektos-remote.cnf dosyasından önce okunur (uzaktan erişim açılırsa o kazanır).
+  mkdir -p /etc/my.cnf.d
+  printf '# bektOS: MariaDB yalnızca yerel dinler; uzaktan erişim panelden açılır (99-bektos-remote.cnf)\n[mysqld]\nbind-address = 127.0.0.1\n' > /etc/my.cnf.d/98-bektos-local.cnf
 fi
 # wp-cli sürüm ve sha256 ile sabitlenir (değişebilen bir daldan indirilmez); sağlama toplamı tutmazsa kurulum durur.
 # Sürüm yükseltmek için: https://github.com/wp-cli/wp-cli/releases adresindeki .phar.sha256 değerini buraya yazın.
@@ -115,6 +119,9 @@ if [ "$PKG" = dnf ]; then
     semanage fcontext -a -t httpd_sys_rw_content_t '/srv/sites(/.*)?' 2>/dev/null || semanage fcontext -m -t httpd_sys_rw_content_t '/srv/sites(/.*)?' 2>/dev/null
     # systemd (init_t) httpd_sys_rw_content_t dosyasını okuyamaz; Node birimlerinin EnvironmentFile'ı (site kökündeki .env) ve `current` bağlantısı etc_t olmalı
     semanage fcontext -a -t etc_t '/srv/sites/[^/]+/(\.env|current)' 2>/dev/null || semanage fcontext -m -t etc_t '/srv/sites/[^/]+/(\.env|current)' 2>/dev/null
+    # Caddy (httpd_t) erişim günlüğünü /var/log/caddy altına yazar; varsayılan var_log_t'ye yazamaz (yeniden yükleme 'permission denied' ile düşer)
+    semanage fcontext -a -t httpd_log_t '/var/log/caddy(/.*)?' 2>/dev/null || semanage fcontext -m -t httpd_log_t '/var/log/caddy(/.*)?' 2>/dev/null
+    mkdir -p /var/log/caddy; restorecon -RF /var/log/caddy 2>/dev/null || true
     restorecon -RF /srv/sites
     setsebool -P httpd_can_network_connect=1 httpd_can_network_connect_db=1
   fi

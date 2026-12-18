@@ -5,7 +5,7 @@
 set -u
 cd /tmp
 export DEBIAN_FRONTEND=noninteractive
-command -v sshpass >/dev/null || { apt-get update -qq >/dev/null; apt-get install -y -qq sshpass >/dev/null 2>&1; }
+command -v sshpass >/dev/null || { if command -v dnf >/dev/null 2>&1; then dnf -y -q install sshpass >/dev/null 2>&1; else apt-get update -qq >/dev/null; apt-get install -y -qq sshpass >/dev/null 2>&1; fi; }
 B=http://127.0.0.1:8443
 H='Content-Type: application/json'
 curl -s -c cj -H "$H" -d "{\"username\":\"admin\",\"password\":\"${PANEL_PASSWORD:?PANEL_PASSWORD gerekli}\"}" $B/api/v1/login >/dev/null

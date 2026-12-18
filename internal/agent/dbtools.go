@@ -17,11 +17,19 @@ import (
 // Serbest SQL çalıştırılmaz: her ifade burada sabit şablonlardan, doğrulanmış adlarla kurulur. Yüklenen döküm
 // ASLA root olarak çalıştırılmaz: yalnızca hedef veritabanına yetkili, tek kullanımlık bir MariaDB kullanıcısıyla.
 
+// dbRemoteCnf: panelin yazdığı bind-address ayarı. RHEL ailesinde yapılandırma /etc/my.cnf.d altındadır
+// (install.sh orada 98-bektos-local.cnf ile 127.0.0.1'e sabitler; bu dosya sonra okunduğu için kazanır).
+var dbRemoteCnf = func() string {
+	if rhelFamily {
+		return "/etc/my.cnf.d/99-bektos-remote.cnf"
+	}
+	return "/etc/mysql/mariadb.conf.d/99-bektos-remote.cnf"
+}()
+
 const (
-	dbRemoteCnf = "/etc/mysql/mariadb.conf.d/99-bektos-remote.cnf"
-	dumpTmpDir  = "/var/tmp/bektos-dbdump."
-	impTmpDir   = "/var/tmp/bektos-dbimp."
-	maintChunk  = 40
+	dumpTmpDir = "/var/tmp/bektos-dbdump."
+	impTmpDir  = "/var/tmp/bektos-dbimp."
+	maintChunk = 40
 )
 
 var (
@@ -938,7 +946,7 @@ func (l *Linux) DBRemote(op sites.DBRemoteOp) (st sites.DBRemoteStatus, err erro
 		}
 		if _, e := l.H.Run(ctx, "", "test", "-f", dbRemoteCnf); e != nil {
 			if l.listening(ctx) {
-				return status(), fmt.Errorf("ağ dinlemesi panelin yapılandırma dosyasından gelmiyor; /etc/mysql altındaki bind-address ayarını elle kapatın")
+				return status(), fmt.Errorf("ağ dinlemesi panelin yapılandırma dosyasından gelmiyor; MariaDB yapılandırmasındaki (/etc/mysql ya da /etc/my.cnf.d) bind-address ayarını elle kapatın")
 			}
 			return status(), nil
 		}

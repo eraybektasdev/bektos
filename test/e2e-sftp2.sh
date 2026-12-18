@@ -13,10 +13,12 @@ hasnt() { if printf '%s' "$2" | grep -q -- "$3"; then echo "FAIL $1: '$3' olmama
 wait_for() { for i in $(seq 1 "$2"); do if eval "$1"; then return 0; fi; sleep 1; done; return 1; }
 
 echo "=== 0) araçlar"
+if command -v dnf >/dev/null 2>&1; then SSHU=sshd; else SSHU=ssh; fi   # RHEL ailesinde birim adı "sshd", paketler dnf (sshpass EPEL'de)
 if ! command -v sshd >/dev/null || ! command -v sshpass >/dev/null || ! command -v zip >/dev/null || ! command -v unzip >/dev/null; then
-  apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq openssh-server openssh-client sshpass zip unzip >/dev/null 2>&1
+  if command -v dnf >/dev/null 2>&1; then dnf -y -q install openssh-server openssh-clients sshpass zip unzip >/dev/null 2>&1
+  else apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq openssh-server openssh-client sshpass zip unzip >/dev/null 2>&1; fi
 fi
-mkdir -p /run/sshd; systemctl start ssh 2>&1 | head -2; sleep 1; ok "sshd çalışıyor" "$(systemctl is-active ssh)" active
+mkdir -p /run/sshd; systemctl start $SSHU 2>&1 | head -2; sleep 1; ok "sshd çalışıyor" "$(systemctl is-active $SSHU)" active
 for c in zip unzip sshpass; do ok "$c kurulu" "$(command -v $c >/dev/null && echo yes)" yes; done
 
 if systemctl cat bektos | grep -q secure-cookies; then B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; else B=http://localhost:8443; CO=''; fi; H='Content-Type: application/json'

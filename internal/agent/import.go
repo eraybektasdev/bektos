@@ -114,7 +114,7 @@ func (l *Linux) Import(domain string, op sites.ImportOp) (res sites.Result, err 
 
 	if strings.HasSuffix(op.File, ".zip") {
 		if e := run("", "test", "-x", "/usr/bin/unzip"); e != nil {
-			if e := run("", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "unzip"); e != nil {
+			if e := l.pkgInstall(ctx, "unzip"); e != nil {
 				return res, fmt.Errorf("unzip kurulamadı: %s", shortErr(e))
 			}
 		}
@@ -125,7 +125,7 @@ func (l *Linux) Import(domain string, op sites.ImportOp) (res sites.Result, err 
 	} else {
 		if strings.HasSuffix(op.File, ".zst") || strings.HasSuffix(op.File, ".tzst") {
 			if e := run("", "test", "-x", "/usr/bin/zstd"); e != nil {
-				if e := run("", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "zstd"); e != nil {
+				if e := l.pkgInstall(ctx, "zstd"); e != nil {
 					return res, fmt.Errorf("zstd kurulamadı: %s", shortErr(e))
 				}
 			}

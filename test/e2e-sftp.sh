@@ -3,9 +3,11 @@
 set -u
 cd /tmp
 export DEBIAN_FRONTEND=noninteractive
-command -v sshd >/dev/null || { apt-get update -qq >/dev/null; apt-get install -y -qq openssh-server openssh-client sshpass >/dev/null 2>&1; }
-command -v sshpass >/dev/null || apt-get install -y -qq sshpass >/dev/null 2>&1
-mkdir -p /run/sshd; systemctl start ssh 2>&1 | head -2; sleep 1; systemctl is-active ssh
+# Debian/Ubuntu: apt + birim "ssh"; RHEL ailesi (AlmaLinux/Rocky): dnf (sshpass EPEL'de) + birim "sshd"
+if command -v dnf >/dev/null 2>&1; then SSHU=sshd; command -v sshpass >/dev/null || dnf -y -q install openssh-server openssh-clients sshpass >/dev/null 2>&1
+else SSHU=ssh; command -v sshd >/dev/null || { apt-get update -qq >/dev/null; apt-get install -y -qq openssh-server openssh-client sshpass >/dev/null 2>&1; }
+  command -v sshpass >/dev/null || apt-get install -y -qq sshpass >/dev/null 2>&1; fi
+mkdir -p /run/sshd; systemctl start $SSHU 2>&1 | head -2; sleep 1; systemctl is-active $SSHU
 if systemctl cat bektos | grep -q secure-cookies; then B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; else B=http://localhost:8443; CO=''; fi
 H='Content-Type: application/json'
 curl $CO -s -c cj -H "$H" -d '{"username":"admin","password":"correct-horse-battery"}' $B/api/v1/login >/dev/null
