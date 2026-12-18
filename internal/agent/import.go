@@ -220,6 +220,7 @@ func (l *Linux) Import(domain string, op sites.ImportOp) (res sites.Result, err 
 	}
 	_ = run("", "rm", "-rf", "--", old)
 	_ = run("", "chown", "-R", "-h", id+":"+id, public)
+	relabelTree(public) // SELinux: /var/tmp sahne klasöründen mv ile gelen dosyalar tmp_t kalır, Caddy açamaz (bkz. selinux.go)
 	_ = run("", "chmod", "-R", "u+rwX,g+rX,go-w,o-rwx", public)
 	for _, a := range [][]string{{"-R", "-b", public}, {"-R", "-m", "u:" + webUser + ":rX", public}, {"-R", "-d", "-m", "u:" + webUser + ":rX", public}} {
 		if e := run("", "setfacl", a...); e != nil {
