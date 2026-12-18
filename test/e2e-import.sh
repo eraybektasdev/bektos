@@ -27,7 +27,9 @@ echo "=== 3) sonuc"
 P=/srv/sites/imp.localhost/public
 ls $P | head -5; ls -l $P/wp-config.php; grep -c eski-parola $P/wp-config.php; grep "DB_NAME" $P/wp-config.php
 ls -la $P/wp-content | grep -c "passwd-link"; mysql -N -e "show grants for 'evil'@'%'" 2>&1 | head -1
-curl -sk --resolve imp.localhost:443:127.0.0.1 https://imp.localhost/ -o /dev/null -w "ana sayfa: %{http_code}\n"
+code=$(curl -sk --resolve imp.localhost:443:127.0.0.1 https://imp.localhost/ -o /dev/null -w "%{http_code}")
+echo "ana sayfa: $code"
+case "$code" in 2*|3*) ;; *) echo "FAIL içe aktarılan site ana sayfası sunulmuyor (SELinux etiketi / izin?): $code";; esac
 U=$(stat -c %U $P); runuser -u $U -- wp --path=$P --skip-plugins --skip-themes option get siteurl
 ls /var/lib/bektos/incoming/ | wc -l
 echo "=== 4) bozuk arsiv: geri alinmali"

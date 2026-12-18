@@ -3,6 +3,7 @@
 # wp.localhost YALNIZ geçiş hedefidir; sürüm ve ayarlar her koşulda (trap) özgün hâline döndürülür, betiğin kurduğu sürüm kaldırılır.
 # apt çalışamazsa (ağ yok / depo sunmuyor) kurulum adımları "SKIP" yazar ve FAIL sayılmaz.
 set -u
+[ -d /etc/php ] || { echo "ATLANDI: RHEL ailesinde PHP sürümü dağıtımın tek sürümüdür; sürüm yöneticisi salt okunurdur (docs/almalinux.md)"; exit 0; }
 cd /tmp
 if systemctl cat bektos | grep -q secure-cookies; then B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; else B=http://localhost:8443; CO=''; fi; H='Content-Type: application/json'
 CJ=$(mktemp /tmp/e2e-phpinst-cj.XXXXXX)

@@ -380,6 +380,7 @@ func (l *Linux) restoreApply(ctx context.Context, domain, name string, safety bo
 				return res, err
 			}
 			_, _ = l.H.Run(ctx, "", "rm", "-rf", "--", old)
+			relabelTree(home + "/public") // SELinux: arşivden gelen dosyalar sahne klasörünün etiketini taşır
 			add("dosyalar geri yüklendi")
 		}
 		l.pruneBackups(ctx, backupRoot+"/"+domain)
@@ -436,6 +437,8 @@ func (l *Linux) restoreApply(ctx context.Context, domain, name string, safety bo
 		}
 		placed = append(placed, p)
 	}
+	relabelPath(home + "/.env") // systemd'nin okuyabilmesi için etc_t (bkz. selinux.go)
+	relabelPath(home + "/current")
 	add("dosyalar geri yüklendi")
 	if err = run("", "systemctl", "start", unit); err != nil {
 		return res, fmt.Errorf("servis başlatılamadı: %w", err)

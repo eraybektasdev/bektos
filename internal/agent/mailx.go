@@ -346,6 +346,9 @@ func (l *Linux) sieveEnsure(ctx context.Context, st *mState, add func(string)) e
 	if st.Sieve {
 		return nil
 	}
+	if rhelFamily {
+		return rhelUnsupported("E-posta süzgeçleri (sieve)")
+	}
 	if _, e := l.H.Run(ctx, "", "dpkg", "-s", "dovecot-sieve"); e != nil {
 		if _, e := l.H.Run(ctx, "", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "dovecot-sieve"); e != nil {
 			return fmt.Errorf("dovecot-sieve kurulamadı: %s", shortErr(e))

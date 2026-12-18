@@ -138,7 +138,7 @@ func (l *Linux) webmail(ctx context.Context, st mState, on bool, add func(string
 	if !validPHPVer(ver) {
 		return fmt.Errorf("PHP bulunamadı; webmail için PHP-FPM gerekli")
 	}
-	poolPath := "/etc/php/" + ver + "/fpm/pool.d/" + wmPool + ".conf"
+	poolPath := poolFile(ver, wmPool)
 
 	if !on {
 		if !l.webmailOn(ctx, host) {
@@ -158,6 +158,9 @@ func (l *Linux) webmail(ctx context.Context, st mState, on bool, add func(string
 	}
 
 	if e := run("", "test", "-d", "/usr/share/roundcube"); e != nil {
+		if rhelFamily {
+			return rhelUnsupported("Webmail (Roundcube)")
+		}
 		pre := "roundcube-core roundcube/dbconfig-install boolean true\nroundcube-core roundcube/database-type select sqlite3\nroundcube-core roundcube/reconfigure-webserver multiselect \n"
 		if e := run(pre, "debconf-set-selections"); e != nil {
 			return fmt.Errorf("debconf ayarlanamadı: %s", shortErr(e))

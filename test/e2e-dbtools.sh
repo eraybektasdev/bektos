@@ -195,7 +195,7 @@ ok "anahtar hâlâ kapalı" "$(ss -H -ltn sport = :3306 | awk '{print $4}')" "12
 R=$(api -X PUT -d '{"enabled":true,"confirm":"mariadb"}' $B/api/v1/system/db-remote)
 ok "sunucu anahtarı açıldı" "$(echo "$R" | J "d.get('error') or (d['listening'], d['managed'])")" "(True, True)"
 ok "3306 ağdan dinleniyor" "$(ss -H -ltn sport = :3306 | awk '{print $4}')" "0.0.0.0:3306"
-ok "yapılandırma dosyası" "$(grep -c 'bind-address = 0.0.0.0' /etc/mysql/mariadb.conf.d/99-bektos-remote.cnf)" 1
+ok "yapılandırma dosyası" "$(cat /etc/mysql/mariadb.conf.d/99-bektos-remote.cnf /etc/my.cnf.d/99-bektos-remote.cnf 2>/dev/null | grep -c 'bind-address = 0.0.0.0')" 1
 ok "MariaDB yeniden başladı, site ayakta" "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $D:443:127.0.0.1 https://$D/)" 200
 has "zaten açıkken tekrar açılmaz" "$(api -X PUT -d '{"enabled":true,"confirm":"mariadb"}' $B/api/v1/system/db-remote)" "zaten"
 for bad in '%' '0.0.0.0' '0.0.0.0/0' '10.0.0.0/8' '172.17.0.0/16' 'localhost' 'example.com' '127.0.0.1' '::1' '224.0.0.1' '1.2.3.4;DROP' "1.2.3.%" ''; do
@@ -252,7 +252,7 @@ api -X POST -d "{\"address\":\"$ADDR\"}" $DB/remote >/dev/null
 R=$(api -X PUT -d '{"enabled":false,"drop_entries":true,"confirm":"mariadb"}' $B/api/v1/system/db-remote)
 ok "hesaplarla birlikte kapatıldı" "$(echo "$R" | J "d.get('error') or (d['listening'], d['accounts'])")" "(False, 0)"
 ok "3306 yeniden yalnız yerel" "$(ss -H -ltn sport = :3306 | awk '{print $4}')" "127.0.0.1:3306"
-ok "yapılandırma dosyası silindi" "$(ls /etc/mysql/mariadb.conf.d/99-bektos-remote.cnf 2>/dev/null | wc -l)" 0
+ok "yapılandırma dosyası silindi" "$(ls /etc/mysql/mariadb.conf.d/99-bektos-remote.cnf /etc/my.cnf.d/99-bektos-remote.cnf 2>/dev/null | wc -l)" 0
 ok "uzak hesap kalmadı" "$(sq "SELECT COUNT(*) FROM mysql.user WHERE User LIKE 'w%' AND Host NOT IN ('localhost','127.0.0.1','::1')")" 0
 ok "site ayakta" "$(curl -sk -o /dev/null -w '%{http_code}' --resolve $D:443:127.0.0.1 https://$D/)" 200
 

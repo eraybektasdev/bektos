@@ -117,7 +117,7 @@ func (l *Linux) extServices() (sites.ExtResult, error) {
 		}
 		n := strings.TrimSuffix(f[0], ".service")
 		have[n] = true
-		if strings.HasPrefix(n, "php") && strings.HasSuffix(n, "-fpm") {
+		if n == "php-fpm" || (strings.HasPrefix(n, "php") && strings.HasSuffix(n, "-fpm")) {
 			php = append(php, n)
 		}
 	}

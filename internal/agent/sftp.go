@@ -212,9 +212,9 @@ func (l *Linux) sftpApply(ctx context.Context) error {
 		rollback()
 		return fmt.Errorf("sshd ayarı geçersiz olurdu, geri alındı: %s", shortErr(e))
 	}
-	if _, e := l.H.Run(ctx, "", "systemctl", "reload", "ssh"); e != nil {
+	if _, e := l.H.Run(ctx, "", "systemctl", "reload", sshService()); e != nil {
 		rollback()
-		_, _ = l.H.Run(ctx, "", "systemctl", "reload", "ssh")
+		_, _ = l.H.Run(ctx, "", "systemctl", "reload", sshService())
 		return fmt.Errorf("sshd yeniden yüklenemedi, geri alındı: %s", shortErr(e))
 	}
 	return nil

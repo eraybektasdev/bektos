@@ -307,7 +307,7 @@ func (l *Linux) moveRename(ctx context.Context, old string, op sites.MoveOp) (re
 					}
 					_ = l.reloadPHP(ctx, oldVer)
 				}
-				if e := run("", "php-fpm"+oldVer, "-t"); e != nil {
+				if e := run("", fpmCmd(oldVer), "-t"); e != nil {
 					restore()
 					return fail(fmt.Errorf("PHP yapılandırması geçersiz: %s", shortErr(e)))
 				}
@@ -640,6 +640,7 @@ func (l *Linux) staticFromArchive(ctx context.Context, archDomain, name, dst str
 		if e := run("", "cp", "-a", stage+"/public/.", dpublic+"/"); e != nil {
 			return e
 		}
+		relabelTree(dpublic) // SELinux: sahne klasöründen kopyalanan dosyalar o klasörün etiketini taşır
 		if external {
 			if odd, _ := l.H.Run(ctx, "", "find", dpublic, "!", "-type", "f", "!", "-type", "d"); strings.TrimSpace(odd) != "" {
 				if e := run("", "find", dpublic, "!", "-type", "f", "!", "-type", "d", "-delete"); e != nil {

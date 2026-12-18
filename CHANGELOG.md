@@ -4,6 +4,15 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ## [Unreleased]
 
+### Eklendi
+
+- **AlmaLinux / Rocky Linux 9+ için deneysel destek** (`install.sh` dnf kolu, `docs/almalinux.md`): EPEL'den Caddy ve fail2ban, dağıtımın PHP/MariaDB/Node paketleri, SELinux **enforcing** kalacak şekilde `semanage fcontext` etiketleri, dnf ile sistem güncellemeleri listesi, `sshd` birim adı. Yalnızca AlmaLinux 10.2'de denendi ([durum belgesi](docs/STATUS.md)); Docker uygulamaları, e-posta, Webmail, Adminer ve Redis önbelleği bu kolda yoktur ve açık bir hata döner.
+- `get.sh` RHEL ailesini (9 ve 10) deneysel uyarısıyla kabul eder.
+
+### Düzeltildi
+
+- Yalnız RHEL kolunda geçerli, yeni kolla birlikte kapatıldı: MariaDB'nin tüm arayüzlerde dinlemesi (`bind-address = 127.0.0.1` ile sabitlendi), minimal imajda eksik `tar`.
+
 ## [0.1.3] - 2026-12-18
 
 ### Düzeltildi

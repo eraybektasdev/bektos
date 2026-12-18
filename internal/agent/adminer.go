@@ -52,7 +52,7 @@ func (l *Linux) extAdminer(op sites.ExtOp) (sites.ExtResult, error) {
 	if !validPHPVer(ver) {
 		return sites.ExtResult{}, fmt.Errorf("PHP bulunamadı; Adminer için PHP-FPM gerekli")
 	}
-	poolPath := "/etc/php/" + ver + "/fpm/pool.d/" + adPool + ".conf"
+	poolPath := poolFile(ver, adPool)
 	var steps []string
 	reload := func(restore string) error {
 		if e := run("", "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"); e != nil {
@@ -90,6 +90,9 @@ func (l *Linux) extAdminer(op sites.ExtOp) (sites.ExtResult, error) {
 			return sites.ExtResult{}, fmt.Errorf("geçersiz kullanıcı adı ya da parola özeti")
 		}
 		if e := run("", "test", "-f", "/etc/adminer/conf.php"); e != nil {
+			if rhelFamily {
+				return sites.ExtResult{}, rhelUnsupported("Adminer")
+			}
 			if e := run("", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--no-install-recommends", "adminer"); e != nil {
 				return sites.ExtResult{}, fmt.Errorf("Adminer kurulamadı: %s", shortErr(e))
 			}

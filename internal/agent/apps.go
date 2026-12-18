@@ -334,6 +334,9 @@ func (l *Linux) Apps(op sites.AppOp) (res sites.AppResult, err error) {
 			return res, fmt.Errorf("bu uygulama bu alan adında zaten kurulu")
 		}
 		if !l.dockerReady(ctx) {
+			if rhelFamily {
+				return res, rhelUnsupported("Docker uygulama mağazası")
+			}
 			if e := run("env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--no-install-recommends", "docker.io", "apparmor"); e != nil {
 				return res, fmt.Errorf("Docker kurulamadı: %s", shortErr(e))
 			}

@@ -722,6 +722,9 @@ func (l *Linux) mailSetup(ctx context.Context, st *mState, hostname string, add 
 	run := func(stdin, n string, a ...string) error { _, e := l.H.Run(ctx, stdin, n, a...); return e }
 
 	if !l.mailInstalled(ctx) {
+		if rhelFamily {
+			return rhelUnsupported("E-posta (postfix/dovecot)")
+		}
 		if err := run("postfix postfix/main_mailer_type select Internet Site\npostfix postfix/mailname string "+host+"\n", "debconf-set-selections"); err != nil {
 			return err
 		}

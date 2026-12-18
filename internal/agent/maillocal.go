@@ -176,8 +176,12 @@ func (l *Linux) mailLocalPHP(ctx context.Context, ver string) string {
 	if !validPHPVer(ver) {
 		return ""
 	}
-	for _, sapi := range []string{"cli", "fpm"} {
-		dir := "/etc/php/" + ver + "/" + sapi + "/conf.d"
+	sapis := []string{"cli", "fpm"}
+	if rhelFamily {
+		sapis = []string{"fpm"} // RHEL'de cli ve fpm aynı /etc/php.d dizinini okur
+	}
+	for _, sapi := range sapis {
+		dir := phpIniDir(ver, sapi)
 		if _, e := l.H.Run(ctx, "", "test", "-d", dir); e != nil {
 			continue
 		}

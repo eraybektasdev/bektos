@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Konteyner içinde (wp.localhost = site 1). Sunucuda tek PHP sürümü kurulu olabilir: sürüm geçişi birim testlerle sınanır.
 set -u
+[ -d /etc/php ] || { echo "ATLANDI: RHEL ailesinde PHP sürümü dağıtımın tek sürümüdür; sürüm yöneticisi salt okunurdur (docs/almalinux.md)"; exit 0; }
 cd /tmp
 if systemctl cat bektos | grep -q secure-cookies; then B=https://panel.localhost; CO='-k --resolve panel.localhost:443:127.0.0.1'; else B=http://localhost:8443; CO=''; fi
 H='Content-Type: application/json'

@@ -15,10 +15,16 @@ var phpNeeded = []string{"mysqli", "curl", "mbstring", "xml", "gd"}
 
 var phpManaged = []string{"memory_limit", "upload_max_filesize", "post_max_size", "max_execution_time", "max_input_vars"}
 
-func poolFile(ver, id string) string { return "/etc/php/" + ver + "/fpm/pool.d/" + id + ".conf" }
+func poolFile(ver, id string) string { return fpmPoolDir(ver) + "/" + id + ".conf" }
 
 // phpVersions lists PHP versions that have an FPM installed.
 func (l *Linux) phpVersions(ctx context.Context) []string {
+	if rhelFamily {
+		if v := l.rhelPHPVersion(ctx); v != "" {
+			return []string{v}
+		}
+		return nil
+	}
 	out, err := l.H.Run(ctx, "", "ls", "-1", "/etc/php")
 	if err != nil {
 		return nil
@@ -26,7 +32,7 @@ func (l *Linux) phpVersions(ctx context.Context) []string {
 	var vs []string
 	for _, v := range strings.Fields(out) {
 		if validPHPVer(v) {
-			if _, e := l.H.Run(ctx, "", "test", "-x", "/usr/sbin/php-fpm"+v); e == nil {
+			if _, e := l.H.Run(ctx, "", "test", "-x", fpmBinary(v)); e == nil {
 				vs = append(vs, v)
 			}
 		}
@@ -36,6 +42,14 @@ func (l *Linux) phpVersions(ctx context.Context) []string {
 
 // poolVersion finds the PHP version whose FPM currently serves the site's pool ("" if none).
 func (l *Linux) poolVersion(ctx context.Context, id string) string {
+	if rhelFamily {
+		if v := l.rhelPHPVersion(ctx); v != "" {
+			if _, e := l.H.Run(ctx, "", "test", "-f", poolFile(v, id)); e == nil {
+				return v
+			}
+		}
+		return ""
+	}
 	out, err := l.H.Run(ctx, "", "ls", "-1", "/etc/php")
 	if err != nil {
 		return ""
@@ -163,7 +177,7 @@ func (l *Linux) PHP(domain string, op sites.PHPOp) (res sites.PHPResult, err err
 		if !found {
 			return res, fmt.Errorf("PHP %s bu sunucuda kurulu değil (kurulu: %s)", target, strings.Join(res.Installed, ", "))
 		}
-		mods, e := l.H.Run(ctx, "", "php"+target, "-m")
+		mods, e := l.H.Run(ctx, "", phpCLI(target), "-m")
 		if e != nil {
 			return res, fmt.Errorf("php%s çalıştırılamadı: %w", target, e)
 		}
@@ -196,7 +210,7 @@ func (l *Linux) PHP(domain string, op sites.PHPOp) (res sites.PHPResult, err err
 	if err = l.H.WriteFile(poolFile(target, id), []byte(newConf), 0o644); err != nil {
 		return res, err
 	}
-	if _, e := l.H.Run(ctx, "", "php-fpm"+target, "-t"); e != nil {
+	if _, e := l.H.Run(ctx, "", fpmCmd(target), "-t"); e != nil {
 		if target != cur {
 			_ = l.H.Remove(poolFile(target, id))
 		} else {
@@ -240,7 +254,7 @@ func (l *Linux) checkPHPVersion(ctx context.Context, target string) error {
 	if !found {
 		return fmt.Errorf("PHP %s bu sunucuda kurulu değil (kurulu: %s)", target, strings.Join(inst, ", "))
 	}
-	mods, e := l.H.Run(ctx, "", "php"+target, "-m")
+	mods, e := l.H.Run(ctx, "", phpCLI(target), "-m")
 	if e != nil {
 		return fmt.Errorf("php%s çalıştırılamadı: %w", target, e)
 	}

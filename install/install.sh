@@ -1,9 +1,19 @@
 #!/usr/bin/env bash
-# bektOS kurulum scripti (Ubuntu 24.04 / Debian 12+, temiz sunucu). Kullanım: sudo ./install.sh [bin-dizini]
+# bektOS kurulum scripti (Ubuntu 24.04 / Debian 12+ ve AlmaLinux/Rocky 9+ [deneysel], temiz sunucu). Kullanım: sudo ./install.sh [bin-dizini]
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "root olarak çalıştırın (sudo)"; exit 1; }
 . /etc/os-release
-case "$ID" in ubuntu|debian) ;; *) echo "Desteklenmeyen OS: $ID (şimdilik Ubuntu/Debian)"; exit 1;; esac
+# PKG: paket yöneticisi ailesi. apt = Ubuntu/Debian; dnf = RHEL ailesi (AlmaLinux, Rocky; ID_LIKE içinde rhel/fedora).
+PKG=""
+case "$ID" in
+  ubuntu|debian) PKG=apt ;;
+  *) case " ${ID_LIKE:-} " in *" rhel "*|*" fedora "*) PKG=dnf ;; esac ;;
+esac
+[ -n "$PKG" ] || { echo "Desteklenmeyen OS: $ID (Ubuntu/Debian ve AlmaLinux/Rocky 9+)"; exit 1; }
+if [ "$PKG" = dnf ]; then
+  [ "${VERSION_ID%%.*}" -ge 9 ] 2>/dev/null || { echo "RHEL ailesinde en az sürüm 9 gerekir (bulunan: ${VERSION_ID:-?})"; exit 1; }
+  echo "UYARI: AlmaLinux/Rocky desteği deneyseldir (docs/almalinux.md): yalnızca denenen özellikler çalışır."
+fi
 
 # >>> bektos-install-helpers (install/scripts_test.go bu bloğu çıkarıp dener; üst düzey komut içermemeli)
 # Yeniden çalıştırmada mevcut kurulumun ayarları ortam değişkeni verilmediyse korunur: aksi halde birim
@@ -44,35 +54,51 @@ for f in -secure-cookies -trust-proxy; do
 done
 for b in paneld panel-agent; do [ -x "$BINDIR/$b" ] || { echo "Bulunamadı: $BINDIR/$b"; exit 1; }; done
 
-export DEBIAN_FRONTEND=noninteractive
-# Yeni açılmış sunucuda unattended-upgrades apt kilidini dakikalarca tutabilir (gerçek sunucuda "E: Could not get lock",
-# çıkış kodu 100): kilit düşene kadar bekle, hemen vazgeçme.
-apt-get() { command apt-get -o DPkg::Lock::Timeout=600 "$@"; }
-apt-get update -y
-apt-get install -y curl acl cron nftables fail2ban mariadb-server sqlite3 php-cli php-fpm php-mysql php-curl php-gd php-mbstring php-xml php-zip php-intl php-imagick zip unzip \
-  debian-keyring debian-archive-keyring apt-transport-https gpg
-# Üçüncü taraf apt anahtarını yalnız beklenen parmak iziyle kabul eder (kök olarak paket kurulumunu bu anahtar yönetir).
-# Kullanım: fetch_apt_key URL PARMAK_İZİ ÇIKTI_DOSYASI [curl-seçenekleri...]
-fetch_apt_key() {
-  local url="$1" want="$2" out="$3" tmp got; shift 3
-  tmp="$(mktemp)"
-  curl -fsSL "$@" "$url" -o "$tmp" || { rm -f "$tmp"; echo "Anahtar indirilemedi: $url"; exit 1; }
-  got="$(gpg --show-keys --with-colons "$tmp" 2>/dev/null | awk -F: '$1=="pub"{p=1;next} p&&$1=="fpr"{print $10; exit}')"
-  if [ "$got" != "$want" ]; then rm -f "$tmp"; echo "Anahtar parmak izi uyuşmuyor ($url): beklenen $want, gelen ${got:-yok}"; exit 1; fi
-  gpg --dearmor < "$tmp" > "$out"; rm -f "$tmp"
-}
-if ! command -v caddy >/dev/null; then
-  fetch_apt_key 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' 65760C51EDEA2017CEA2CA15155B6D79CA56EA34 /usr/share/keyrings/caddy-stable-archive-keyring.gpg -1
-  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
-  apt-get update -y && apt-get install -y caddy
-fi
-if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
+if [ "$PKG" = apt ]; then
+  export DEBIAN_FRONTEND=noninteractive
+  # Yeni açılmış sunucuda unattended-upgrades apt kilidini dakikalarca tutabilir (gerçek sunucuda "E: Could not get lock",
+  # çıkış kodu 100): kilit düşene kadar bekle, hemen vazgeçme.
+  apt-get() { command apt-get -o DPkg::Lock::Timeout=600 "$@"; }
+  apt-get update -y
+  apt-get install -y curl acl cron nftables fail2ban mariadb-server sqlite3 php-cli php-fpm php-mysql php-curl php-gd php-mbstring php-xml php-zip php-intl php-imagick zip unzip \
+    debian-keyring debian-archive-keyring apt-transport-https gpg
+  # Üçüncü taraf apt anahtarını yalnız beklenen parmak iziyle kabul eder (kök olarak paket kurulumunu bu anahtar yönetir).
+  # Kullanım: fetch_apt_key URL PARMAK_İZİ ÇIKTI_DOSYASI [curl-seçenekleri...]
+  fetch_apt_key() {
+    local url="$1" want="$2" out="$3" tmp got; shift 3
+    tmp="$(mktemp)"
+    curl -fsSL "$@" "$url" -o "$tmp" || { rm -f "$tmp"; echo "Anahtar indirilemedi: $url"; exit 1; }
+    got="$(gpg --show-keys --with-colons "$tmp" 2>/dev/null | awk -F: '$1=="pub"{p=1;next} p&&$1=="fpr"{print $10; exit}')"
+    if [ "$got" != "$want" ]; then rm -f "$tmp"; echo "Anahtar parmak izi uyuşmuyor ($url): beklenen $want, gelen ${got:-yok}"; exit 1; fi
+    gpg --dearmor < "$tmp" > "$out"; rm -f "$tmp"
+  }
+  if ! command -v caddy >/dev/null; then
+    fetch_apt_key 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' 65760C51EDEA2017CEA2CA15155B6D79CA56EA34 /usr/share/keyrings/caddy-stable-archive-keyring.gpg -1
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' > /etc/apt/sources.list.d/caddy-stable.list
+    apt-get update -y && apt-get install -y caddy
+  fi
+  if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then
+    apt-get install -y git
+    fetch_apt_key https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key 6F71F525282841EEDAF851B42F59B5F99B1BE0B4 /usr/share/keyrings/nodesource.gpg
+    echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+    apt-get update -y && apt-get install -y nodejs
+  fi
   apt-get install -y git
-  fetch_apt_key https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key 6F71F525282841EEDAF851B42F59B5F99B1BE0B4 /usr/share/keyrings/nodesource.gpg
-  echo "deb [signed-by=/usr/share/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
-  apt-get update -y && apt-get install -y nodejs
+else
+  # RHEL ailesi: yalnızca dağıtımın kendi depoları (AppStream/BaseOS) + EPEL (yalnız caddy ve fail2ban için).
+  # PHP/Node/MariaDB dağıtımın sunduğu tek sürümdür; panel Remi gibi üçüncü taraf PHP deposu eklemez.
+  dnf() { command dnf -y -q "$@"; }
+  dnf install epel-release
+  dnf install dnf-plugins-core
+  dnf config-manager --set-enabled crb 2>/dev/null || /usr/bin/crb enable >/dev/null 2>&1 || true
+  dnf install curl acl tar gzip procps-ng iproute openssl which cronie nftables fail2ban mariadb-server sqlite php-cli php-fpm php-mysqlnd php-gd php-mbstring php-xml php-intl php-pecl-zip php-pecl-imagick zip unzip \
+    caddy nodejs git policycoreutils-python-utils dnf-utils
+  if [ "$(node -p 'process.versions.node.split(".")[0]')" -lt 20 ]; then echo "Node.js 20+ gerekir (dağıtımın nodejs paketi: $(node -v))"; exit 1; fi
+  # Debian'ın MariaDB paketi yalnızca 127.0.0.1'i dinler; RHEL ailesinde varsayılan 0.0.0.0'dır (3306 internete açık kalırdı).
+  # 98-... , panelin isteğe bağlı 99-bektos-remote.cnf dosyasından önce okunur (uzaktan erişim açılırsa o kazanır).
+  mkdir -p /etc/my.cnf.d
+  printf '# bektOS: MariaDB yalnızca yerel dinler; uzaktan erişim panelden açılır (99-bektos-remote.cnf)\n[mysqld]\nbind-address = 127.0.0.1\n' > /etc/my.cnf.d/98-bektos-local.cnf
 fi
-apt-get install -y git
 # wp-cli sürüm ve sha256 ile sabitlenir (değişebilen bir daldan indirilmez); sağlama toplamı tutmazsa kurulum durur.
 # Sürüm yükseltmek için: https://github.com/wp-cli/wp-cli/releases adresindeki .phar.sha256 değerini buraya yazın.
 WP_CLI_VERSION=3.0.1
@@ -86,6 +112,32 @@ fi
 
 mkdir -p /srv/sites /etc/caddy/sites
 chmod 0755 /srv/sites
+if [ "$PKG" = dnf ]; then
+  # SELinux zorlayıcı KALIR (kapatılmaz). Site dizinleri web sunucusu/PHP-FPM bağlamında okunup yazılabilsin diye
+  # etiketlenir; PHP'nin giden bağlantı ve veritabanı bağlantısı boolean'larla açılır. Politika modülü yazılmaz.
+  if command -v getenforce >/dev/null && [ "$(getenforce)" != Disabled ]; then
+    semanage fcontext -a -t httpd_sys_rw_content_t '/srv/sites(/.*)?' 2>/dev/null || semanage fcontext -m -t httpd_sys_rw_content_t '/srv/sites(/.*)?' 2>/dev/null
+    # systemd (init_t) httpd_sys_rw_content_t dosyasını okuyamaz; Node birimlerinin EnvironmentFile'ı (site kökündeki .env) ve `current` bağlantısı etc_t olmalı
+    semanage fcontext -a -t etc_t '/srv/sites/[^/]+/(\.env|current)' 2>/dev/null || semanage fcontext -m -t etc_t '/srv/sites/[^/]+/(\.env|current)' 2>/dev/null
+    # Caddy (httpd_t) erişim günlüğünü /var/log/caddy altına yazar; varsayılan var_log_t'ye yazamaz (yeniden yükleme 'permission denied' ile düşer)
+    semanage fcontext -a -t httpd_log_t '/var/log/caddy(/.*)?' 2>/dev/null || semanage fcontext -m -t httpd_log_t '/var/log/caddy(/.*)?' 2>/dev/null
+    mkdir -p /var/log/caddy; restorecon -RF /var/log/caddy 2>/dev/null || true
+    restorecon -RF /srv/sites
+    setsebool -P httpd_can_network_connect=1 httpd_can_network_connect_db=1
+  fi
+  # PHP-FPM site soketleri /run/php altında durur (Debian düzeni; panel kodu bu yolu bekler). RHEL'de bu dizin yoktur:
+  # her açılışta tmpfiles ile oluşturulur ve SELinux'ta /run/php-fpm ile aynı etiketi alır (httpd_var_run_t).
+  printf 'd /run/php 0755 root root -\n' > /etc/tmpfiles.d/bektos-php.conf
+  if command -v getenforce >/dev/null && [ "$(getenforce)" != Disabled ]; then
+    semanage fcontext -a -e /run/php-fpm /run/php 2>/dev/null || true
+  fi
+  systemd-tmpfiles --create /etc/tmpfiles.d/bektos-php.conf
+  command -v restorecon >/dev/null && restorecon -R /run/php || true
+  # firewalld açıksa web portlarını aç (kapalıysa dokunulmaz; panelin kendi nftables tablosu ayrı çalışır).
+  if systemctl is-active --quiet firewalld; then
+    firewall-cmd --permanent --add-service=http --add-service=https >/dev/null && firewall-cmd --reload >/dev/null
+  fi
+fi
 # Mevcut Caddyfile siteler dizinini zaten içe aktarıyorsa (yönetici global seçenekleri eklemiş olabilir) dokunulmaz;
 # aksi halde (paket varsayılanı gibi) önce yedeklenir, sonra bizim şablon yazılır.
 if ! grep -Eqs '^[[:space:]]*import[[:space:]]+/etc/caddy/sites/\*\.caddy' /etc/caddy/Caddyfile; then

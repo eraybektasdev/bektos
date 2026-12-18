@@ -139,6 +139,7 @@ func (OSHost) WriteFileOwned(base, path string, data []byte, mode os.FileMode, o
 		_ = unix.Unlinkat(dfd, tmp, 0)
 		return err
 	}
+	relabelPath(path)
 	return nil
 }
 
