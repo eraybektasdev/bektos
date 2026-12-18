@@ -86,7 +86,7 @@ func (l *Linux) extLimits(op sites.ExtOp) (res sites.ExtResult, err error) {
 			if e := l.H.WriteFile(path, []byte(withMaxChildren(conf, want.MaxChildren)), 0o644); e != nil {
 				return res, e
 			}
-			if _, e := l.H.Run(ctx, "", "php-fpm"+ver, "-t"); e != nil {
+			if _, e := l.H.Run(ctx, "", fpmCmd(ver), "-t"); e != nil {
 				_ = l.H.WriteFile(path, []byte(conf), 0o644)
 				return res, fmt.Errorf("PHP yapılandırması geçersiz: %s", shortErr(e))
 			}

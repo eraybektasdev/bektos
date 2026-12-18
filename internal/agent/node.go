@@ -242,6 +242,7 @@ func (l *Linux) release(ctx context.Context, res *sites.Result, req sites.Reques
 	if _, e := userRun("ln", "-sfn", dir, cur); e != nil {
 		return fail("sürüm değiştirilemedi", e)
 	}
+	relabelPath(cur) // SELinux: systemd'nin WorkingDirectory için izleyebilmesi (bkz. selinux.go)
 	if first {
 		if _, e := l.H.Run(ctx, "", "systemctl", "enable", "--now", unit); e != nil {
 			return fail("servis başlatılamadı", e)
@@ -281,6 +282,7 @@ func (l *Linux) rollback(ctx context.Context, id, previous, cur, unit string) {
 		return
 	}
 	_, _ = l.H.Run(ctx, "", "runuser", "-u", id, "--", "ln", "-sfn", previous, cur)
+	relabelPath(cur)
 	_, _ = l.H.Run(ctx, "", "systemctl", "restart", unit)
 }
 

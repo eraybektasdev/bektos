@@ -169,7 +169,7 @@ func (l *Linux) cloneCore(src, dst, backup string, staging, external bool) (res 
 		return
 	}
 	sock := "/run/php/" + did + ".sock"
-	poolPath := "/etc/php/" + phpVer + "/fpm/pool.d/" + did + ".conf"
+	poolPath := poolFile(phpVer, did)
 	if err = step("PHP-FPM havuzu oluşturuldu", func() error {
 		if e := l.H.WriteFile(poolPath, []byte(poolConf(did, dhome, sock)), 0o644); e != nil {
 			return e
@@ -204,6 +204,7 @@ func (l *Linux) cloneCore(src, dst, backup string, staging, external bool) (res 
 		} else if e := run("", "cp", "-a", srcPublic+"/.", dpublic+"/"); e != nil {
 			return e
 		}
+		relabelTree(dpublic) // SELinux: yedekten kopyalanan dosyalar sahne klasörünün etiketini taşır
 		if e := run("", "chown", "-R", "-h", did+":"+did, dpublic); e != nil {
 			return e
 		}

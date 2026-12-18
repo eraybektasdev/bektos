@@ -155,7 +155,7 @@ func (l *Linux) provisionWP(req sites.Request) (res sites.Result, err error) {
 		}
 		phpVer = req.PHPVersion
 	}
-	poolPath := "/etc/php/" + phpVer + "/fpm/pool.d/" + id + ".conf"
+	poolPath := poolFile(phpVer, id)
 	caddyPath := caddyDir + "/" + domain + ".caddy"
 
 	if err = step("sistem kullanıcısı ve dizin oluşturuldu", func() error {
@@ -297,7 +297,7 @@ func (l *Linux) deprovisionLocked(ctx context.Context, domain string) error {
 	l.cleanupSuspended(domain)
 	_, _ = l.H.Run(ctx, "", "systemctl", "reload", "caddy")
 	if ver := l.poolVersion(ctx, id); ver != "" { // the pool may have moved to another PHP version
-		keep(l.H.Remove("/etc/php/" + ver + "/fpm/pool.d/" + id + ".conf"))
+		keep(l.H.Remove(poolFile(ver, id)))
 		_ = l.reloadPHP(ctx, ver)
 	}
 	keep(l.dropExtraDBs(ctx, id))
@@ -336,7 +336,7 @@ func (l *Linux) dropDB(ctx context.Context, id string) error {
 }
 
 func (l *Linux) reloadPHP(ctx context.Context, ver string) error {
-	_, err := l.H.Run(ctx, "", "systemctl", "reload", "php"+ver+"-fpm")
+	_, err := l.H.Run(ctx, "", "systemctl", "reload", fpmService(ver))
 	return err
 }
 

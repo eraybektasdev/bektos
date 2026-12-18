@@ -82,7 +82,7 @@ func (l *Linux) catalogEnv(ctx context.Context) sites.CatalogEnv {
 		env.PHPDefault = strings.TrimSpace(out)
 	}
 	for _, v := range l.phpVersions(ctx) {
-		if out, e := l.H.Run(ctx, "", "php"+v, "-m"); e == nil {
+		if out, e := l.H.Run(ctx, "", phpCLI(v), "-m"); e == nil {
 			env.Modules[v] = parsePHPModules(out)
 		}
 	}
@@ -441,7 +441,7 @@ func (l *Linux) catalogPHP(ctx context.Context, e sites.CatalogEntry, in sites.C
 		if err = step(e.Source.Package+" "+e.Source.Version+" composer ile kuruldu", func() error {
 			ch := home + "/.composer"
 			e2 := runLong("", "runuser", "-u", id, "--", "env", "HOME="+home, "COMPOSER_HOME="+ch, "COMPOSER_NO_INTERACTION=1",
-				"php"+phpVer, composer, "create-project", "--no-interaction", "--no-scripts", "--no-dev", "--prefer-dist",
+				phpCLI(phpVer), composer, "create-project", "--no-interaction", "--no-scripts", "--no-dev", "--prefer-dist",
 				e.Source.Package, public, e.Source.Version)
 			_ = run("", "rm", "-rf", "--", ch)
 			return e2
@@ -480,7 +480,7 @@ func (l *Linux) catalogPHP(ctx context.Context, e sites.CatalogEntry, in sites.C
 				return e2
 			}
 			art := func(args ...string) error {
-				return run("", "runuser", append([]string{"-u", id, "--", "php" + phpVer, public + "/artisan"}, args...)...)
+				return run("", "runuser", append([]string{"-u", id, "--", phpCLI(phpVer), public + "/artisan"}, args...)...)
 			}
 			if e2 := art("key:generate", "--force"); e2 != nil {
 				return e2
@@ -537,7 +537,7 @@ func (l *Linux) catalogPHP(ctx context.Context, e sites.CatalogEntry, in sites.C
 
 	if e.ID == "nextcloud" {
 		if err = step("arka plan işleri için cron kaydı eklendi (5 dakikada bir)", func() error {
-			job := sites.CronJob{ID: "app", Schedule: "*/5 * * * *", Command: "php" + phpVer + " -f cron.php"}
+			job := sites.CronJob{ID: "app", Schedule: "*/5 * * * *", Command: phpCLI(phpVer) + " -f cron.php"}
 			if e2 := l.cronInstall(ctx, id, home, public, []sites.CronJob{job}); e2 != nil {
 				return e2
 			}

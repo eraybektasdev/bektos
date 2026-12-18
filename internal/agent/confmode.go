@@ -21,10 +21,7 @@ func isCaddyConf(path string) bool {
 }
 
 func isFPMPool(path string) bool {
-	if !strings.HasPrefix(path, "/etc/php/") || !strings.HasSuffix(path, ".conf") {
-		return false
-	}
-	return strings.Contains(path, "/fpm/pool.d/")
+	return isFPMPoolPath(path)
 }
 
 func caddyGID() int {
@@ -66,7 +63,7 @@ func TightenConfigModes() int {
 		}
 	}
 	var files []string
-	for _, pat := range []string{caddySitesDir + "*.caddy", "/etc/php/*/fpm/pool.d/*.conf"} {
+	for _, pat := range []string{caddySitesDir + "*.caddy", "/etc/php/*/fpm/pool.d/*.conf", "/etc/php-fpm.d/*.conf"} {
 		m, _ := filepath.Glob(pat)
 		files = append(files, m...)
 	}

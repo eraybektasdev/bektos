@@ -52,7 +52,7 @@ func (l *Linux) extAdminer(op sites.ExtOp) (sites.ExtResult, error) {
 	if !validPHPVer(ver) {
 		return sites.ExtResult{}, fmt.Errorf("PHP bulunamadı; Adminer için PHP-FPM gerekli")
 	}
-	poolPath := "/etc/php/" + ver + "/fpm/pool.d/" + adPool + ".conf"
+	poolPath := poolFile(ver, adPool)
 	var steps []string
 	reload := func(restore string) error {
 		if e := run("", "caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"); e != nil {

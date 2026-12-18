@@ -138,7 +138,7 @@ func (l *Linux) webmail(ctx context.Context, st mState, on bool, add func(string
 	if !validPHPVer(ver) {
 		return fmt.Errorf("PHP bulunamadı; webmail için PHP-FPM gerekli")
 	}
-	poolPath := "/etc/php/" + ver + "/fpm/pool.d/" + wmPool + ".conf"
+	poolPath := poolFile(ver, wmPool)
 
 	if !on {
 		if !l.webmailOn(ctx, host) {

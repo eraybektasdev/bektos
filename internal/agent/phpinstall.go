@@ -270,7 +270,7 @@ func (l *Linux) freeMB(ctx context.Context) int64 {
 
 // phpPools counts the pool files of a version except the distribution's default www.conf.
 func (l *Linux) phpPools(ctx context.Context, ver string) (int, error) {
-	out, err := l.H.Run(ctx, "", "ls", "-1", "/etc/php/"+ver+"/fpm/pool.d")
+	out, err := l.H.Run(ctx, "", "ls", "-1", fpmPoolDir(ver))
 	if err != nil {
 		return 0, err
 	}
@@ -285,14 +285,18 @@ func (l *Linux) phpPools(ctx context.Context, ver string) (int, error) {
 
 // phpMissingPkgs: WordPress extensions the installed version lacks, as package names.
 func (l *Linux) phpMissingPkgs(ctx context.Context, ver string) []string {
-	mods, e := l.H.Run(ctx, "", "php"+ver, "-m")
+	mods, e := l.H.Run(ctx, "", phpCLI(ver), "-m")
 	if e != nil {
 		return nil
 	}
 	var missing []string
 	for _, m := range phpNeeded {
 		if !strings.Contains("\n"+strings.ToLower(mods)+"\n", "\n"+m+"\n") {
-			missing = append(missing, "php"+ver+"-"+strings.ReplaceAll(m, "mysqli", "mysql"))
+			if rhelFamily {
+				missing = append(missing, "php-"+strings.ReplaceAll(m, "mysqli", "mysqlnd"))
+			} else {
+				missing = append(missing, "php"+ver+"-"+strings.ReplaceAll(m, "mysqli", "mysql"))
+			}
 		}
 	}
 	return missing
@@ -433,6 +437,9 @@ func (l *Linux) phpInstList(ctx context.Context) sites.PHPInstallResult {
 // has started; poll with op "status" (or "list", which includes the job).
 func (l *Linux) PHPInstall(op sites.PHPInstallOp) (res sites.PHPInstallResult, err error) {
 	ctx := context.Background()
+	if rhelFamily {
+		return l.rhelPHPInstall(ctx, op)
+	}
 	switch op.Op {
 	case "list":
 		return l.phpInstList(ctx), nil
@@ -643,4 +650,30 @@ func (l *Linux) phpRepoStart(ctx context.Context) error {
 		c.did("Ondřej Surý PHP deposu etkin")
 		return nil
 	})
+}
+
+// rhelPHPInstall: RHEL ailesinde (AlmaLinux/Rocky) dağıtım tek bir PHP sürümü sunar; panel sürüm kurup kaldırmaz ve
+// üçüncü taraf (Remi) depo eklemez. Liste yalnız kurulu sürümü gösterir; install/remove/repo_add açık bir hata verir.
+func (l *Linux) rhelPHPInstall(ctx context.Context, op sites.PHPInstallOp) (res sites.PHPInstallResult, err error) {
+	switch op.Op {
+	case "list", "status":
+		res = sites.PHPInstallResult{Versions: []sites.PHPVersionInfo{}, Job: l.phpj.snapshot()}
+		if op.Op == "status" {
+			return res, nil
+		}
+		res.DiskFreeMB, res.DiskNeededMB = l.freeMB(ctx), sites.PHPInstallMinFreeMB
+		if v := l.rhelPHPVersion(ctx); v != "" {
+			vi := sites.PHPVersionInfo{Version: v, Installed: true, Default: true}
+			if n, e := l.phpPools(ctx, v); e == nil {
+				vi.Pools = n
+			}
+			vi.Missing = l.phpMissingPkgs(ctx, v)
+			vi.RemoveBlock = "AlmaLinux/Rocky'de PHP sürümü dağıtımın tek sürümüdür; panel kaldırmaz"
+			res.Versions = append(res.Versions, vi)
+		}
+		return res, nil
+	case "install", "remove", "repo_add":
+		return res, fmt.Errorf("AlmaLinux/Rocky'de dağıtım tek bir PHP sürümü sunar; panel PHP sürümü kurmaz/kaldırmaz ve üçüncü taraf PHP deposu eklemez. Başka bir sürüm için dağıtımın kendi PHP modüllerini kullanın")
+	}
+	return res, fmt.Errorf("bilinmeyen işlem")
 }
