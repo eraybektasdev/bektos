@@ -4,6 +4,8 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-18
+
 ### Düzeltildi
 
 - `install.sh` mevcut kurulumun üstünde yeniden çalışınca, yönetici zaten varken de "İlk açılışta yönetici hesabını oluşturun" yazıyordu; bu satırlar artık yalnızca kurulum belirteci varsa (yani henüz yönetici yoksa) gösterilir.
@@ -67,7 +69,8 @@ bektOS’un ilk herkese açık sürümüdür. Proje alfa aşamasındadır.
 
 `install.sh` ile temiz kurulum Ubuntu 22.04, Ubuntu 24.04 ve Debian 12 üzerinde denendi. `get.sh` Ubuntu 24.04’te hem mevcut kurulum üzerinde hem temiz sunucuda ilk kurulum olarak doğrulandı. arm64, giden e-posta teslimi, gerçek Cloudflare hesabı, Docker uygulamaları ve ek PHP sürümü kurulumu henüz doğrulanmadı.
 
-[Unreleased]: https://github.com/eraybektasdev/bektos/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/eraybektasdev/bektos/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/eraybektasdev/bektos/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/eraybektasdev/bektos/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/eraybektasdev/bektos/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/eraybektasdev/bektos/releases/tag/v0.1.0
