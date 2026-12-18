@@ -1,6 +1,6 @@
-# bektOS v0.1.2 doğrulama durumu
+# bektOS v0.1.3 doğrulama durumu
 
-[İlk sürüm](https://github.com/eraybektasdev/bektos/releases/tag/v0.1.0) 13 Aralık 2026’da, [v0.1.1](https://github.com/eraybektasdev/bektos/releases/tag/v0.1.1) ve [v0.1.2](https://github.com/eraybektasdev/bektos/releases/tag/v0.1.2) 16 Aralık 2026’da yayımlandı. Proje alfa aşamasında. Geliştirme `main` dalında sürüyor. [Yol haritası](../ROADMAP.md) planlanan çalışmaları, [değişiklik geçmişi](../CHANGELOG.md) yayımlanan özellikleri listeler.
+[İlk sürüm](https://github.com/eraybektasdev/bektos/releases/tag/v0.1.0) 13 Aralık 2026’da, [v0.1.1](https://github.com/eraybektasdev/bektos/releases/tag/v0.1.1) ve [v0.1.2](https://github.com/eraybektasdev/bektos/releases/tag/v0.1.2) 16 Aralık, [v0.1.3](https://github.com/eraybektasdev/bektos/releases/tag/v0.1.3) 18 Aralık 2026’da yayımlandı. Proje alfa aşamasında. Geliştirme `main` dalında sürüyor. [Yol haritası](../ROADMAP.md) planlanan çalışmaları, [değişiklik geçmişi](../CHANGELOG.md) yayımlanan özellikleri listeler.
 
 ## Kurulum
 
