@@ -347,7 +347,14 @@ func (l *Linux) sieveEnsure(ctx context.Context, st *mState, add func(string)) e
 		return nil
 	}
 	if rhelFamily {
-		return rhelUnsupported("E-posta süzgeçleri (sieve)")
+		if _, e := l.H.Run(ctx, "", "rpm", "-q", "dovecot-pigeonhole"); e != nil {
+			if e := l.pkgInstall(ctx, "dovecot-pigeonhole"); e != nil {
+				return fmt.Errorf("dovecot-pigeonhole kurulamadı: %s", shortErr(e))
+			}
+			add("dovecot-pigeonhole (sieve) kuruldu")
+		}
+		st.Sieve = true
+		return nil
 	}
 	if _, e := l.H.Run(ctx, "", "dpkg", "-s", "dovecot-sieve"); e != nil {
 		if _, e := l.H.Run(ctx, "", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "dovecot-sieve"); e != nil {

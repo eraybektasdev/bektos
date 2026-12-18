@@ -6,7 +6,8 @@ Her sürümün kapsamı ve doğrulama sınırları [durum belgesinde](docs/STATU
 
 ### Eklendi
 
-- **AlmaLinux / Rocky Linux 9+ için deneysel destek** (`install.sh` dnf kolu, `docs/almalinux.md`): EPEL'den Caddy ve fail2ban, dağıtımın PHP/MariaDB/Node paketleri, SELinux **enforcing** kalacak şekilde `semanage fcontext` etiketleri, dnf ile sistem güncellemeleri listesi, `sshd` birim adı. Yalnızca AlmaLinux 10.2'de denendi ([durum belgesi](docs/STATUS.md)); Docker uygulamaları, e-posta, Webmail, Adminer ve Redis önbelleği bu kolda yoktur ve açık bir hata döner.
+- **AlmaLinux / Rocky Linux 9+ için deneysel destek** (`install.sh` dnf kolu, `docs/almalinux.md`): EPEL'den Caddy ve fail2ban, dağıtımın PHP/MariaDB/Node paketleri, SELinux **enforcing** kalacak şekilde `semanage fcontext` etiketleri, dnf ile sistem güncellemeleri listesi, `sshd` birim adı. Yalnızca AlmaLinux 10.2'de denendi ([durum belgesi](docs/STATUS.md)); Docker uygulamaları, Adminer ve Redis önbelleği bu kolda yoktur ve açık bir hata döner.
+- **AlmaLinux 10'da e-posta ve Webmail** (deneysel): Postfix (`lmdb:` haritalar), Dovecot 2.3, OpenDKIM, Sieve (`dovecot-pigeonhole`) ve EPEL Roundcube; SELinux enforcing kalır, PHP `mail()` için `httpd_can_sendmail` açılır, fail2ban `/var/log/maillog` okur. AlmaLinux 10.2'de `e2e-mail`, `e2e-mail2` (80/80) ve `e2e-webmail` ile denendi; dışarıya teslim denenmedi. Debian/Ubuntu davranışı değişmedi.
 - `get.sh` RHEL ailesini (9 ve 10) deneysel uyarısıyla kabul eder.
 
 ### Düzeltildi

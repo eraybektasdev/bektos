@@ -9,8 +9,6 @@ import (
 const (
 	wmPool   = "bektos-webmail"
 	wmSock   = "/run/php/bektos-webmail.sock"
-	wmConf   = "/etc/roundcube/bektos.inc.php"
-	wmMain   = "/etc/roundcube/config.inc.php"
 	wmMarker = "# bektOS webmail"
 )
 
@@ -24,7 +22,7 @@ func (l *Linux) webmailOn(ctx context.Context, host string) bool {
 
 func wmVhost(host string) string {
 	return host + " {\n\t" + wmMarker + "\n" +
-		"\troot * /usr/share/roundcube\n" +
+		"\troot * " + rcShare() + "\n" +
 		"\t@blocked path /config/* /temp/* /logs/* /SQL/* /bin/* /vendor/* /README* /INSTALL* /LICENSE* /CHANGELOG* /UPGRADING* /composer.*\n" +
 		"\trespond @blocked 404\n" +
 		"\theader {\n\t\tX-Frame-Options SAMEORIGIN\n\t\tX-Content-Type-Options nosniff\n\t\tReferrer-Policy same-origin\n\t}\n" +
@@ -101,7 +99,7 @@ func (l *Linux) webmailBruteforce(ctx context.Context, on bool, add func(string)
 		add("UYARI: fail2ban kurulu değil; webmail parola denemelerine karşı koruma açılamadı (apt install fail2ban)")
 		return
 	}
-	_, logErr := l.H.Run(ctx, "", "test", "-f", mailLogFile)
+	_, logErr := l.H.Run(ctx, "", "test", "-f", mailLogFile())
 	if l.H.WriteFile(f2bWmFilter, []byte(wmFilter), 0o644) != nil || l.H.WriteFile(f2bWmJail, []byte(wmJail(logErr == nil)), 0o644) != nil {
 		add("UYARI: webmail için fail2ban koruması yazılamadı")
 		return
@@ -157,32 +155,40 @@ func (l *Linux) webmail(ctx context.Context, st mState, on bool, add func(string
 		return nil
 	}
 
-	if e := run("", "test", "-d", "/usr/share/roundcube"); e != nil {
+	if e := run("", "test", "-d", rcShare()); e != nil {
 		if rhelFamily {
-			return rhelUnsupported("Webmail (Roundcube)")
+			if e := l.rcInstallRHEL(ctx, add); e != nil {
+				return e
+			}
+		} else {
+			pre := "roundcube-core roundcube/dbconfig-install boolean true\nroundcube-core roundcube/database-type select sqlite3\nroundcube-core roundcube/reconfigure-webserver multiselect \n"
+			if e := run(pre, "debconf-set-selections"); e != nil {
+				return fmt.Errorf("debconf ayarlanamadı: %s", shortErr(e))
+			}
+			if e := run("", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--no-install-recommends", "roundcube-core", "roundcube-sqlite3"); e != nil {
+				return fmt.Errorf("Roundcube kurulamadı: %s", shortErr(e))
+			}
+			add("Roundcube kuruldu")
 		}
-		pre := "roundcube-core roundcube/dbconfig-install boolean true\nroundcube-core roundcube/database-type select sqlite3\nroundcube-core roundcube/reconfigure-webserver multiselect \n"
-		if e := run(pre, "debconf-set-selections"); e != nil {
-			return fmt.Errorf("debconf ayarlanamadı: %s", shortErr(e))
-		}
-		if e := run("", "env", "DEBIAN_FRONTEND=noninteractive", "NEEDRESTART_SUSPEND=1", "apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "--no-install-recommends", "roundcube-core", "roundcube-sqlite3"); e != nil {
-			return fmt.Errorf("Roundcube kurulamadı: %s", shortErr(e))
-		}
-		add("Roundcube kuruldu")
 	}
-	if e := l.H.WriteFile(wmConf, []byte(wmRoundcubeConf()), 0o640); e != nil {
-		return e
-	}
-	_ = run("", "chown", "root:www-data", wmConf)
-	_ = run("", "chmod", "0640", wmConf)
-	if main, e := l.H.Run(ctx, "", "cat", "--", wmMain); e == nil && !strings.Contains(main, wmConf) {
-		if e := l.H.WriteFile(wmMain, []byte(strings.TrimRight(main, "\n")+"\ninclude_once('"+wmConf+"');\n"), 0o640); e != nil {
+	if rhelFamily {
+		if e := l.rcInitRHEL(ctx); e != nil {
 			return e
 		}
-		_ = run("", "chown", "root:www-data", wmMain)
-		_ = run("", "chmod", "0640", wmMain)
 	}
-	pool := "[" + wmPool + "]\nuser = www-data\ngroup = www-data\nlisten = " + wmSock + "\nlisten.owner = " + webUser + "\nlisten.group = " + webUser + "\nlisten.mode = 0660\n" +
+	if e := l.H.WriteFile(wmConf(), []byte(wmRoundcubeConf()), 0o640); e != nil {
+		return e
+	}
+	_ = run("", "chown", "root:"+wmUser(), wmConf())
+	_ = run("", "chmod", "0640", wmConf())
+	if main, e := l.H.Run(ctx, "", "cat", "--", wmMain()); e == nil && !strings.Contains(main, wmConf()) {
+		if e := l.H.WriteFile(wmMain(), []byte(strings.TrimRight(main, "\n")+"\ninclude_once('"+wmConf()+"');\n"), 0o640); e != nil {
+			return e
+		}
+		_ = run("", "chown", "root:"+wmUser(), wmMain())
+		_ = run("", "chmod", "0640", wmMain())
+	}
+	pool := "[" + wmPool + "]\nuser = " + wmUser() + "\ngroup = " + wmUser() + "\nlisten = " + wmSock + "\nlisten.owner = " + webUser + "\nlisten.group = " + webUser + "\nlisten.mode = 0660\n" +
 		"pm = ondemand\npm.max_children = 8\npm.process_idle_timeout = 30s\n" +
 		"php_admin_value[expose_php] = off\nphp_admin_value[session.cookie_httponly] = 1\n"
 	if e := l.H.WriteFile(poolPath, []byte(pool), 0o644); e != nil {

@@ -29,8 +29,9 @@ s.sendmail("ali@ornek.test", ["info@ornek.test"], "From: ali@ornek.test\r\nTo: i
 print("gonderildi")
 # kimlik dogrulamasiz relay reddedilmeli (25)
 import socket
-ip = socket.gethostbyname(socket.gethostname())
-if ip.startswith("127."): ip = [l.split()[1].split("/")[0] for l in __import__("subprocess").check_output(["ip","-4","-o","addr","show","scope","global"]).decode().splitlines()][0]
+try: ip = socket.gethostbyname(socket.gethostname())
+except OSError: ip = "127.0.0.1"  # RHEL: makine adı /etc/hosts içinde olmayabilir
+if ip.startswith("127."): ip = [l.split()[3].split("/")[0] for l in __import__("subprocess").check_output(["ip","-4","-o","addr","show","scope","global"]).decode().splitlines()][0]
 print("dis arayuz:", ip)
 s = smtplib.SMTP(ip, 25, timeout=30)
 try:

@@ -4,7 +4,7 @@
 
 ## Kurulum
 1. Posta sunucusunun adını seçin (örn. `mail.alan.com`) ve DNS'te bu sunucunun IP adresine yönlendirin (Alan adı / DNS sayfası).
-2. **E-postayı kur**: paketler kurulur (yalnızca **Dovecot 2.3** desteklenir: Ubuntu 24.04, Debian 12), Caddy bu ad için sertifika alır, servisler ayarlanır. Sertifika alınamazsa geçici kendinden imzalı sertifika kullanılır ve sayfa uyarır.
+2. **E-postayı kur**: paketler kurulur (yalnızca **Dovecot 2.3** desteklenir: Ubuntu 24.04, Debian 12, AlmaLinux/Rocky 10 — deneysel, bkz. [almalinux.md](almalinux.md)), Caddy bu ad için sertifika alır, servisler ayarlanır. Sertifika alınamazsa geçici kendinden imzalı sertifika kullanılır ve sayfa uyarır.
 3. **Alan adı ekle**: alan adı için DKIM anahtarı üretilir; sayfa gerekli DNS kayıtlarını (MX, SPF, DKIM, DMARC, posta sunucusu A kaydı) gösterir. Cloudflare bağlıysa **tek tıkla yazılır**.
 4. Posta kutuları ve takma adlar ekleyin.
 

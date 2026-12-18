@@ -238,11 +238,11 @@ func TestMailSubmissionRestrictsSenderAndRateLimits(t *testing.T) {
 	if _, err := l.Mail(sites.MailOp{Op: "box_add", Domain: "ornek.com", Local: "ali", Password: "uzun-bir-parola-123"}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(h.files[pfSenderMap], "ali@ornek.com ali@ornek.com\n") || !h.has("postmap "+pfSenderMap) {
+	if !strings.Contains(h.files[pfSenderMap], "ali@ornek.com ali@ornek.com\n") || !h.has("postmap "+pfMapType()+":"+pfSenderMap) {
 		t.Fatalf("gönderici haritası yazılıp derlenmeli: %q", h.files[pfSenderMap])
 	}
 	for _, w := range []string{
-		"submission/inet/smtpd_sender_login_maps=hash:" + pfSenderMap,
+		"submission/inet/smtpd_sender_login_maps=" + pfMapType() + ":" + pfSenderMap,
 		"submission/inet/smtpd_sender_restrictions=reject_sender_login_mismatch,permit_sasl_authenticated",
 		"smtpd_client_message_rate_limit=100", "smtpd_client_recipient_rate_limit=300",
 		"smtpd_client_event_limit_exceptions=", // mynetworks (local PHP) must not be exempt
@@ -254,7 +254,7 @@ func TestMailSubmissionRestrictsSenderAndRateLimits(t *testing.T) {
 	// the map must exist before postfix is told to use it
 	mapAt, useAt := -1, -1
 	for i, c := range h.cmds {
-		if strings.HasPrefix(c, "postmap "+pfSenderMap) && mapAt < 0 {
+		if strings.HasPrefix(c, "postmap "+pfMapType()+":"+pfSenderMap) && mapAt < 0 {
 			mapAt = i
 		}
 		if strings.Contains(c, "smtpd_sender_login_maps") && useAt < 0 {
@@ -282,8 +282,8 @@ func TestMailBruteforceJail(t *testing.T) {
 		t.Fatalf("jail: %q %v", jail, res.Steps)
 	}
 	// with rsyslog's mail.log present the jail reads the file instead of the journal
-	h.files[mailLogFile] = "x"
-	if j := mailJail(true); !strings.Contains(j, "logpath = "+mailLogFile) || strings.Contains(j, "journalmatch") {
+	h.files[mailLogFile()] = "x"
+	if j := mailJail(true); !strings.Contains(j, "logpath = "+mailLogFile()) || strings.Contains(j, "journalmatch") {
 		t.Fatalf("dosya jail'i: %q", j)
 	}
 	// the filter regexes must catch real Dovecot / Postfix failure lines (fail2ban's <HOST> as an IP group)
