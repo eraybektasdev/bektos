@@ -1,140 +1,249 @@
 "use client";
-import { useState } from "react";
-import { Pill, Icons as I } from "../components/ingot/shell/kit";
+import { useEffect, useId, useRef, useState } from "react";
+import { Drawer, IconBadge, Pill, Icons as I } from "../components/ingot/shell/kit";
+import { PAGE_VISUALS } from "../components/ingot/shell/visuals";
+import { api } from "./apiclient";
 import Checklist from "./checklist";
-import { resourceUsage, summarize } from "./overview-data.mjs";
+import { attention, attentionSummary, comparableVersion, otherLogin, resourceUsage, sparkSegments, toolGroups } from "./overview-data.mjs";
 import "./overview.css";
 
-const kinds = {
-  wordpress: ["WordPress", I.Layers], nextjs: ["Next.js", I.Package],
-  node: ["Node.js", I.Server], static: ["Statik site", I.Globe], php: ["PHP uygulaması", I.Database],
-};
-const pageSize = 5;
+const SHOWN = 4;
+const gb = (n) => (n / 1073741824).toFixed(1) + " GB";
+const when = (v) => new Date(v).toLocaleString("tr-TR", { dateStyle: "short", timeStyle: "short" });
+const uptimeText = (s) => s >= 86400 ? Math.floor(s / 86400) + " gün" : s >= 3600 ? Math.floor(s / 3600) + " saat" : Math.max(1, Math.floor(s / 60)) + " dk";
+const rangeText = { 1: "son 1 saat", 24: "son 24 saat", 168: "son 7 gün" };
+const card = (name) => "ig-card " + name;
+const raw = (value) => <span data-no-i18n>{value}</span>; // sunucudan gelen veri çevrilmez
 
-function Notices({ tasks, onNavigate, onSSL }) {
-  const [expanded, setExpanded] = useState(false);
-  if (!tasks.length) return null;
-  return <section className="bk-notices" aria-label="Uyarılar">
-    {(expanded ? tasks : tasks.slice(0, 1)).map(task => {
-      const Icon = task.domain ? I.Certificate : I.Shield;
-      return <button key={task.domain || task.message} data-tone={task.tone}
-        onClick={() => task.domain ? onSSL(task.domain) : onNavigate(task.page)}>
-        <Icon size={20} />
-        <span>{task.domain && <strong data-no-i18n>{task.domain}</strong>} <span>{task.message}</span>
-          {task.detail != null && <strong data-no-i18n> · {task.detail}</strong>}</span>
-        <b>İncele <I.ChevronRight size={15} /></b>
-      </button>;
-    })}
-    {tasks.length > 1 && <button className="ig-ghost" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {expanded ? "Daha az göster" : "Tüm uyarılar"} ({tasks.length}) <I.ChevronDown size={14} />
-    </button>}
+// Yalnız bu ekranın kullandığı okumalar. undefined = okunuyor, null = okunamadı.
+function useOverviewReads(rev) {
+  const [reads, setReads] = useState({});
+  useEffect(() => {
+    let alive = true;
+    const read = (key, path) => api(path).catch(() => null).then((v) => { if (alive) setReads((old) => ({ ...old, [key]: v })); });
+    read("uptime", "/uptime");
+    read("system", "/system");
+    read("dns", "/dns");
+    read("mail", "/mail");
+    read("logins", "/me/logins?status=ok&per_page=10");
+    read("sessions", "/me/sessions");
+    return () => { alive = false; };
+  }, [rev]);
+  return reads;
+}
+
+function Head({ icon, tone, title, children }) {
+  return <div className="bk-card-head"><IconBadge icon={icon} tone={tone} size="sm" /><h2>{title}</h2>{children}</div>;
+}
+
+// Dikey ölçek her zaman 0..100: küçük değişimler abartılmaz.
+function sparkPoint([x, v]) {
+  return [(x * 100).toFixed(2), (38 - v * 0.36).toFixed(2)];
+}
+
+function SparkPart({ part }) {
+  // tek ölçümlük parça da görünsün diye kısa bir çizgiye uzatılır
+  const points = (part.length > 1 ? part : [part[0], [part[0][0] + 0.006, part[0][1]]]).map(sparkPoint);
+  const line = points.join(" ");
+  return <g>
+    <polygon points={points[0][0] + ",40 " + line + " " + points.at(-1)[0] + ",40"} />
+    <polyline points={line} vectorEffect="non-scaling-stroke" />
+  </g>;
+}
+
+function Spark({ segments }) {
+  if (!segments.length) return null;
+  return <svg className="bk-spark" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
+    {segments.map((part, i) => <SparkPart key={i} part={part} />)}
+  </svg>;
+}
+
+function UsageCard({ label, icon, tone, value, level, caption, range, segments, onOpen }) {
+  return <button type="button" className={card("bk-use")} data-accent={tone} onClick={onOpen}>
+    <span className="bk-use-head"><IconBadge icon={icon} tone={tone} size="sm" /><span>{label}</span><small>{range}</small></span>
+    <strong data-tone={level} data-empty={value == null || undefined}>{value == null ? "Ölçüm yok" : "%" + Math.round(value)}</strong>
+    <span className="bk-use-note">{caption}</span>
+    <Spark segments={segments} />
+  </button>;
+}
+
+function Usage({ mon, system, onOpen }) {
+  const now = Date.now() / 1000;
+  const sample = mon?.latest;
+  const usage = resourceUsage(sample, now);
+  const hours = mon?.hours || 24;
+  const card = (key) => ({ range: rangeText[hours], segments: sparkSegments(mon?.samples, key, hours, now), value: usage?.[key], onOpen });
+  return <div className="bk-kpis">
+    <UsageCard label="İşlemci" icon={I.Gauge} tone="violet" {...card("cpu")}
+      caption={usage && <>{system?.cpus ? <>{system.cpus} vCPU · </> : null}<span>1 dk. yük</span> {sample.load1?.toFixed(2)}</>} />
+    <UsageCard label="Bellek" icon={I.Layers} tone="blue" {...card("memory")} level={usage?.memory >= 92 ? "warn" : undefined}
+      caption={usage && gb(sample.mem_used) + " / " + gb(sample.mem_total)} />
+    <UsageCard label="Disk" icon={I.Folder} tone="green" {...card("disk")} level={usage?.disk >= 95 ? "neg" : usage?.disk >= 85 ? "warn" : undefined}
+      caption={usage && gb(sample.disk_used) + " / " + gb(sample.disk_total)} />
+  </div>;
+}
+
+function stoppedFirst(a, b) {
+  return Number(a.active) - Number(b.active);
+}
+
+function Services({ services, onOpen }) {
+  const down = services?.filter((s) => s.active === false).length;
+  const sorted = [...(services || [])].sort(stoppedFirst);
+  return <section className={card("bk-svc")} aria-label="Servisler">
+    <Head icon={I.ActivityI} tone="violet" title="Servisler">
+      {services?.length > 0 && <Pill tone={down ? "neg" : "pos"}>{services.length - down} / {services.length} <span>çalışıyor</span></Pill>}
+      <button type="button" className="ig-ghost" onClick={onOpen}>Yönet<I.ChevronRight size={14} /></button>
+    </Head>
+    {!services?.length ? <p className="bk-card-empty">{services === undefined ? "Okunuyor…" : services === null ? "Servis durumu okunamadı." : "Bilgi yok"}</p>
+      : <ul>{sorted.map((s) => <li key={s.name} data-down={s.active === false || undefined}>
+        <i aria-hidden="true" /><b data-no-i18n>{s.name}</b>{s.active === false ? <span>Durdu</span> : <span className="bk-sr">çalışıyor</span>}
+      </li>)}</ul>}
   </section>;
 }
 
-function SiteRow({ row: { site, status, ssl }, onSite, onFiles, onSSL, checking }) {
-  const [kind, Icon] = kinds[site.kind] || [site.kind, I.Globe];
-  const CertIcon = ssl.tone === "pos" ? I.Lock : ssl.tone === "warn" ? I.Clock : I.Certificate;
-  const shortcuts = ["wordpress", "static", "nextjs", "node"].includes(site.kind);
-  return <li className="bk-site-row" aria-label={site.domain}>
-    <button className="bk-domain" onClick={() => onSite(site.id)}>
-      <span className="bk-kind" data-kind={site.kind}><Icon size={19} /></span>
-      <span><strong data-no-i18n>{site.domain}</strong><small>{kind}</small></span>
-    </button>
-    <span className="bk-state"><Pill tone={status.tone}>{status.label}</Pill></span>
-    <button className="bk-cert" data-tone={ssl.tone} onClick={() => onSSL(site.domain)}>
-      <CertIcon size={15} /><span className="bk-mobile-ssl">SSL</span>{checking ? "Kontrol ediliyor" : ssl.label}
-    </button>
-    <div className="bk-site-actions" role="group" aria-label={site.domain}>
-      {shortcuts && <>
-        <button className="ig-ghost" onClick={() => onFiles(site)}><I.Folder size={16} />Dosyalar</button>
-        <button className="ig-ghost" onClick={() => onSite(site.id, "backups")}><I.FileShield size={16} />Yedekler</button>
-      </>}
-      <button className="ig-btn" onClick={() => onSite(site.id)}>Yönet <I.ChevronRight size={14} /></button>
-    </div>
+function VersionFact({ version }) {
+  const checked = version.check_enabled && version.latest && comparableVersion(version.version);
+  return <span className="bk-inline">{raw(version.version)}
+    {version.update_available && <Pill tone="warn">Güncelleme var</Pill>}
+    {!version.update_available && checked && <Pill tone="pos">Güncel</Pill>}
+  </span>;
+}
+
+function ServerFacts({ reads, version, sites, sitesLoaded, sitesFailed }) {
+  const { system, dns, mail } = reads;
+  const other = otherLogin(reads.logins, reads.sessions);
+  const reading = system === undefined || !sitesLoaded;
+  const facts = [
+    system?.hostname && ["Sunucu adı", raw(system.hostname)],
+    dns?.server_ip && ["IP adresi", raw(dns.server_ip)],
+    version?.version && ["bektOS", <VersionFact key="v" version={version} />],
+    Number.isFinite(system?.panel_uptime_seconds) && ["Panel çalışma süresi", uptimeText(system.panel_uptime_seconds)],
+    sitesLoaded && !sitesFailed && ["Siteler", sites.length],
+    mail?.installed && ["Posta kutuları", (mail.domains || []).reduce((n, d) => n + (d.boxes?.length || 0), 0)],
+    other && ["Diğer son giriş", raw(when(other.at))],
+    other?.ip && ["Giriş IP'si", raw(other.ip)],
+  ].filter(Boolean);
+  return <section className={card("bk-srv")} aria-label="Sunucu bilgisi">
+    <Head icon={I.Server} tone="violet" title="Sunucu" />
+    {facts.length ? <dl>{facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : <p className="bk-card-empty">{reading ? "Okunuyor…" : "Sunucu bilgisi okunamadı."}</p>}
+  </section>;
+}
+
+function Row({ item, onGo, refreshing }) {
+  const text = useId(); // düğme adı genel ("Siteyi aç"); hangi satır olduğunu açıklaması söyler
+  const Icon = I[item.icon] || I.Shield;
+  const data = item.raw ? { "data-no-i18n": true } : {};
+  return <li data-tone={item.tone}>
+    <span className="bk-pi"><Icon size={16} /></span>
+    <span className="bk-pt">
+      <strong id={text}>{item.subject && <span data-no-i18n>{item.subject} </span>}{item.count != null && <span data-no-i18n>{item.count} </span>}<span>{item.message}</span></strong>
+      {item.detail && <small {...data}>{item.detail}</small>}
+    </span>
+    <button type="button" className="ig-btn" aria-describedby={text} disabled={item.to.retry && refreshing} onClick={() => onGo(item.to)}>{item.action}</button>
   </li>;
 }
 
-function SiteList({ rows, sitesLoaded, sitesFailed, onRefresh, refreshing, admin, ...actions }) {
-  const [query, setQuery] = useState("");
-  const [limit, setLimit] = useState(pageSize);
-  const term = query.trim().toLowerCase();
-  const filtered = term ? rows.filter(({ site }) => site.domain.toLowerCase().includes(term)) : rows;
-  return <section className="ig-card bk-sites">
-    <div className="bk-bar">
-      <h2>Sitelerim {sitesLoaded && !sitesFailed && <span>{rows.length}</span>}</h2>
-      {rows.length > 0 && <label className="bk-search"><I.Search size={16} />
-        <input type="search" aria-label="Site ara" placeholder="Site ara…" value={query}
-          onChange={e => { setQuery(e.target.value); setLimit(pageSize); }} />
-      </label>}
-    </div>
-    {sitesFailed && <div className="bk-empty" role="status">
-      {rows.length ? "Liste güncellenemedi. Önceki veriler gösteriliyor." : "Siteler yüklenemedi."}
-      <button className="ig-btn" disabled={refreshing} onClick={onRefresh}>Tekrar dene</button>
-    </div>}
-    {!sitesLoaded ? <div className="bk-empty">Siteler yükleniyor…</div>
-      : !rows.length ? !sitesFailed && <div className="bk-empty"><I.Globe size={26} />
-        <strong>Henüz site yok</strong>{admin && <span>Yeni bir site oluşturun veya mevcut sitenizi taşıyın.</span>}</div>
-      : !filtered.length ? <div className="bk-empty" role="status">Eşleşen site yok.
-        <button className="ig-btn" onClick={() => setQuery("")}>Aramayı temizle</button></div>
-      : <>
-        <div className="bk-site-row bk-site-head" aria-hidden="true">
-          <span>Alan adı</span><span>Durum</span><span>SSL</span><span>İşlemler</span>
-        </div>
-        <ul>{filtered.slice(0, limit).map(row => <SiteRow key={row.site.id} row={row} {...actions} />)}</ul>
-        {filtered.length > pageSize && <div className="bk-more">
-          <span>{Math.min(limit, filtered.length)} / {filtered.length}</span>
-          <button className="ig-ghost" onClick={() => setLimit(limit < filtered.length ? limit + pageSize : pageSize)}>
-            {limit < filtered.length ? "Daha fazla göster" : "Daha az göster"} <I.ChevronDown size={15} />
-          </button>
-        </div>}
-      </>}
+// Yan paneldeki bölümler; boş olan gösterilmez.
+function grouped(items) {
+  const of = (...tones) => items.filter((i) => tones.includes(i.tone));
+  return [["Sorunlar", of("neg", "warn")], ["Denetlenemeyen", of("off")], ["Bilgi", of("info")]].filter(([, list]) => list.length);
+}
+
+function Attention({ items, summary, onGo, onAll, refreshing, anchor }) {
+  if (!items.length) return null;
+  const more = SHOWN < items.length;
+  return <section className={card("bk-attn")} ref={anchor} tabIndex={-1} aria-label="Dikkat isteyenler">
+    <Head icon={I.Bell} tone="red" title="Dikkat isteyenler">
+      {summary.problems > 0 && <Pill tone="neg">{summary.problems} <span>sorun</span></Pill>}
+      {summary.failed > 0 && <Pill>{summary.failed} <span>denetim yapılamadı</span></Pill>}
+    </Head>
+    <ul>{items.slice(0, SHOWN).map((item) => <Row key={item.key} item={item} onGo={onGo} refreshing={refreshing} />)}</ul>
+    {more && <button type="button" className="bk-all" onClick={onAll}><span>Tümünü gör</span> ({items.length})<I.ChevronRight size={14} /></button>}
   </section>;
 }
 
-function Resources({ sample, services, onNavigate }) {
-  const usage = resourceUsage(sample, Date.now() / 1000);
-  const running = services?.filter(s => s.active === true).length;
-  const meters = [["İşlemci", usage?.cpu], ["Bellek", usage?.memory], ["Disk", usage?.disk]];
-  return <section className="ig-card bk-resources">
-    <div className="bk-bar"><h2>Sunucu durumu</h2>
-      <button className="ig-ghost" onClick={() => onNavigate("monitor")}><I.ActivityI size={16} />İzleme<I.ChevronRight size={14} /></button>
-    </div>
-    <div className="bk-usage">
-      {meters.map(([label, value]) => (
-        <div key={label}><span>{label}</span><strong>{value == null ? "Ölçüm yok" : "%" + Math.round(value)}</strong>
-          <div className="ig-meter"><span style={{ width: Math.min(100, Math.max(0, value || 0)) + "%" }} /></div>
-        </div>
-      ))}
-      <button onClick={() => onNavigate("server")}><I.Server size={20} />
-        <span>Servisler<strong>{services?.length ? <>{running} / {services.length} <span>çalışıyor</span></> : "Bilgi yok"}</strong></span>
-        <I.ChevronRight size={16} />
-      </button>
-    </div>
-  </section>;
+// .bk-overview bir boyut kabıdır; bazı tarayıcılar içindeki sabit konumlu paneli ona göre yerleştirir.
+// Bu yüzden panel onun dışında çizilir.
+function AllAttention({ items, onGo, onClose, refreshing }) {
+  return <Drawer title="Dikkat isteyenler" onClose={onClose}>
+    <div className="bk-attn-all">{grouped(items).map(([label, list]) => <section key={label}>
+      <h3><span>{label}</span> ({list.length})</h3>
+      <ul>{list.map((item) => <Row key={item.key} item={item} onGo={onGo} refreshing={refreshing} />)}</ul>
+    </section>)}</div>
+  </Drawer>;
 }
 
-export default function Overview({ me, sites, sitesLoaded, sitesFailed, mon, certs, updates, services, version,
-  onNavigate, onSite, onFiles, onSSL, onImport, onRefresh, refreshing }) {
+function ToolGrid({ tools, onOpen }) {
+  return <>
+    <h2 className="bk-tools-title">Tüm araçlar</h2>
+    <nav className={card("bk-grid")} aria-label="Tüm araçlar">
+      {toolGroups(tools).map(([group, list]) => <div className="bk-group" key={group}>
+        <h3>{group}</h3>
+        <ul>{list.map((tool) => <li key={tool.id}><button type="button" onClick={() => onOpen(tool.id)}>
+          <IconBadge icon={tool.icon} tone={PAGE_VISUALS[tool.id]?.tone || "orange"} size="sm" /><span>{tool.label}</span>
+        </button></li>)}</ul>
+      </div>)}
+    </nav>
+  </>;
+}
+
+export default function Overview({ me, sites, sitesLoaded, sitesFailed, mon, certs, updates, services, version, tools,
+  onNavigate, onSite, onSSL, onImport, onRefresh, refreshing }) {
   const admin = me.role === "admin";
-  const { tasks, rows } = summarize(sites, certs, services, updates, admin ? version : null);
-  return <div className="bk-overview">
+  const [rev, setRev] = useState(0);
+  const [showAll, setShowAll] = useState(false);
+  const reads = useOverviewReads(rev);
+  const list = useRef(null);
+  const items = attention({ sites, sitesFailed, mon, certs, services, updates, uptime: reads.uptime, version: admin ? version : null });
+  const loading = !sitesLoaded || [mon, certs, services, updates, reads.uptime].includes(undefined);
+  const summary = attentionSummary(items, { loading });
+  const refresh = () => { setRev((n) => n + 1); onRefresh(); };
+  const go = (to) => {
+    if (to.ssl) onSSL(to.ssl);
+    else if (to.site) onSite(to.site);
+    else if (to.retry) refresh();
+    else onNavigate(to.page);
+  };
+  const jump = () => { list.current?.scrollIntoView({ block: "start" }); list.current?.focus({ preventScroll: true }); };
+  const empty = sitesLoaded && !sitesFailed && !sites.length;
+
+  return <><div className="bk-overview">
     <header className="bk-bar">
-      <h1 className="ig-title">Genel bakış</h1>
+      <div className="bk-title">
+        <h1 className="ig-title">Genel bakış</h1>
+        {summary.problems || summary.failed ? <button type="button" className="bk-summary" onClick={jump}>
+          {summary.problems > 0 && <>{summary.problems} <span>sorun var</span></>}
+          {summary.problems > 0 && summary.failed > 0 && " · "}
+          {summary.failed > 0 && <>{summary.failed} <span>denetim yapılamadı</span></>} ↓
+        </button> : <span className="bk-summary">{summary.loading ? "Denetleniyor…" : mon?.alerts?.length ? "" : "Sorun görünmüyor"}</span>}
+      </div>
       <div className="ig-actions">
-        <button className="ig-btn" aria-label="Yenile" title="Yenile" onClick={onRefresh} disabled={refreshing}><I.Refresh size={17} /></button>
-        {admin && <button className="ig-primary" onClick={() => onNavigate("newsite")}><I.Plus size={17} />Yeni site</button>}
+        <button type="button" className="ig-btn" aria-label="Yenile" title="Yenile" onClick={refresh} disabled={refreshing}><I.Refresh size={17} /></button>
+        {admin && <button type="button" className="ig-primary" onClick={() => onNavigate("newsite")}><I.Plus size={17} />Yeni site</button>}
       </div>
     </header>
-    <Notices tasks={tasks} onNavigate={onNavigate} onSSL={onSSL} />
-    {admin && sitesLoaded && !sitesFailed && <Checklist site={sites.find(s => s.status !== "suspended")} certs={certs} onNavigate={onNavigate} onSite={onSite} />}
-    <SiteList rows={rows} sitesLoaded={sitesLoaded} sitesFailed={sitesFailed} admin={admin}
-      checking={certs === undefined} onRefresh={onRefresh} refreshing={refreshing} onFiles={onFiles} onSite={onSite} onSSL={onSSL} />
-    <Resources sample={mon?.latest} services={services} onNavigate={onNavigate} />
-    <nav className="bk-links" aria-label="Hızlı işlemler">
-      {admin && <button className="ig-ghost" onClick={onImport}><I.Download size={16} />Site taşı</button>}
-      <button className="ig-ghost" onClick={() => onNavigate("mail")}><I.Mail size={16} />E-posta</button>
-      <button className="ig-ghost" onClick={() => onNavigate("dns")}><I.Globe size={16} />DNS</button>
-      <button className="ig-ghost" onClick={() => onNavigate("audit")}><I.Clock size={16} />Son işlemler</button>
-    </nav>
-  </div>;
+
+    <Usage mon={mon} system={reads.system} onOpen={() => onNavigate("monitor")} />
+    <div className="bk-state">
+      <Services services={services} onOpen={() => onNavigate("server")} />
+      <ServerFacts reads={reads} version={version} sites={sites} sitesLoaded={sitesLoaded} sitesFailed={sitesFailed} />
+    </div>
+
+    {empty && <section className={card("bk-first")}>
+      <div><strong>Henüz site yok</strong>{admin && <span>Yeni bir site oluşturun veya mevcut sitenizi taşıyın.</span>}</div>
+      {admin && <div className="ig-actions">
+        <button type="button" className="ig-btn" onClick={onImport}><I.Download size={16} />Site taşı</button>
+        <button type="button" className="ig-primary" onClick={() => onNavigate("newsite")}><I.Plus size={16} />Yeni site</button>
+      </div>}
+    </section>}
+
+    <Attention items={items} summary={summary} onGo={go} onAll={() => setShowAll(true)} refreshing={refreshing} anchor={list} />
+    {admin && sitesLoaded && !sitesFailed && <Checklist site={sites.find((s) => s.status !== "suspended")} certs={certs} onNavigate={onNavigate} onSite={onSite} />}
+
+    <ToolGrid tools={admin ? [...tools, { id: "import", label: "Site taşı", icon: I.Download }] : tools}
+      onOpen={(id) => id === "import" ? onImport() : onNavigate(id)} />
+  </div>
+  {showAll && <AllAttention items={items} refreshing={refreshing} onClose={() => setShowAll(false)} onGo={(to) => { setShowAll(false); go(to); }} />}
+  </>;
 }

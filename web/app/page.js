@@ -7,6 +7,7 @@ import { parseHash, buildHash } from "./route.mjs";
 import { waitBackupJob } from "./bkjob.mjs";
 import NewSite from "./wizard";
 import Overview from "./overview";
+import { comparableVersion } from "./overview-data.mjs";
 import Tools from "./tools";
 import { PhpSettingsForm, phpFormError } from "./php-settings";
 import SitePage from "./sitepage";
@@ -94,7 +95,7 @@ function Dashboard({ user, onLogout }) {
   const [ex, setEx] = useState(null); const [exName, setExName] = useState(""); const [exPw, setExPw] = useState(null);
   const [sf, setSf] = useState(null); const [sfKey, setSfKey] = useState(""); const [sfPw, setSfPw] = useState("");
   const [nf, setNf] = useState({ items: [], unread: 0 }); // zil: GET /notifications (yönetici ve izleyici)
-  const [mon, setMon] = useState(null); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
+  const [mon, setMon] = useState(); const [monH, setMonH] = useState(24); const [usage, setUsage] = useState(null);
   const [ph, setPh] = useState(null); const [phf, setPhf] = useState({ version: "", memory_limit: "", upload_max_filesize: "", post_max_size: "", max_execution_time: "", max_input_vars: "" });
   const [rmf, setRmf] = useState({ endpoint: "", region: "", bucket: "", prefix: "", access_key: "", secret_key: "", passphrase: "", clear_passphrase: false, keep: 14 });
   const [sec, setSec] = useState(null); const [secCode, setSecCode] = useState(""); const [secPw, setSecPw] = useState(""); const [pw1, setPw1] = useState(""); const [pw2, setPw2] = useState(""); const [recov, setRecov] = useState(null);
@@ -253,10 +254,10 @@ function Dashboard({ user, onLogout }) {
   const asClear = async () => (await confirmDialog("Asistan ayarları ve API anahtarı silinsin mi?", { danger: true })) && run("Siliniyor…", async () => { await api("/assistant", "DELETE"); setAs({ configured: false }); setChat([]); });
   const asSend = () => { const q = chatIn.trim(); if (!q) return; const next = [...chat, { role: "user", content: q }]; setChat(next); setChatIn("");
     run("Asistan düşünüyor… (sunucuyu inceliyor olabilir)", async () => { try { const r = await api("/assistant/chat", "POST", { messages: next.map(({ role, content }) => ({ role, content })) }); setChat([...next, { role: "assistant", content: r.reply || "(boş yanıt)", tools: r.tools }]); } catch (e) { setChat([...next, { role: "assistant", content: "Hata: " + e.message, tools: [] }]); } }); };
-  const [su, setSu] = useState(null);
+  const [su, setSu] = useState();
   const [ver, setVer] = useState(null);
-  const [ssl, setSsl] = useState(null);
-  const [svc, setSvc] = useState(null);
+  const [ssl, setSsl] = useState();
+  const [svc, setSvc] = useState();
   const summaryRequest = useRef(0);
   const loadSummary = useCallback(() => {
     const id = ++summaryRequest.current;
@@ -588,7 +589,8 @@ function Dashboard({ user, onLogout }) {
       </>}
 
       {page === "home" && <Overview me={me} sites={sites} sitesLoaded={sitesLoaded} sitesFailed={sitesFailed}
-        mon={mon} certs={ssl} updates={su} services={svc} version={ver} onNavigate={setPage} onFiles={siteH.files}
+        mon={mon} certs={ssl} updates={su} services={svc} version={ver} onNavigate={setPage}
+        tools={nav.filter((n) => n.id !== "tools" && n.id !== "home")}
         onSite={(id, tab = "") => { setSiteId(Number(id)); setPage("site"); setSub(tab); }}
         onSSL={(domain) => { setPage("domains_ssl"); setSslFilter(domain); }}
         onImport={() => { setPage("sites"); imOpen(); }} refreshing={!!busyMsg}
@@ -601,7 +603,7 @@ function Dashboard({ user, onLogout }) {
         {me.role === "admin" && ver && <Card title="Panel sürümü" sub="Panel kendini güncellemez; yeni sürüm çıktığında burada bildirir. Güncelleme sunucuda yapılır.">
           <div className="bk-stack">
             <div className="ig-list-row"><span style={{ flex: 1 }}>Kurulu sürüm</span><code data-no-i18n>{ver.version}</code></div>
-            {ver.latest && <div className="ig-list-row"><span style={{ flex: 1 }}>Son yayımlanan sürüm</span><code data-no-i18n>{ver.latest}</code><Pill tone={ver.update_available ? "warn" : "pos"}>{ver.update_available ? "yeni sürüm var" : "güncel"}</Pill></div>}
+            {ver.latest && <div className="ig-list-row"><span style={{ flex: 1 }}>Son yayımlanan sürüm</span><code data-no-i18n>{ver.latest}</code>{comparableVersion(ver.version) && <Pill tone={ver.update_available ? "warn" : "pos"}>{ver.update_available ? "yeni sürüm var" : "güncel"}</Pill>}</div>}
             {ver.update_available && <div className="bk-banner" data-tone="warn"><span>Yeni bir bektOS sürümü yayımlandı. Güncellemeden önce sürüm notlarını okuyun; güncelleme sunucuda install/update.sh ile yapılır (adımlar docs/update.md içinde).</span></div>}
             {ver.update_available && ver.release_url && <div><a className="ig-btn" href={ver.release_url} target="_blank" rel="noreferrer">Sürüm notlarını aç</a></div>}
             {!ver.check_enabled && <Note>Yeni sürüm denetimi kapalı (ya da bu bir geliştirme derlemesi). Açmak için paneld'yi -update-check ile başlatın.</Note>}
